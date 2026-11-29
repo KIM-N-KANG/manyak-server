@@ -25,8 +25,27 @@
                 <customFields>{"service":"manyak-server"}</customFields>
             </encoder>
         </appender>
-        <root level="INFO">
+        <!--
+          표준 출력을 받는 쪽(컨테이너 런타임)이 멈추면 ConsoleAppender 쓰기가 막혀 로그를 쓰는 요청 스레드도
+          멈춘다(KNK-2239). 큐를 거쳐 별도 스레드가 쓰고, 큐가 차면 기다리지 않고 버린다(neverBlock).
+          - queueSize 2048: 출력이 흐르면 작업 스레드가 초당 약 20만 줄을 내보내므로(로컬 파이프 실측) 요청 처리 속도로는
+            큐가 차지 않고, 평소 로그량(초당 수백 줄)이면 출력이 수 초 멈춰도 버티는 크기다. 큐에 쌓인 이벤트는
+            요청 로그 약 1.1KB, 스택이 깊은 예외 로그 11~22KB(실측)라 가득 차도 2~44MB다. 힙 옵션이 없어 기본 최대 힙이
+            메모리 상한(1536m)의 25%인 약 384MB이므로 8192(예외만 쌓이면 최대 약 178MB)는 크다고 봤다.
+          - discardingThreshold 0: 기본값(큐의 1/5 남음)이면 큐가 80% 찬 순간부터 INFO 이하를 버린다.
+            0이면 가득 찰 때만 버린다.
+          - maxFlushTime 기본 1000ms: 종료 때 큐를 비우되 출력이 막혀 있으면 1초 뒤 포기한다.
+          - 호출 위치(caller data)는 LogstashEncoder가 기본으로 쓰지 않으므로 includeCallerData는 끈 채 둔다.
+          버린 건수는 큐에 자리가 나면 WARN 한 줄로 남긴다(CountingAsyncAppender).
+        -->
+        <appender name="ASYNC_JSON" class="com.knk.manyak.global.observability.CountingAsyncAppender">
+            <queueSize>2048</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <neverBlock>true</neverBlock>
             <appender-ref ref="JSON"/>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="ASYNC_JSON"/>
         </root>
     </springProfile>
 
