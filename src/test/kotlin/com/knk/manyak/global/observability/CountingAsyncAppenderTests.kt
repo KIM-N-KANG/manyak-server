@@ -8,6 +8,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CountingAsyncAppenderTests {
 
@@ -34,7 +35,11 @@ class CountingAsyncAppenderTests {
 
         repeat(100) { logger.info("line {}", it) }
         gate.countDown()
-        while (async.numberOfElementsInQueue > 0) Thread.sleep(10)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (async.numberOfElementsInQueue > 0) {
+            check(System.nanoTime() < deadline) { "10초 안에 큐가 비지 않았다" }
+            Thread.sleep(10)
+        }
         logger.info("after")
         async.stop()
 

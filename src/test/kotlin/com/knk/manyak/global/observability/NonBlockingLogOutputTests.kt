@@ -7,6 +7,7 @@ import org.springframework.boot.logging.LoggingInitializationContext
 import org.springframework.boot.logging.LoggingSystem
 import org.springframework.core.env.StandardEnvironment
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
@@ -31,12 +32,15 @@ class NonBlockingLogOutputTests {
 
     @Test
     fun `표준 출력이 흐르면 큐 크기 안의 몰림은 빠지지 않고 종료 때 큐에 남은 로그까지 나간다`() {
-        val process = childProcess(FLOWING_LINES).start()
+        // 파일은 쓰기를 막지 않으므로 출력이 흐르는 상태와 같다. 종료가 멈춰도 waitFor 제한 시간 안에 실패한다.
+        val output = Files.createTempFile("knk2239", ".log").toFile()
+        val process = childProcess(FLOWING_LINES).redirectOutput(output).start()
 
-        val lines = process.inputStream.bufferedReader().readLines()
-        assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue()
+        val finished = process.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) process.destroyForcibly()
+        assertThat(finished).withFailMessage { "로그 호출이나 종료가 막혔다" }.isTrue()
 
-        val logged = lines.filter { it.contains("\"message\":\"knk2239 line ") }
+        val logged = output.readLines().filter { it.contains("\"message\":\"knk2239 line ") }
         assertThat(logged).hasSize(FLOWING_LINES)
         assertThat(logged.last()).contains("knk2239 line ${FLOWING_LINES - 1} ").contains("\"service\":\"manyak-server\"")
     }
