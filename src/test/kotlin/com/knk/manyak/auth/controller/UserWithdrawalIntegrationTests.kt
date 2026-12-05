@@ -267,6 +267,19 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
     }
 
     @Test
+    fun `갱신 토큰 저장은 활성 Apple 행에만 되고 탈퇴로 끊긴 행은 0행이다`() {
+        val active = saveAppleMember()
+        val withdrawn = saveAppleMember()
+        withdraw(withdrawn, null).expectStatus().isNoContent
+
+        val now = java.time.Instant.now()
+        assertEquals(1, socialAccountRepository.storeAppleRefreshToken(SocialProvider.APPLE, "apple-sub-${active.id}", "v1:a", now))
+        assertEquals(0, socialAccountRepository.storeAppleRefreshToken(SocialProvider.APPLE, "apple-sub-${withdrawn.id}", "v1:b", now))
+        assertEquals("v1:a", socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${active.id}")!!.appleRefreshToken)
+        assertNull(socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${withdrawn.id}")!!.appleRefreshToken)
+    }
+
+    @Test
     fun `저장된 토큰이 있는 회원의 탈퇴는 그 토큰을 복호화해 철회를 요청하고 컬럼을 지운다`() {
         val user = saveAppleMemberWithToken(appleTokenCipher.encrypt("stored-apple-refresh"))
         org.mockito.Mockito.doNothing().`when`(appleTokenRevoker)
