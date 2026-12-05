@@ -139,6 +139,7 @@ import java.util.concurrent.Executor
 @MockitoSpyBean(name = "capturingAnalyticsEventPublisher", types = [AnalyticsEventPublisher::class])
 @MockitoSpyBean(name = "storyModerationExecutor", types = [Executor::class])
 @MockitoSpyBean(name = "pushExecutor", types = [Executor::class])
+@MockitoSpyBean(name = "appleRevocationExecutor", types = [Executor::class])
 @MockitoSpyBean(name = "chatSseExecutor", types = [Executor::class])
 abstract class IntegrationTest {
     companion object {

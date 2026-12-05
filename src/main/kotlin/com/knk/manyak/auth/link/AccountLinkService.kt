@@ -99,10 +99,11 @@ class AccountLinkService(
      * 끝난 바깥에서 재조회하므로 rollback-only 트랜잭션을 재사용하지 않는다.
      */
     fun link(userId: Long, provider: SocialProvider, linkCode: String?, request: AccountLinkRequest) = SocialAuthPrivacyFilter.safely {
+        // 필수값 검사는 요청 형식 검증이라 실패 이벤트로 집계하지 않는다(ACCOUNT 5-4-9). 소셜 인증 경로와 같게 바깥에 둔다.
+        requireNonceFor(provider, request.nonce)
         var identityFailure: AnalyticsErrorType? = null
         try {
             val verifier = verifierOrBadRequest(provider)
-            requireNonceFor(provider, request.nonce)
             requireLinkCode(userId, linkCode)
             requireLinkableAccount(userId)
 

@@ -4,7 +4,10 @@ import com.knk.manyak.auth.dto.SocialProvider
 import com.knk.manyak.auth.jwt.JwtTokenProvider
 import com.knk.manyak.auth.social.AppleAuthProperties
 import com.knk.manyak.auth.social.AppleTokenRevoker
+import com.knk.manyak.global.observability.MdcTaskDecorator
 import com.knk.manyak.global.observability.StructuredLogger
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
+import java.util.concurrent.Executor
 import com.knk.manyak.auth.social.GoogleAuthProperties
 import com.knk.manyak.auth.social.KakaoAuthProperties
 import com.knk.manyak.auth.social.NimbusSocialIdTokenVerifier
@@ -64,9 +67,25 @@ class AuthConfig {
             properties.clientIds,
         )
 
+    /** 개인 키가 있는데 형식이 틀리면 여기서 기동이 실패한다(ACCOUNT 6). */
     @Bean
     fun appleTokenRevoker(properties: AppleAuthProperties, logger: StructuredLogger): AppleTokenRevoker =
         AppleTokenRevoker(properties, logger)
+
+    /**
+     * Apple 철회 전용 실행기(ACCOUNT 5-3-5). 다른 비동기 작업과 나누고 스레드 2개, 대기열 100건으로 묶는다.
+     * 대기열이 차면 거절하고 리스너가 `queue_full`로 남긴다.
+     */
+    @Bean(name = [APPLE_REVOCATION_EXECUTOR])
+    fun appleRevocationExecutor(): Executor =
+        ThreadPoolTaskExecutor().apply {
+            corePoolSize = 2
+            maxPoolSize = 2
+            queueCapacity = 100
+            setThreadNamePrefix("apple-revoke-")
+            setTaskDecorator(MdcTaskDecorator())
+            initialize()
+        }
 
     /**
      * provider → 검증기. 항목이 없는 provider(NAVER는 enum에만 예약)는 로그인이 열리지 않는다(fail-closed).
@@ -92,6 +111,8 @@ class AuthConfig {
 
         const val KAKAO_JWK_SET_URI = "https://kauth.kakao.com/.well-known/jwks.json"
         val KAKAO_ISSUERS = setOf("https://kauth.kakao.com")
+
+        const val APPLE_REVOCATION_EXECUTOR = "appleRevocationExecutor"
 
         const val APPLE_JWK_SET_URI = "https://appleid.apple.com/auth/keys"
         val APPLE_ISSUERS = setOf("https://appleid.apple.com")

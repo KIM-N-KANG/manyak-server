@@ -79,7 +79,7 @@ class UserWithdrawalService(
         // provider_user_id는 제공자 없이는 누구인지 알 수 없는 pseudonymous ID이고 재가입 매칭 키다.
         val socials = socialAccountRepository.findByUserId(id)
         // 연동을 끊기 전에 판정한다. 탈퇴 직전에 Apple 활성 연동이 있던 회원만 철회 대상이다(ACCOUNT 4-1-14).
-        val hadAppleLink = socials.any { it.provider == SocialProvider.APPLE && it.deletedAt == null }
+        val appleSubject = socials.firstOrNull { it.provider == SocialProvider.APPLE && it.deletedAt == null }?.providerUserId
         socials.forEach { social ->
             social.deletedAt = now
             social.email = null
@@ -93,8 +93,8 @@ class UserWithdrawalService(
         refreshTokenStore.revokeAllForUser(id)
         // 커밋 뒤 비동기로 철회한다(AppleTokenRevocationListener). 응답은 기다리지 않고 롤백되면 실행하지 않는다.
         // Apple 연동이 없는 회원의 코드는 무시한다. 코드가 없으면 철회기가 WARN만 남긴다.
-        if (hadAppleLink) {
-            events.publishEvent(AppleTokenRevocationRequested(user.publicId.toString(), appleAuthorizationCode))
+        if (appleSubject != null) {
+            events.publishEvent(AppleTokenRevocationRequested(user.publicId.toString(), appleAuthorizationCode, appleSubject))
         }
         analytics.withdrawalSucceeded(
             user.publicId.toString(), ChronoUnit.DAYS.between(user.createdAt, now),

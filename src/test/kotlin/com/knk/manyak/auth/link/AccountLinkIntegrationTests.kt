@@ -42,6 +42,7 @@ class AccountLinkIntegrationTests : IntegrationTest() {
     private lateinit var databaseCleaner: DatabaseCleaner
 
     @Autowired private lateinit var linkCodes: LinkCodeStore
+    @Autowired private lateinit var serverAnalytics: com.knk.manyak.global.observability.analytics.ServerAnalytics
     @Autowired private lateinit var transactionManager: org.springframework.transaction.PlatformTransactionManager
 
     @Autowired private lateinit var jwtTokenProvider: com.knk.manyak.auth.jwt.JwtTokenProvider
@@ -457,6 +458,11 @@ class AccountLinkIntegrationTests : IntegrationTest() {
         linkExchange(access, "apple", APPLE_SUB, code, nonce = "").expectStatus().isBadRequest
         assertThat(linkCodes.findUserId(code)).isNotNull()
         assertThat(socialAccountRepository.findAll()).hasSize(1)
+        // 요청 형식 검증 단계의 거절은 연동 실패 이벤트로 집계하지 않는다(ACCOUNT 5-4-9).
+        assertThat(org.mockito.Mockito.mockingDetails(serverAnalytics).invocations.filter { it.method.name == "socialLinkFailed" }).isEmpty()
+        // 기존 미지원 제공자 400은 종전대로 실패 이벤트를 남긴다.
+        linkExchange(access, "naver", "naver-sub", code).expectStatus().isBadRequest
+        assertThat(org.mockito.Mockito.mockingDetails(serverAnalytics).invocations.filter { it.method.name == "socialLinkFailed" }).hasSize(1)
 
         reauthExchange(appleAccount(), "APPLE", APPLE_SUB).expectStatus().isBadRequest
     }

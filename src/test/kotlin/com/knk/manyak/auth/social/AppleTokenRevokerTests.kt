@@ -2,15 +2,20 @@ package com.knk.manyak.auth.social
 
 import com.knk.manyak.global.observability.StructuredLogger
 import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSASigner
 import com.nimbusds.jose.crypto.ECDSAVerifier
+import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import com.sun.net.httpserver.HttpServer
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.security.KeyPairGenerator
+import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.time.Duration
@@ -29,8 +34,17 @@ class AppleTokenRevokerTests {
     private val pem = "-----BEGIN PRIVATE KEY-----\n${pkcs8Base64.chunked(64).joinToString("\n")}\n-----END PRIVATE KEY-----"
 
     private val requests = CopyOnWriteArrayList<Pair<String, Map<String, String>>>()
+    /** Apple 교환 응답의 `id_token`. 서버는 서명을 다시 검증하지 않으므로 아무 키로 서명해도 된다. */
+    private fun idToken(sub: String = APPLE_SUB, aud: String = CLIENT_ID): String =
+        SignedJWT(JWSHeader(JWSAlgorithm.ES256), JWTClaimsSet.Builder().issuer("https://appleid.apple.com").subject(sub).audience(aud).build())
+            .apply { sign(ECDSASigner(keyPair.private as ECPrivateKey)) }.serialize()
+
+    private fun tokenResponse(idToken: String? = idToken()) =
+        200 to ("""{"access_token":"apple-access","refresh_token":"apple-refresh-secret","token_type":"Bearer"""" +
+            (idToken?.let { ""","id_token":"$it"""" } ?: "") + "}")
+
     private val responses = mutableMapOf<String, Pair<Int, String>>(
-        "/auth/token" to (200 to """{"access_token":"apple-access","refresh_token":"apple-refresh-secret","token_type":"Bearer"}"""),
+        "/auth/token" to tokenResponse(),
         "/auth/revoke" to (200 to ""),
     )
     private var delayMillis = 0L
@@ -76,7 +90,7 @@ class AppleTokenRevokerTests {
 
     @Test
     fun `코드를 교환한 뒤 받은 갱신 토큰을 철회하고 INFO 한 줄을 남긴다`() {
-        revoker().revoke(USER, CODE)
+        revoker().revoke(USER, CODE, APPLE_SUB)
 
         assertThat(requests.map { it.first }).containsExactly("/auth/token", "/auth/revoke")
         val (_, exchange) = requests[0]
@@ -105,16 +119,16 @@ class AppleTokenRevokerTests {
 
     @Test
     fun `개인 키는 머리줄 없는 본문이나 역슬래시 n 표기여도 읽는다`() {
-        revoker(properties(privateKey = pkcs8Base64)).revoke(USER, CODE)
-        revoker(properties(privateKey = pem.replace("\n", "\\n"))).revoke(USER, CODE)
+        revoker(properties(privateKey = pkcs8Base64)).revoke(USER, CODE, APPLE_SUB)
+        revoker(properties(privateKey = pem.replace("\n", "\\n"))).revoke(USER, CODE, APPLE_SUB)
 
         assertThat(logs.map { it.third["result"] }).containsExactly("revoked", "revoked")
     }
 
     @Test
     fun `코드가 없으면 Apple을 호출하지 않고 WARN을 남긴다`() {
-        revoker().revoke(USER, null)
-        revoker().revoke(USER, " ")
+        revoker().revoke(USER, null, APPLE_SUB)
+        revoker().revoke(USER, " ", APPLE_SUB)
 
         assertThat(requests).isEmpty()
         assertThat(logs.map { it.first to it.third["result"] }).containsExactly("WARN" to "code_missing", "WARN" to "code_missing")
@@ -122,7 +136,7 @@ class AppleTokenRevokerTests {
 
     @Test
     fun `서명 설정이 하나라도 비면 Apple을 호출하지 않고 WARN을 남긴다`() {
-        revoker(properties(teamId = "")).revoke(USER, CODE)
+        revoker(properties(teamId = "")).revoke(USER, CODE, APPLE_SUB)
 
         assertThat(requests).isEmpty()
         val log = singleLog()
@@ -130,19 +144,96 @@ class AppleTokenRevokerTests {
     }
 
     @Test
-    fun `개인 키 형식이 틀리면 교환 실패로 기록하고 Apple을 호출하지 않는다`() {
-        revoker(properties(privateKey = "not-a-key")).revoke(USER, CODE)
+    fun `개인 키가 있는데 형식이 틀리면 만들 때 실패하고 메시지에 키 값이 없다`() {
+        // 기동 실패의 근거(ACCOUNT 6). 빈 키는 기동하고 철회 때 config_missing이다(위 테스트).
+        for (bad in listOf("not-a-key", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----", pkcs8Base64.reversed())) {
+            assertThatThrownBy { revoker(properties(privateKey = bad)) }
+                .isInstanceOf(IllegalArgumentException::class.java)
+                .hasMessageNotContaining(bad)
+                .hasNoCause()
+        }
+        assertThat(requests).isEmpty()
+    }
+
+    @Test
+    fun `개인 키가 비어 있으면 만들 수 있고 철회 때 config_missing이다`() {
+        revoker(properties(privateKey = "")).revoke(USER, CODE, APPLE_SUB)
+
+        assertThat(requests).isEmpty()
+        assertThat(singleLog().third["result"]).isEqualTo("config_missing")
+    }
+
+    // ---- 철회 신원 대조(ACCOUNT 4-1-14 "신원 대조", 5-5-7) ----
+
+    @Test
+    fun `다른 Apple 계정의 코드면 철회하지 않고 subject_mismatch다`() {
+        responses["/auth/token"] = tokenResponse(idToken(sub = "someone-else"))
+
+        revoker().revoke(USER, CODE, APPLE_SUB)
+
+        assertThat(requests.map { it.first }).containsExactly("/auth/token")
+        val log = singleLog()
+        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "subject_mismatch")
+    }
+
+    @Test
+    fun `id_token의 aud에 교환한 client ID가 없으면 철회하지 않고 subject_mismatch다`() {
+        responses["/auth/token"] = tokenResponse(idToken(aud = "web.manyak"))
+
+        revoker().revoke(USER, CODE, APPLE_SUB)
+
+        assertThat(requests.map { it.first }).containsExactly("/auth/token")
+        assertThat(singleLog().third["result"]).isEqualTo("subject_mismatch")
+    }
+
+    @Test
+    fun `교환 응답에 id_token이 없거나 읽을 수 없으면 철회하지 않고 exchange_failed다`() {
+        for (token in listOf(null, "not-a-jwt")) {
+            requests.clear(); logs.clear()
+            responses["/auth/token"] = tokenResponse(token)
+
+            revoker().revoke(USER, CODE, APPLE_SUB)
+
+            assertThat(requests.map { it.first }).containsExactly("/auth/token")
+            assertThat(singleLog().third["result"]).isEqualTo("exchange_failed")
+        }
+    }
+
+    // ---- 철회 실행기(ACCOUNT 5-3-5, 5-5-7) ----
+
+    @Test
+    fun `실행기가 거절하면 철회하지 않고 queue_full WARN을 남긴다`() {
+        val listener = AppleTokenRevocationListener(revoker()) { throw org.springframework.core.task.TaskRejectedException("full") }
+
+        listener.onRevocationRequested(com.knk.manyak.auth.event.AppleTokenRevocationRequested(USER, CODE, APPLE_SUB))
 
         assertThat(requests).isEmpty()
         val log = singleLog()
-        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "exchange_failed")
+        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "queue_full")
+    }
+
+    @Test
+    fun `철회 실행기는 스레드 2개와 대기열 100건이며 차면 거절한다`() {
+        val executor = com.knk.manyak.auth.config.AuthConfig().appleRevocationExecutor()
+            as org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
+        try {
+            assertThat(executor.corePoolSize).isEqualTo(2)
+            assertThat(executor.maxPoolSize).isEqualTo(2)
+            assertThat(executor.queueCapacity).isEqualTo(100)
+            val gate = java.util.concurrent.CountDownLatch(1)
+            repeat(102) { executor.execute { gate.await() } }
+            assertThatThrownBy { executor.execute {} }.isInstanceOf(java.util.concurrent.RejectedExecutionException::class.java)
+            gate.countDown()
+        } finally {
+            executor.shutdown()
+        }
     }
 
     @Test
     fun `교환이 오류 응답이면 철회하지 않고 Apple error 값만 WARN으로 남긴다`() {
         responses["/auth/token"] = 400 to """{"error":"invalid_grant","error_description":"code $CODE expired"}"""
 
-        revoker().revoke(USER, CODE)
+        revoker().revoke(USER, CODE, APPLE_SUB)
 
         assertThat(requests.map { it.first }).containsExactly("/auth/token")
         val log = singleLog()
@@ -154,7 +245,7 @@ class AppleTokenRevokerTests {
     fun `교환 응답에 갱신 토큰이 없으면 교환 실패다`() {
         responses["/auth/token"] = 200 to """{"access_token":"apple-access","token_type":"Bearer"}"""
 
-        revoker().revoke(USER, CODE)
+        revoker().revoke(USER, CODE, APPLE_SUB)
 
         assertThat(requests.map { it.first }).containsExactly("/auth/token")
         assertThat(singleLog().third["result"]).isEqualTo("exchange_failed")
@@ -164,7 +255,7 @@ class AppleTokenRevokerTests {
     fun `철회가 오류 응답이면 WARN으로 남기고 재시도하지 않는다`() {
         responses["/auth/revoke"] = 400 to """{"error":"invalid_client"}"""
 
-        revoker().revoke(USER, CODE)
+        revoker().revoke(USER, CODE, APPLE_SUB)
 
         assertThat(requests.map { it.first }).containsExactly("/auth/token", "/auth/revoke")
         val log = singleLog()
@@ -176,7 +267,7 @@ class AppleTokenRevokerTests {
     fun `응답 시간 한도를 넘으면 교환 실패로 보고 재시도하지 않는다`() {
         delayMillis = 1_500
 
-        revoker(readTimeout = Duration.ofMillis(300)).revoke(USER, CODE)
+        revoker(readTimeout = Duration.ofMillis(300)).revoke(USER, CODE, APPLE_SUB)
 
         assertThat(requests.map { it.first }).containsExactly("/auth/token")
         val log = singleLog()
@@ -197,5 +288,6 @@ class AppleTokenRevokerTests {
         const val CLIENT_ID = "app.manyak"
         const val TEAM_ID = "TEAM123456"
         const val KEY_ID = "KEY1234567"
+        const val APPLE_SUB = "001234.apple-sub.0001"
     }
 }
