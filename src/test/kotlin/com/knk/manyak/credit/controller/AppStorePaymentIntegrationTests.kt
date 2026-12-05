@@ -30,10 +30,15 @@ import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mockingDetails
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.client.RestTestClient
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -62,6 +67,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var walletService: CreditWalletService
     @Autowired private lateinit var analytics: PaymentAnalyticsCapture
     @Autowired private lateinit var meters: MeterRegistry
+    @LocalServerPort private var port = 0
 
     @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
 
@@ -632,6 +638,26 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         }
     }
 
+    @Test fun `64 KiB를 넘는 알림 본문은 길이 헤더가 있으면 400이고 처리하지 않는다`() {
+        val user = user()
+        val body = oversized(sign(notification("ONE_TIME_CHARGE", transaction(user))))
+
+        client.post().uri(NOTIFICATION_PATH).contentType(MediaType.APPLICATION_JSON).body(body)
+            .exchange().expectStatus().isBadRequest.expectBody().jsonPath("$.code").isEqualTo("BAD_REQUEST")
+            .jsonPath("$.message").isEqualTo("App Store 알림 검증 실패")
+
+        assertThat(orders.count()).isZero()
+    }
+
+    @Test fun `64 KiB를 넘는 알림 본문은 길이 헤더 없는 청크 전송이어도 400이고 처리하지 않는다`() {
+        val user = user()
+        val body = oversized(sign(notification("ONE_TIME_CHARGE", transaction(user))))
+
+        assertThat(postChunked(port, NOTIFICATION_PATH, body)).isEqualTo(400)
+
+        assertThat(orders.count()).isZero()
+    }
+
     @Test fun `알림은 접근 토큰을 읽지 않고 만료되거나 위조된 토큰이 붙어도 처리한다`() {
         val user = user()
         client.post().uri(NOTIFICATION_PATH).header("Authorization", "Bearer forged").contentType(MediaType.APPLICATION_JSON)
@@ -804,3 +830,18 @@ private fun notification(
     "data" to notificationData(environment, bundleId, appAppleId) +
         (transaction?.let { mapOf("signedTransactionInfo" to AppStoreTestPki.sign(it)) } ?: emptyMap()),
 )
+
+/** 유효한 알림을 담되 공백을 붙여 [WEBHOOK_BODY_LIMIT]를 넘긴 본문. */
+private fun oversized(signedPayload: String) =
+    """{"signedPayload":"$signedPayload"}""" + " ".repeat(WEBHOOK_BODY_LIMIT)
+
+/** 길이 헤더 없이 청크 전송으로 보낸 POST의 응답 상태. 길이를 모르는 본문이라 JDK 클라이언트가 청크로 보낸다. */
+internal fun postChunked(port: Int, path: String, body: String, headers: Map<String, String> = emptyMap()): Int {
+    val request = HttpRequest.newBuilder(URI.create("http://localhost:$port$path"))
+        .header("Content-Type", "application/json")
+        .apply { headers.forEach { (name, value) -> header(name, value) } }
+        .POST(HttpRequest.BodyPublishers.ofInputStream { body.toByteArray().inputStream() })
+        .build()
+    return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+        .use { it.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() }
+}
