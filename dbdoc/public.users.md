@@ -178,6 +178,7 @@ erDiagram
   timestamp_with_time_zone refunded_at
   bigint reversal_shortfall
   varchar_4096_ consume_token
+  timestamp_with_time_zone provider_event_at
 }
 "public.user_consents" {
   bigint user_id FK

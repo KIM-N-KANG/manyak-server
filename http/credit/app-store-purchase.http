@@ -1,0 +1,166 @@
+# KNK-2362 App Store 구매 적립과 서버 알림 수동 검증 (PAYMENT 4-2-12, 4-2-13)
+# 준비: PostgreSQL·Redis 기동 후 ./gradlew bootRun. accessToken은 로그인 응답에서 직접 입력한다.
+# MANYAK_APP_STORE_BUNDLE_ID가 비면 구매 적립과 서버 알림이 503이다. dev 외 프로파일은 MANYAK_APP_STORE_APP_APPLE_ID도 비면 서버 알림만 503이다.
+# 서버는 App Store를 호출하지 않고 Apple 루트 인증서(AppleRootCA-G3)로 서명만 검증한다. Sandbox 거래와 알림은 dev 프로파일에서만 처리한다.
+# 서명된 거래는 iOS 앱이 StoreKit 2 결제를 시작할 때 appAccountToken에 accessToken 회원 공개 식별자(UUID)를 넣어 받은 JWS여야 한다.
+# 서명된 거래와 서버 알림 원문은 커밋하지 않는다. 서버 알림은 App Store Connect에 등록한 URL로 Apple이 보내며 여기서는 거절 케이스만 직접 보낸다.
+# Sandbox 결제는 유료 앱 계약, 은행, 세금 정보가 모두 활성인 뒤에 된다(Apple TN3186). Sandbox 알림은 다시 오지 않으므로 실패는 Sentry로 확인한다.
+# 위에서부터 실행한다. 3번 응답의 orderId와 balance를 4~5번이 쓴다. 실제 서명된 거래가 없으면 3~6번은 실행하지 않는다.
+# 분석 전송 환경: 3번 적립 커밋에 server_payment_purchase_processed_succeeded 1건(provider=APP_STORE, price_krw=6700). 재요청과 거절에는 발행 없음.
+@baseUrl = http://localhost:8080
+@accessToken = REPLACE_WITH_ACCESS_TOKEN
+@otherAccessToken = REPLACE_WITH_OTHER_ACCESS_TOKEN
+@suspendedAccessToken = REPLACE_WITH_SUSPENDED_ACCESS_TOKEN
+@signedTransaction = REPLACE_WITH_SIGNED_TRANSACTION
+
+### 1. 서버 헬스
+GET {{baseUrl}}/actuator/health
+
+### 2. 상품 목록 (이프 수량은 거래의 productId와 같은 상품에서 읽는다)
+GET {{baseUrl}}/api/v1/credits/products
+
+### 3. 구매 적립 (실제 서명된 거래 필요)
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "{{signedTransaction}}"}
+
+> {%
+    client.test("구매 적립", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(/^[0-9a-f-]{36}$/.test(response.body.orderId), `UUID expected actual=${response.body.orderId}`);
+        client.assert(Number.isInteger(response.body.balance), `balance expected actual=${response.body.balance}`);
+    });
+    if (response.status === 200) {
+        client.global.set("appStoreOrderId", response.body.orderId);
+        client.global.set("appStoreBalance", response.body.balance);
+    }
+%}
+
+### 4. 같은 거래 재요청 (3번 선행): 적립 없이 같은 주문. 구매 알림이 먼저 적립했어도 같다
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "{{signedTransaction}}"}
+
+> {%
+    client.test("같은 주문과 같은 잔액", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(response.body.orderId === client.global.get("appStoreOrderId"),
+            `expected=${client.global.get("appStoreOrderId")} actual=${response.body.orderId}`);
+        client.assert(response.body.balance === client.global.get("appStoreBalance"),
+            `expected=${client.global.get("appStoreBalance")} actual=${response.body.balance}`);
+    });
+%}
+
+### 5. 본인 주문 조회 (3번 선행): App Store 주문은 PENDING 없이 COMPLETED
+GET {{baseUrl}}/api/v1/users/me/credits/orders/{{appStoreOrderId}}
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("완료 주문", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(response.body.status === "COMPLETED", `expected=COMPLETED actual=${response.body.status}`);
+        client.assert(response.body.completedAt !== null, "completedAt expected");
+    });
+%}
+
+### 6. 다른 회원이 같은 거래 전송 (3번 선행): 400
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{otherAccessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "{{signedTransaction}}"}
+
+> {%
+    client.test("다른 회원의 거래 거절", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+        client.assert(response.body.message === "App Store 구매 검증에 실패했습니다.", `actual=${response.body.message}`);
+    });
+%}
+
+### 7. JWS가 아닌 문자열: 400 (설정 환경), 미설정이면 503
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "manual-check-not-a-jws"}
+
+> {%
+    client.test("서명 검증 실패 또는 미설정", () => {
+        client.assert(response.status === 400 || response.status === 503, `expected=400|503 actual=${response.status}`);
+        client.assert(response.body.message.indexOf("manual-check-not-a-jws") < 0, "거래가 응답에 노출되면 안 됩니다.");
+    });
+%}
+
+### 8. 필드 검증 실패: 400
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"signedTransaction": ""}
+
+> {%
+    client.test("빈 거래", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+        client.assert(response.body.details.some(d => d.field === "signedTransaction"), `actual=${JSON.stringify(response.body.details)}`);
+    });
+%}
+
+### 9. 정지 회원: 403
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{suspendedAccessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "manual-check-not-a-jws"}
+
+> {%
+    client.test("정지 계정", () => {
+        client.assert(response.status === 403, `expected=403 actual=${response.status}`);
+    });
+%}
+
+### 10. 인증 없음: 401
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Content-Type: application/json
+
+{"signedTransaction": "manual-check-not-a-jws"}
+
+> {%
+    client.test("인증 필요", () => {
+        client.assert(response.status === 401, `expected=401 actual=${response.status}`);
+    });
+%}
+
+### 11. 서버 알림: 서명 검증 실패는 401 (설정 환경), 미설정이면 503. 토큰을 읽지 않는다
+POST {{baseUrl}}/api/v1/webhooks/app-store
+Content-Type: application/json
+
+{"signedPayload": "manual-check-not-a-jws"}
+
+> {%
+    client.test("알림 서명 검증 실패 또는 미설정", () => {
+        client.assert(response.status === 401 || response.status === 503, `expected=401|503 actual=${response.status}`);
+        if (response.status === 401) {
+            client.assert(response.body.message === "App Store 알림 검증 실패", `actual=${response.body.message}`);
+        }
+    });
+%}
+
+### 12. 서버 알림: signedPayload 없음은 400 (설정 환경), 미설정이면 503
+POST {{baseUrl}}/api/v1/webhooks/app-store
+Content-Type: application/json
+
+{}
+
+> {%
+    client.test("알림 본문 형식", () => {
+        client.assert(response.status === 400 || response.status === 503, `expected=400|503 actual=${response.status}`);
+    });
+%}
+
+### 13. 자유 조회: 실제 DB의 주문 공개 식별자를 넣어 상태를 본다 (환불 알림 뒤 REFUNDED, 환불 번복 뒤 COMPLETED 확인용)
+GET {{baseUrl}}/api/v1/users/me/credits/orders/REPLACE_WITH_ORDER_ID
+Authorization: Bearer {{accessToken}}

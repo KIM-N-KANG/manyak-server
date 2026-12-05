@@ -189,7 +189,7 @@ class ServerAnalytics(
         publishAfterCommit("server_payment_order_processed_succeeded", publicId, mapOf("product_id" to productId))
     }
 
-    /** [provider]는 주문의 결제 제공자 이름(`GROBLE`, `GOOGLE_PLAY`)이다. */
+    /** [provider]는 주문의 결제 제공자 이름(`GROBLE`, `GOOGLE_PLAY`, `APP_STORE`)이다. */
     fun paymentPurchaseSucceeded(orderId: Long, userId: Long, provider: String, productId: String, priceKrw: Long, creditAmount: Long) =
         publishPaymentAfterCommit(
             "server_payment_purchase_processed_succeeded", orderId, userId,
