@@ -8,6 +8,7 @@ import com.knk.manyak.auth.social.SocialAccountRegistrar
 import com.knk.manyak.auth.social.SocialLoginService
 import com.knk.manyak.auth.social.requireNonceFor
 import com.knk.manyak.auth.event.requestAppleTokenStore
+import com.knk.manyak.auth.social.AppleRefreshTokenStorer
 import org.springframework.context.ApplicationEventPublisher
 import com.knk.manyak.auth.social.SocialUserInfo
 import com.knk.manyak.global.observability.analytics.AnalyticsErrorType
@@ -29,6 +30,7 @@ class SocialConsentService(
     private val codes: ConsentTokenStore,
     private val analytics: ServerAnalytics,
     private val events: ApplicationEventPublisher,
+    private val appleTokens: AppleRefreshTokenStorer,
 ) {
     fun start(
         provider: SocialProvider,
@@ -58,8 +60,12 @@ class SocialConsentService(
             }
             // 조회 후 탈퇴한 경우에도 신규 계약으로 다시 동의를 받는다.
             val current = registrar.findForAuthentication(provider, info)
-            val pending = PendingSocialConsent(provider, info.providerUserId, info.email, current?.id, deviceId,
-                authorizationCode.takeIf { provider == SocialProvider.APPLE })
+            // Apple 인가 코드는 대기 수명보다 먼저 만료되므로 대기 응답 전에 교환해 암호문만 보관한다(ACCOUNT 4-1-2).
+            // 실패해도 대기 응답은 같다. 교환은 Apple 응답 한도만큼 이 응답을 늦출 수 있다(5-3-5).
+            val appleCiphertext = if (provider == SocialProvider.APPLE) {
+                appleTokens.exchangeForPending(current?.publicId?.toString(), info.providerUserId, authorizationCode)
+            } else null
+            val pending = PendingSocialConsent(provider, info.providerUserId, info.email, current?.id, deviceId, appleCiphertext)
             val issued = codes.issue(pending)
             SocialAuthResponse("CONSENT_REQUIRED", consentToken = issued.code, expiresAt = issued.expiresAt,
                 isNewUser = current == null, consents = consents.authenticationStatus(current?.id))
@@ -78,7 +84,8 @@ class SocialConsentService(
             login.finishLogin(pending.provider, user, created, sourceDevice) {
                 codes.consume(requireNotNull(code))
             }.also {
-                events.requestAppleTokenStore(pending.provider, user.publicId.toString(), pending.providerUserId, pending.appleAuthorizationCode)
+                events.requestAppleTokenStore(pending.provider, user.publicId.toString(), pending.providerUserId,
+                    authorizationCode = null, refreshTokenCiphertext = pending.appleRefreshTokenCiphertext)
             }
         }
     }

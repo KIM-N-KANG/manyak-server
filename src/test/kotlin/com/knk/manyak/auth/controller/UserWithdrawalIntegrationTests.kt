@@ -266,6 +266,72 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
             email = null, appleRefreshToken = stored))
     }
 
+    // ---- 저장과 탈퇴 경쟁(ACCOUNT 5-2 "Apple 갱신 토큰 저장", 5-5-7) ----
+
+    @Autowired private lateinit var appleTokenStorer: com.knk.manyak.auth.social.AppleRefreshTokenStorer
+    @Autowired private lateinit var userWithdrawalService: com.knk.manyak.auth.service.UserWithdrawalService
+    @Autowired private lateinit var transactionManager: org.springframework.transaction.PlatformTransactionManager
+
+    private fun appleRow(user: User) = socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${user.id}")!!
+
+    private fun assertExchangeLog(user: User, result: String) = org.mockito.Mockito.verify(structuredLogger, org.mockito.Mockito.timeout(3000))
+        .warn("apple_token_exchange", mapOf("user_public_id" to user.publicId.toString(), "result" to result))
+
+    @Test
+    fun `탈퇴 커밋 뒤에 온 저장은 0행이라 받은 토큰을 바로 철회하고 unlinked다`() {
+        val user = saveAppleMember()
+        withdraw(user, null).expectStatus().isNoContent
+
+        appleTokenStorer.storeCiphertext(user.publicId.toString(), "apple-sub-${user.id}", appleTokenCipher.encrypt("late-token"))
+
+        org.mockito.Mockito.verify(appleTokenRevoker).revokeRefreshToken("late-token")
+        assertExchangeLog(user, "unlinked")
+        assertNull(appleRow(user).appleRefreshToken)
+    }
+
+    @Test
+    fun `탈퇴가 사용자 행을 잡은 동안 온 저장은 탈퇴 커밋을 기다렸다가 0행이라 바로 철회한다`() {
+        val user = saveAppleMember()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            lateinit var future: java.util.concurrent.Future<*>
+            org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult {
+                // 탈퇴 트랜잭션이 사용자 행만 잡은 상태(Apple 행은 아직 읽지도 쓰지도 않음)에서 저장이 들어온다.
+                org.junit.jupiter.api.Assertions.assertNotNull(userRepository.findByIdForUpdate(user.id))
+                future = executor.submit {
+                    appleTokenStorer.storeCiphertext(user.publicId.toString(), "apple-sub-${user.id}", appleTokenCipher.encrypt("race-token"))
+                }
+                // 저장이 사용자 행 잠금에서 기다리지 않고 끝나면 직렬화가 빠진 것이다. 그러면 아래 탈퇴가 읽기 전에 저장이 커밋된다.
+                org.assertj.core.api.Assertions.assertThatThrownBy { future.get(300, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    .isInstanceOf(java.util.concurrent.TimeoutException::class.java)
+                // 이어서 같은 트랜잭션에서 탈퇴를 마친다(바깥 트랜잭션에 합류해 커밋을 여기서 미룬다).
+                userWithdrawalService.withdraw(user.id)
+            }
+            future.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally { executor.shutdownNow() }
+
+        org.mockito.Mockito.verify(appleTokenRevoker).revokeRefreshToken("race-token")
+        assertExchangeLog(user, "unlinked")
+        assertNull(appleRow(user).appleRefreshToken)
+        assertWithdrawn(user)
+    }
+
+    @Test
+    fun `저장이 탈퇴보다 앞서면 탈퇴가 그 토큰을 읽어 철회하고 컬럼을 지운다`() {
+        val user = saveAppleMember()
+        appleTokenStorer.storeCiphertext(user.publicId.toString(), "apple-sub-${user.id}", appleTokenCipher.encrypt("first-token"))
+        org.mockito.Mockito.verify(structuredLogger).event(
+            "apple_token_exchange", mapOf("user_public_id" to user.publicId.toString(), "result" to "stored"),
+        )
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker).revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "first-token")
+
+        withdraw(user, null).expectStatus().isNoContent
+
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000))
+            .revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "first-token")
+        assertNull(appleRow(user).appleRefreshToken)
+    }
+
     @Test
     fun `갱신 토큰 저장은 활성 Apple 행에만 되고 탈퇴로 끊긴 행은 0행이다`() {
         val active = saveAppleMember()

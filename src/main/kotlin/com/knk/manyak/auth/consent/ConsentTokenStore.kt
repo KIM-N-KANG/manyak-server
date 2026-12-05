@@ -18,12 +18,15 @@ data class PendingSocialConsent(
     val email: String?,
     val userId: Long?,
     val deviceId: String?,
-    /** Apple 요청의 authorizationCode. 동의 완료 뒤 갱신 토큰 교환에 쓴다(ACCOUNT 4-1-2). 다른 provider는 null. */
-    val appleAuthorizationCode: String? = null,
+    /**
+     * 대기 응답 전에 교환하고 `sub`를 대조한 Apple 갱신 토큰의 암호문(ACCOUNT 4-1-2). 인가 코드는 보관하지 않는다.
+     * 동의 완료 뒤 교환 없이 저장 단계로 넘긴다. 다른 provider, 코드 없음, 교환 실패는 null.
+     */
+    val appleRefreshTokenCiphertext: String? = null,
 ) {
-    // 이메일과 인가 코드가 문자열로 찍히지 않게 data class 기본 toString을 덮는다.
+    // 이메일과 암호문이 문자열로 찍히지 않게 data class 기본 toString을 덮는다.
     override fun toString(): String = "PendingSocialConsent(provider=$provider, userId=$userId, " +
-        "appleAuthorizationCode=${appleAuthorizationCode?.let { "***" }})"
+        "appleRefreshTokenCiphertext=${appleRefreshTokenCiphertext?.let { "***" }})"
 }
 
 data class IssuedConsentToken(val code: String, val expiresAt: Instant)

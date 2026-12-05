@@ -19,7 +19,8 @@ class SocialConsentServiceTest {
     private val codes = mock(ConsentTokenStore::class.java)
     private val analytics = mock(com.knk.manyak.global.observability.analytics.ServerAnalytics::class.java)
     private val service = SocialConsentService(login, registrar, consents, codes, analytics,
-        mock(org.springframework.context.ApplicationEventPublisher::class.java))
+        mock(org.springframework.context.ApplicationEventPublisher::class.java),
+        mock(com.knk.manyak.auth.social.AppleRefreshTokenStorer::class.java))
 
     @Test fun `경합 재조회 실패의 DB detail과 cause를 외부 예외에 연결하지 않는다`() {
         val pending = PendingSocialConsent(SocialProvider.GOOGLE, "private-sub", "private@example.com", null, null)

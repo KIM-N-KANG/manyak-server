@@ -17,18 +17,25 @@ class AppleTokenRevocationRequested(
 )
 
 /**
- * Apple 소셜 인증 완료, 동의 완료, Apple 연동 뒤 갱신 토큰 저장 요청(KNK-2363, ACCOUNT 4-1-5).
- * 코드가 문자열로 찍히지 않게 data class로 두지 않는다.
+ * Apple 갱신 토큰 저장 요청(KNK-2363, ACCOUNT 4-1-5). 소셜 인증 완료와 연동은 [authorizationCode]를 교환하고,
+ * 동의 완료는 대기 전에 교환해 둔 [refreshTokenCiphertext]를 교환 없이 저장한다.
+ * 코드와 암호문이 문자열로 찍히지 않게 data class로 두지 않는다.
  */
-class AppleTokenStoreRequested(val userPublicId: String, val appleSubject: String, val authorizationCode: String)
+class AppleTokenStoreRequested(
+    val userPublicId: String,
+    val appleSubject: String,
+    val authorizationCode: String?,
+    val refreshTokenCiphertext: String? = null,
+)
 
-/** Apple이면서 코드가 있을 때만 저장을 요청한다. 커밋 뒤(트랜잭션 밖이면 바로) 전용 실행기에서 처리된다. */
+/** Apple이면서 코드나 암호문이 있을 때만 저장을 요청한다. 커밋 뒤(트랜잭션 밖이면 바로) 전용 실행기에서 처리된다. */
 fun ApplicationEventPublisher.requestAppleTokenStore(
     provider: SocialProvider,
     userPublicId: String,
     providerUserId: String,
     authorizationCode: String?,
+    refreshTokenCiphertext: String? = null,
 ) {
-    if (provider != SocialProvider.APPLE || authorizationCode.isNullOrBlank()) return
-    publishEvent(AppleTokenStoreRequested(userPublicId, providerUserId, authorizationCode))
+    if (provider != SocialProvider.APPLE || (authorizationCode.isNullOrBlank() && refreshTokenCiphertext == null)) return
+    publishEvent(AppleTokenStoreRequested(userPublicId, providerUserId, authorizationCode, refreshTokenCiphertext))
 }

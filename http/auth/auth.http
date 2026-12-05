@@ -274,7 +274,9 @@ Accept: application/json
 # Apple(KNK-2363)은 socialProvider를 apple로 바꾸고, 앱이 Apple 요청에 해시로 넣은 원문 nonce를 private 환경 변수
 # socialNonce에 넣습니다. identityToken은 socialIdToken에 넣습니다. Google, Kakao는 nonce를 무시합니다.
 # 같은 Apple 로그인 응답의 authorizationCode는 private 환경 변수 socialAuthorizationCode에 넣습니다(5분 안 1회용, 선택).
-# COMPLETED면 바로, CONSENT_REQUIRED면 C4 동의 완료 뒤 서버가 비동기로 갱신 토큰을 받아 암호화해 저장합니다(KNK-2363).
+# COMPLETED면 커밋 뒤 비동기로 코드를 교환해 갱신 토큰을 암호화해 저장합니다(KNK-2363).
+# CONSENT_REQUIRED면 이 요청 안에서 미리 교환해 암호문만 대기에 두고(코드는 보관하지 않음, 응답이 최대 수 초 늦을 수 있음),
+# C4 동의 완료 뒤 교환 없이 저장합니다.
 # 결과는 서버 로그 event_name=apple_token_exchange 한 줄(result=stored INFO, config_missing, exchange_failed,
 # subject_mismatch, unlinked, queue_full WARN)이고, 코드가 없거나 이미 저장돼 있으면 로그가 없습니다.
 # DB 확인: SELECT apple_refresh_token LIKE 'v1:%' FROM social_accounts WHERE provider = 'APPLE'; (값 자체는 출력하지 않음)

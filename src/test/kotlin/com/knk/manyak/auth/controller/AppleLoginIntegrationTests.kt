@@ -30,7 +30,10 @@ class AppleLoginIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var analytics: ServerAnalytics
     private val mapper = ObjectMapper()
 
-    @BeforeEach fun clean() = cleaner.cleanAll()
+    @BeforeEach fun clean() {
+        cleaner.cleanAll()
+        redis.keys("social_consent:*").takeIf { it.isNotEmpty() }?.let(redis::delete)
+    }
 
     private fun social(provider: String, body: String) = client.post().uri("/api/v1/auth/social/$provider")
         .contentType(MediaType.APPLICATION_JSON).body(body).exchange()
@@ -66,43 +69,83 @@ class AppleLoginIntegrationTests : IntegrationTest() {
 
     @Autowired private lateinit var storer: com.knk.manyak.auth.social.AppleRefreshTokenStorer
 
+    @Autowired private lateinit var cipher: com.knk.manyak.auth.social.AppleTokenCipher
+    @Autowired private lateinit var redis: org.springframework.data.redis.core.StringRedisTemplate
+
+    private fun anyStore(target: com.knk.manyak.auth.social.AppleRefreshTokenStorer) = target.store(
+        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+    )
+
+    private fun complete(consentToken: String) = client.post().uri("/api/v1/auth/social/complete")
+        .header("X-Manyak-Consent-Token", consentToken)
+        .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
+
+    private fun pendingJson(): String = redis.keys("social_consent:*").single().let { redis.opsForValue().get(it)!! }
+
     @Test
-    fun `동의 완료는 대기에 보관한 코드로, 소셜 인증 완료는 요청의 코드로 커밋 뒤 저장을 요청한다`() {
+    fun `동의 대기 전에 코드를 교환해 암호문만 보관하고 완료 뒤 교환 없이 저장한다`() {
+        // 테스트 프로파일은 서명 키가 없어 실제 교환이 불가하다. 교환 결과(암호문)만 대체하고 저장 단계는 실제로 돈다.
+        val ciphertext = cipher.encrypt("pending-refresh-token")
+        org.mockito.Mockito.doReturn(ciphertext).`when`(storer).exchangeForPending(null, "apple-store", "code-at-start")
+
         val pending = json(social("apple", """{"idToken":"apple-store","nonce":"n1","authorizationCode":"code-at-start"}""").expectStatus().isOk)
         assertThat(pending["status"].asText()).isEqualTo("CONSENT_REQUIRED")
-        org.mockito.Mockito.verify(storer, org.mockito.Mockito.after(200).never())
-            .store(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+        // 인가 코드는 대기에 보관하지 않고 암호문만 둔다(ACCOUNT 5-1-4).
+        assertThat(pendingJson()).doesNotContain("code-at-start").contains(ciphertext)
 
-        client.post().uri("/api/v1/auth/social/complete")
-            .header("X-Manyak-Consent-Token", pending["consentToken"].asText())
-            .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
+        complete(pending["consentToken"].asText())
         val publicId = users.findAll().single().publicId.toString()
-        org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000)).store(publicId, "apple-store", "code-at-start")
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000)).storeCiphertext(publicId, "apple-store", ciphertext)
+        anyStore(org.mockito.Mockito.verify(storer, org.mockito.Mockito.never()))
+        // 저장은 storeCiphertext 안에서 끝났다(위 verify가 호출 완료 뒤 통과). 로그 결과 대신 DB를 본다.
+        val deadline = System.nanoTime() + 3_000_000_000
+        while (socials.findAll().single().appleRefreshToken == null && System.nanoTime() < deadline) Thread.sleep(20)
+        assertThat(cipher.decrypt(socials.findAll().single().appleRefreshToken!!)).isEqualTo("pending-refresh-token")
 
+        // 이미 동의한 회원의 Apple 소셜 인증 완료는 요청의 코드로 커밋 뒤 저장을 요청한다.
         val again = json(social("apple", """{"idToken":"apple-store","nonce":"n2","authorizationCode":"code-at-login"}""").expectStatus().isOk)
         assertThat(again["status"].asText()).isEqualTo("COMPLETED")
         org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000)).store(publicId, "apple-store", "code-at-login")
     }
 
     @Test
+    fun `동의 대기 전 교환이 실패하면 암호문 없이 같은 대기 응답을 주고 완료 뒤 저장 요청도 없다`() {
+        // 테스트 프로파일은 서명 키가 없어 실제 교환이 config_missing으로 실패한다(실패 종류별 로그는 단위 테스트가 본다).
+        val pending = json(social("apple", """{"idToken":"apple-nocipher","nonce":"n","authorizationCode":"code"}""").expectStatus().isOk)
+        val plain = json(social("apple", """{"idToken":"apple-nocode","nonce":"n"}""").expectStatus().isOk)
+
+        assertThat(pending.propertyNames().asSequence().toSet()).isEqualTo(plain.propertyNames().asSequence().toSet())
+        assertThat(pending["status"].asText()).isEqualTo("CONSENT_REQUIRED")
+        org.mockito.Mockito.verify(storer).exchangeForPending(null, "apple-nocipher", "code")
+        redis.keys("social_consent:*").forEach { assertThat(redis.opsForValue().get(it)).doesNotContain("\"code\"") }
+
+        complete(pending["consentToken"].asText())
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.after(300).never()).storeCiphertext(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+        )
+        anyStore(org.mockito.Mockito.verify(storer, org.mockito.Mockito.never()))
+        assertThat(socials.findAll().single().appleRefreshToken).isNull()
+    }
+
+    @Test
     fun `저장이 실패해도 Apple 로그인은 성공하고 다른 제공자의 코드는 무시한다`() {
-        org.mockito.Mockito.doThrow(IllegalStateException("apple down")).`when`(storer)
-            .store(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
-        val pending = json(social("apple", """{"idToken":"apple-fail","nonce":"n","authorizationCode":"code"}""").expectStatus().isOk)
-        client.post().uri("/api/v1/auth/social/complete")
-            .header("X-Manyak-Consent-Token", pending["consentToken"].asText())
-            .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
-            .expectBody().jsonPath("$.accessToken").isNotEmpty
+        val first = json(social("apple", """{"idToken":"apple-fail","nonce":"n"}""").expectStatus().isOk)
+        complete(first["consentToken"].asText())
+        anyStore(org.mockito.Mockito.doThrow(IllegalStateException("apple down")).`when`(storer))
+
+        val again = json(social("apple", """{"idToken":"apple-fail","nonce":"n2","authorizationCode":"code"}""").expectStatus().isOk)
+        assertThat(again["status"].asText()).isEqualTo("COMPLETED")
+        assertThat(again["token"]["accessToken"].asText()).isNotBlank()
         org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000))
             .store(users.findAll().single().publicId.toString(), "apple-fail", "code")
 
         org.mockito.Mockito.reset(storer)
         val google = json(social("google", """{"idToken":"google-code","authorizationCode":"ignored"}""").expectStatus().isOk)
-        client.post().uri("/api/v1/auth/social/complete")
-            .header("X-Manyak-Consent-Token", google["consentToken"].asText())
-            .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
-        org.mockito.Mockito.verify(storer, org.mockito.Mockito.after(300).never())
-            .store(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+        complete(google["consentToken"].asText())
+        anyStore(org.mockito.Mockito.verify(storer, org.mockito.Mockito.after(300).never()))
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.never()).exchangeForPending(
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+        )
     }
 
     @Test

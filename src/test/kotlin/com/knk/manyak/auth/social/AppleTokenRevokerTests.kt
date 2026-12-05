@@ -167,8 +167,17 @@ class AppleTokenRevokerTests {
         }
     }
 
+    private val lockedUsers = CopyOnWriteArrayList<Long>()
+    private val accountLock = org.mockito.Mockito.mock(com.knk.manyak.auth.service.AccountLockService::class.java) { invocation ->
+        if (invocation.method.name == "lock") lockedUsers += invocation.arguments[0] as Long
+        null
+    }
+    private val transactions = org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager::class.java) { invocation ->
+        if (invocation.method.name == "getTransaction") org.springframework.transaction.support.SimpleTransactionStatus() else null
+    }
+
     private fun storer(properties: AppleAuthProperties = properties(), tokenCipher: AppleTokenCipher = cipher) =
-        AppleRefreshTokenStorer(revoker(properties), tokenCipher, accounts, logger)
+        AppleRefreshTokenStorer(revoker(properties), tokenCipher, accounts, accountLock, logger, transactions)
 
     private fun appleAccount(token: String? = null) = com.knk.manyak.auth.entity.SocialAccount(
         userId = 1L, provider = com.knk.manyak.auth.dto.SocialProvider.APPLE, providerUserId = APPLE_SUB, appleRefreshToken = token,
@@ -185,8 +194,64 @@ class AppleTokenRevokerTests {
         val ciphertext = savedCiphertexts.single()
         assertThat(ciphertext).startsWith("v1:").doesNotContain("apple-refresh-secret")
         assertThat(cipher.decrypt(ciphertext)).isEqualTo("apple-refresh-secret")
+        // 저장은 그 연동의 사용자 행을 잠근 뒤에 한다(ACCOUNT 5-2).
+        assertThat(lockedUsers).containsExactly(1L)
         val log = singleLog("apple_token_exchange", source = null)
         assertThat(log.first to log.third["result"]).isEqualTo("INFO" to "stored")
+    }
+
+    // ---- 동의 대기 전 교환(ACCOUNT 4-1-2, 5-5-7) ----
+
+    @Test
+    fun `동의 대기 전 교환은 sub를 대조한 갱신 토큰의 암호문만 돌려주고 저장하지 않는다`() {
+        val ciphertext = storer().exchangeForPending(null, APPLE_SUB, CODE)!!
+
+        assertThat(cipher.decrypt(ciphertext)).isEqualTo("apple-refresh-secret")
+        assertThat(ciphertext).doesNotContain(CODE)
+        assertThat(requests.map { it.first }).containsExactly("/auth/token")
+        assertThat(savedCiphertexts).isEmpty()
+        assertThat(lockedUsers).isEmpty()
+        assertThat(logs).isEmpty()
+    }
+
+    @Test
+    fun `동의 대기 전 교환이 실패하거나 다른 Apple 계정이면 null이고 같은 규칙의 로그를 남긴다`() {
+        responses["/auth/token"] = 400 to """{"error":"invalid_grant"}"""
+        assertThat(storer().exchangeForPending(null, APPLE_SUB, CODE)).isNull()
+        responses["/auth/token"] = tokenResponse(idToken(sub = "someone-else"))
+        assertThat(storer().exchangeForPending(null, APPLE_SUB, CODE)).isNull()
+        assertThat(storer().exchangeForPending(null, APPLE_SUB, null)).isNull()
+
+        assertThat(logs.map { Triple(it.second, it.third["result"], it.third["user_public_id"]) }).containsExactly(
+            Triple("apple_token_exchange", "exchange_failed", null),
+            Triple("apple_token_exchange", "subject_mismatch", null),
+        )
+        assertThat(logs.map { it.third.toString() }).noneMatch { CODE in it || "apple-refresh-secret" in it }
+    }
+
+    @Test
+    fun `보관한 암호문은 교환 없이 사용자 행을 잠근 뒤 저장한다`() {
+        storedAccount = appleAccount()
+        val ciphertext = cipher.encrypt("pending-refresh")
+
+        storer().storeCiphertext(USER, APPLE_SUB, ciphertext)
+
+        assertThat(requests).isEmpty()
+        assertThat(savedCiphertexts).containsExactly(ciphertext)
+        assertThat(lockedUsers).containsExactly(1L)
+        assertThat(singleLog("apple_token_exchange", source = null).third["result"]).isEqualTo("stored")
+    }
+
+    @Test
+    fun `보관한 암호문을 저장할 때 연동이 끊겼으면 복호화해 바로 철회하고 unlinked다`() {
+        storedAccount = appleAccount()
+        updatedRows = 0
+
+        storer().storeCiphertext(USER, APPLE_SUB, cipher.encrypt("pending-refresh"))
+
+        assertThat(requests.map { it.first }).containsExactly("/auth/revoke")
+        assertThat(requests.single().second).containsEntry("token", "pending-refresh")
+        assertThat(singleLog("apple_token_exchange", source = null).third["result"]).isEqualTo("unlinked")
     }
 
     @Test
