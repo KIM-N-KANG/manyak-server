@@ -627,9 +627,9 @@ class GooglePlayUnconfiguredIntegrationTests : AlternateConfigIntegrationTest() 
 class CreditProductAppPriceTests : IntegrationTest() {
     @Autowired private lateinit var properties: GroblePaymentProperties
 
-    @Test fun `설정의 앱 가격은 웹 가격의 1점4배를 100원 단위로 반올림한 6종 값이다`() {
-        assertThat(properties.products.map { it.appPriceKrw }).containsExactly(2800L, 6700L, 13200L, 38500L, 63000L, 123200L)
-        for (product in properties.products) {
+    @Test fun `설정의 앱 가격은 웹 가격의 1점4배를 100원 단위로 반올림한 6종 값이고 if_100000만 App Store 가격 단계의 123000원이다`() {
+        assertThat(properties.products.map { it.appPriceKrw }).containsExactly(2800L, 6700L, 13200L, 38500L, 63000L, 123000L)
+        for (product in properties.products.filter { it.id != "if_100000" }) {
             assertThat(product.appPriceKrw).isEqualTo(Math.round(product.webPriceKrw * 1.4 / 100) * 100)
         }
     }
