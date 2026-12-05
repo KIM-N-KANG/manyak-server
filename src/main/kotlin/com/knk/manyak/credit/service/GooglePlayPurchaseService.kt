@@ -12,6 +12,7 @@ import com.knk.manyak.credit.google.GooglePlayProductPurchase
 import com.knk.manyak.credit.google.GooglePlayUnavailableException
 import com.knk.manyak.credit.google.GooglePlayVerificationException
 import com.knk.manyak.credit.repository.CreditOrderRepository
+import com.knk.manyak.global.error.CodedResponseStatusException
 import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.core.env.Environment
@@ -84,7 +85,12 @@ class GooglePlayPurchaseService(
         suspensionGuard.requireActive(userId)
         val product = products.products.find { it.id == productId }
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "지원하지 않는 이프 상품입니다.")
-        if (!properties.configured) throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Google Play 결제가 설정되지 않았습니다.")
+        if (!properties.configured) {
+            // 예상한 미설정 응답이라 Sentry로 보내지 않는다(5-4-7은 500과 Google Play 조회 실패 502만 수집).
+            throw CodedResponseStatusException(
+                HttpStatus.SERVICE_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE.name, "Google Play 결제가 설정되지 않았습니다.", reportable = false,
+            )
+        }
         val reference = purchaseTokenHash(token)
         existing(userId, productId, reference)?.let { return it }
         val purchase = try {

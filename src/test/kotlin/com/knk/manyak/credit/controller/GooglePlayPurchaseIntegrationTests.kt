@@ -27,6 +27,9 @@ import com.knk.manyak.support.AlternateConfigIntegrationTest
 import com.knk.manyak.support.DatabaseCleaner
 import com.knk.manyak.support.IntegrationTest
 import io.micrometer.core.instrument.MeterRegistry
+import io.sentry.Sentry
+import io.sentry.SentryEvent
+import io.sentry.SentryOptions
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -53,6 +56,7 @@ import org.springframework.test.web.servlet.client.RestTestClient
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -242,9 +246,15 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         `when`(google.getProductPurchase(PACKAGE, "if_5000", token)).thenThrow(GooglePlayUnavailableException())
         val before = metric("purchase", "error")
 
-        val body = client.post().uri(PATH).header("Authorization", bearer(user)).contentType(MediaType.APPLICATION_JSON)
-            .body(mapOf("productId" to "if_5000", "purchaseToken" to token))
-            .exchange().expectStatus().isEqualTo(502).expectBody(String::class.java).returnResult().responseBody!!
+        lateinit var body: String
+        val captured = sentryEvents {
+            body = client.post().uri(PATH).header("Authorization", bearer(user)).contentType(MediaType.APPLICATION_JSON)
+                .body(mapOf("productId" to "if_5000", "purchaseToken" to token))
+                .exchange().expectStatus().isEqualTo(502).expectBody(String::class.java).returnResult().responseBody!!
+        }
+        // Google Play 조회 실패의 502는 Sentry로 보낸다(5-4-7). 토큰은 싣지 않는다.
+        assertThat(captured).hasSize(1)
+        assertThat(captured.single().toString()).doesNotContain(token)
 
         assertThat(body).contains("BAD_GATEWAY").doesNotContain(token).doesNotContain("androidpublisher")
         assertThat(output).doesNotContain(token).doesNotContain("androidpublisher")
@@ -389,20 +399,26 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.REFUNDED)
     }
 
-    @Test fun `목록 조회가 실패하면 회수 없이 실패 로그를 남기고 다음 실행에서 처리한다`() {
+    @Test fun `목록 조회가 실패하면 회수 없이 실패 로그를 남기고 소비 재시도는 실행하며 다음 실행에서 회수한다`() {
         val user = user()
         stub(user, "token-list-fail")
+        stub(user, "token-pending-consume")
         purchase(user, "token-list-fail")
+        doThrow(GooglePlayUnavailableException()).doNothing().`when`(google).consume(PACKAGE, "if_5000", "token-pending-consume")
+        purchase(user, "token-pending-consume")
         `when`(google.listVoidedPurchases(eqv(PACKAGE), anyLong()))
             .thenThrow(GooglePlayUnavailableException())
             .thenReturn(listOf(GooglePlayVoidedPurchase("token-list-fail", null)))
 
         reconciler.run()
-        assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(orders.findByProviderRef(purchaseTokenHash("token-list-fail"))!!.status).isEqualTo(CreditOrderStatus.COMPLETED)
         verify(structuredLogger).event("google_play_voided_reconciliation_failed", mapOf("error" to "GooglePlayUnavailableException"))
+        // 목록 조회 실패와 무관하게 같은 실행에서 남은 토큰을 소비한다(4-1-21 격리).
+        assertThat(orders.findByProviderRef(purchaseTokenHash("token-pending-consume"))!!.consumeToken).isNull()
+        verify(google, times(2)).consume(PACKAGE, "if_5000", "token-pending-consume")
 
         reconciler.run()
-        assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.REFUNDED)
+        assertThat(orders.findByProviderRef(purchaseTokenHash("token-list-fail"))!!.status).isEqualTo(CreditOrderStatus.REFUNDED)
     }
 
     @Test fun `주문 하나의 회수가 실패해도 나머지 주문을 회수하고 실패 로그를 남긴다`() {
@@ -464,6 +480,38 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         assertThat(orders.findAll().map { it.consumeToken }).containsExactlyInAnyOrder("token-get-fails", "token-consume-fails", null)
     }
 
+    @Test fun `소비 재시도의 조회 결과에 consumptionState가 없으면 조회 실패로 보고 토큰을 남긴다`() {
+        val user = user()
+        stub(user, "token-no-consumption-state")
+        doThrow(GooglePlayUnavailableException()).`when`(google).consume(PACKAGE, "if_5000", "token-no-consumption-state")
+        purchase(user, "token-no-consumption-state")
+        stub(user, "token-no-consumption-state", purchased(googlePlayAccountId(user.publicId), consumptionState = null))
+        val failed = metric("consume", "failed")
+        val cleared = metric("consume", "cleared")
+
+        reconciler.run()
+
+        assertThat(orders.findAll().single().consumeToken).isEqualTo("token-no-consumption-state")
+        verify(google, times(1)).consume(PACKAGE, "if_5000", "token-no-consumption-state")
+        assertThat(metric("consume", "failed") - failed).isEqualTo(1.0)
+        assertThat(metric("consume", "cleared") - cleared).isZero()
+    }
+
+    @Test fun `소비 재시도에서 Google Play가 모르는 토큰이면 소비 요청 없이 토큰만 지운다`() {
+        val user = user()
+        stub(user, "token-unknown-on-retry")
+        doThrow(GooglePlayUnavailableException()).`when`(google).consume(PACKAGE, "if_5000", "token-unknown-on-retry")
+        purchase(user, "token-unknown-on-retry")
+        `when`(google.getProductPurchase(PACKAGE, "if_5000", "token-unknown-on-retry")).thenThrow(GooglePlayVerificationException())
+        val cleared = metric("consume", "cleared")
+
+        reconciler.run()
+
+        assertThat(orders.findAll().single().consumeToken).isNull()
+        verify(google, times(1)).consume(PACKAGE, "if_5000", "token-unknown-on-retry")
+        assertThat(metric("consume", "cleared") - cleared).isEqualTo(1.0)
+    }
+
     @Test fun `무효 구매로 회수된 주문은 토큰을 지우고 소비를 요청하지 않는다`() {
         val user = user()
         stub(user, "token-voided-pending")
@@ -511,7 +559,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
 
     private fun purchased(
         account: String?, state: Int = 0, productId: String? = "if_5000", quantity: Int? = 1,
-        purchaseType: Int? = null, consumptionState: Int = 0,
+        purchaseType: Int? = null, consumptionState: Int? = 0,
     ) = GooglePlayProductPurchase(
         purchaseState = state, consumptionState = consumptionState, productId = productId, quantity = quantity,
         purchaseType = purchaseType, obfuscatedExternalAccountId = account,
@@ -556,12 +604,17 @@ class GooglePlayUnconfiguredIntegrationTests : AlternateConfigIntegrationTest() 
     @Autowired private lateinit var google: GooglePlayClient
     @Autowired private lateinit var reconciler: GooglePlayVoidedPurchaseReconciler
 
-    @Test fun `미설정이면 구매 적립은 조회 없이 503이고 무효 구매 대사는 조회하지 않는다`() {
+    @Test fun `미설정이면 구매 적립은 조회 없이 Sentry에 보내지 않는 503이고 무효 구매 대사는 조회하지 않는다`() {
         cleaner.cleanAll()
         val user = users.save(User(nickname = "구매 회원"))
-        client.post().uri(PATH).header("Authorization", "Bearer ${jwt.issueAccessToken(user.publicId)}")
-            .contentType(MediaType.APPLICATION_JSON).body(mapOf("productId" to "if_5000", "purchaseToken" to "token"))
-            .exchange().expectStatus().isEqualTo(503).expectBody().jsonPath("$.code").isEqualTo("SERVICE_UNAVAILABLE")
+        val captured = sentryEvents {
+            client.post().uri(PATH).header("Authorization", "Bearer ${jwt.issueAccessToken(user.publicId)}")
+                .contentType(MediaType.APPLICATION_JSON).body(mapOf("productId" to "if_5000", "purchaseToken" to "token"))
+                .exchange().expectStatus().isEqualTo(503).expectBody().jsonPath("$.code").isEqualTo("SERVICE_UNAVAILABLE")
+                .jsonPath("$.message").isEqualTo("Google Play 결제가 설정되지 않았습니다.")
+        }
+        // 미설정 503은 예상한 응답이라 Sentry로 보내지 않는다(5-4-7은 500과 Google Play 502만 수집).
+        assertThat(captured).isEmpty()
 
         reconciler.run()
 
@@ -580,4 +633,15 @@ class CreditProductAppPriceTests : IntegrationTest() {
             assertThat(product.appPriceKrw).isEqualTo(Math.round(product.webPriceKrw * 1.4 / 100) * 100)
         }
     }
+}
+
+/** 블록 실행 중 Sentry로 보낸 이벤트. 전송은 beforeSend에서 막는다. */
+private fun sentryEvents(block: () -> Unit): List<SentryEvent> {
+    val captured = CopyOnWriteArrayList<SentryEvent>()
+    Sentry.init { options ->
+        options.dsn = "http://test@localhost/1"
+        options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> captured.add(event); null }
+    }
+    try { block() } finally { Sentry.close() }
+    return captured
 }
