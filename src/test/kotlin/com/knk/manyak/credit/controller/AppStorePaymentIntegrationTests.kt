@@ -375,6 +375,35 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(transactions.count()).isEqualTo(1)
     }
 
+    @Test fun `거래가 없는 구매 알림은 주문과 잔액 변화 없이 200이다`() {
+        val user = user()
+        val ignored = notificationMetric("ignored")
+
+        notify(notification("ONE_TIME_CHARGE", null))
+
+        assertThat(orders.count()).isZero()
+        assertThat(transactions.count()).isZero()
+        assertThat(walletService.balanceOf(user.id)).isZero()
+        assertThat(notificationMetric("ignored") - ignored).isEqualTo(1.0)
+    }
+
+    @Test fun `취소 시각이 없는 환불 알림은 완료 주문과 주문 없는 거래 모두 변화 없이 200이다`() {
+        val user = user()
+        val ordered = transaction(user)
+        purchase(user, sign(ordered))
+        val ignored = notificationMetric("ignored")
+
+        notify(notification("REFUND", ordered))
+        notify(notification("REFUND", transaction(user)))
+
+        val order = orders.findAll().single()
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(order.providerEventAt).isNull()
+        assertThat(reversals()).isEmpty()
+        assertThat(walletService.balanceOf(user.id)).isEqualTo(5000)
+        assertThat(notificationMetric("ignored") - ignored).isEqualTo(2.0)
+    }
+
     @Test fun `주문 없는 환불 알림은 적립 없는 환불 주문을 만들고 환불 이벤트를 한 번 발행한다`() {
         val user = user()
         val revokedAt = Instant.now()

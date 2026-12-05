@@ -65,6 +65,15 @@ class AppStorePaymentRulesTests {
             .isEqualTo("번들")
     }
 
+    @Test fun `앱 Apple ID가 비어 있는 개발 환경에 온 운영 환경 알림은 무시한다`() {
+        val noAppleId = AppStorePaymentProperties(bundleId = "app.manyak.ios")
+        val production = mapper.readTree("""{"bundleId":"app.manyak.ios","environment":"Production","appAppleId":1234567890}""")
+        val sandbox = mapper.readTree("""{"bundleId":"app.manyak.ios","environment":"Sandbox"}""")
+
+        assertThat(appStoreNotificationIgnoreReason(production, noAppleId, allowSandbox = true)).isEqualTo("앱 Apple ID")
+        assertThat(appStoreNotificationIgnoreReason(sandbox, noAppleId, allowSandbox = true)).isNull()
+    }
+
     @Test fun `계정 토큰은 UUID 문자열만 회원 공개 식별자로 읽는다`() {
         val id = UUID.fromString("7c9e6679-7425-40de-944b-e07fc1f90ae7")
         assertThat(appStoreAccount("7c9e6679-7425-40de-944b-e07fc1f90ae7")).isEqualTo(id)
