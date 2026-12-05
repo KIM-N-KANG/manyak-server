@@ -313,6 +313,7 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             route(HttpMethod.GET, "/api/v1/guests/consents"),
             route(HttpMethod.POST, "/api/v1/guests/consents"),
             route(HttpMethod.POST, "/api/v1/webhooks/groble"),
+            route(HttpMethod.POST, "/api/v1/webhooks/app-store"),
             route(HttpMethod.POST, "/api/v1/auth/login/google"),
             route(HttpMethod.POST, "/api/v1/auth/login/kakao"),
             route(HttpMethod.POST, "/api/v1/auth/token/refresh"),
