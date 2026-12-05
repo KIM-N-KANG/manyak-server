@@ -170,6 +170,7 @@ POST /api/v1/stories/{storyId}/reports reportStory
 POST /api/v1/users/me/consents recordConsents
 POST /api/v1/users/me/credits/attendance claimAttendance
 POST /api/v1/users/me/credits/orders create_1
+POST /api/v1/users/me/credits/purchases/google-play purchaseGooglePlay
 POST /api/v1/users/me/invite/redeem redeemInviteCode
 POST /api/v1/users/me/notifications/read-all readAll
 POST /api/v1/users/me/notifications/{notificationId}/read read

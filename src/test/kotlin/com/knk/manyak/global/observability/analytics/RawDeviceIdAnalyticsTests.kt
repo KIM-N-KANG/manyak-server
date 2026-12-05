@@ -187,7 +187,7 @@ class RawDeviceIdAnalyticsTests {
         filter.doFilter(request().apply {
             addHeader(RequestCorrelationFilter.HEADER_PLATFORM, "ios")
             addHeader(RequestCorrelationFilter.HEADER_APP_VERSION, "1.0.0")
-        }, MockHttpServletResponse(), FilterChain { _, _ -> webhook.paymentPurchaseSucceeded(1L, 1L, "product", 1000, 10) })
+        }, MockHttpServletResponse(), FilterChain { _, _ -> webhook.paymentPurchaseSucceeded(1L, 1L, "GROBLE", "product", 1000, 10) })
         assertThat(payload(events.single())).doesNotContainKeys("platform", "app_version", "device_id")
     }
 
