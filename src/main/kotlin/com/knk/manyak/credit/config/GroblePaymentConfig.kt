@@ -21,7 +21,7 @@ data class CreditProduct(
     val base: Long,
     val bonus: Long,
     val webPriceKrw: Long,
-    /** Google Play 앱 가격. 앱 주문의 가격은 적립 시점의 이 값이다. */
+    /** Google Play와 App Store 공통 앱 가격. 앱 주문의 가격은 적립 시점의 이 값이다. */
     val appPriceKrw: Long,
     val paymentUrl: String = "",
 ) {

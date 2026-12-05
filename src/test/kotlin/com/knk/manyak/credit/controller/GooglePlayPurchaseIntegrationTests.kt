@@ -635,8 +635,8 @@ class CreditProductAppPriceTests : IntegrationTest() {
     }
 }
 
-/** 블록 실행 중 Sentry로 보낸 이벤트. 전송은 beforeSend에서 막는다. */
-private fun sentryEvents(block: () -> Unit): List<SentryEvent> {
+/** 블록 실행 중 Sentry로 보낸 이벤트. 전송은 beforeSend에서 막는다. App Store 결제 테스트도 쓴다. */
+internal fun sentryEvents(block: () -> Unit): List<SentryEvent> {
     val captured = CopyOnWriteArrayList<SentryEvent>()
     Sentry.init { options ->
         options.dsn = "http://test@localhost/1"

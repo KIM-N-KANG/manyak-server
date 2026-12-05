@@ -45,7 +45,7 @@
 | [public.push_message_templates](public.push_message_templates.md) | 7 |  | BASE TABLE |
 | [public.story_character_images](public.story_character_images.md) | 8 |  | BASE TABLE |
 | [public.push_campaigns](public.push_campaigns.md) | 18 |  | BASE TABLE |
-| [public.credit_orders](public.credit_orders.md) | 15 |  | BASE TABLE |
+| [public.credit_orders](public.credit_orders.md) | 16 |  | BASE TABLE |
 | [public.groble_refund_marks](public.groble_refund_marks.md) | 3 |  | BASE TABLE |
 | [public.user_consents](public.user_consents.md) | 4 |  | BASE TABLE |
 | [public.guest_consents](public.guest_consents.md) | 4 |  | BASE TABLE |
@@ -614,6 +614,7 @@ erDiagram
   timestamp_with_time_zone refunded_at
   bigint reversal_shortfall
   varchar_4096_ consume_token
+  timestamp_with_time_zone provider_event_at
 }
 "public.groble_refund_marks" {
   varchar_255_ merchant_uid

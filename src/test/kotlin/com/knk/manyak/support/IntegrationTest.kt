@@ -15,7 +15,9 @@ import com.knk.manyak.chat.service.ChatGenerationEvents
 import com.knk.manyak.chat.service.ChatGenerationReceivers
 import com.knk.manyak.chat.service.ChatGenerationStore
 import com.knk.manyak.chat.service.ChatRealtimeImageService
+import com.knk.manyak.credit.appstore.AppStoreTestRootConfig
 import com.knk.manyak.credit.google.GooglePlayClient
+import com.knk.manyak.credit.repository.CreditOrderRepository
 import com.knk.manyak.credit.repository.CreditPolicyRepository
 import com.knk.manyak.credit.repository.CreditWalletRepository
 import com.knk.manyak.credit.service.CreditWalletService
@@ -76,6 +78,9 @@ import java.util.concurrent.Executor
         // Google Play 결제를 켠다. 실제 호출은 아래 GooglePlayClient 목이 막으므로 키는 형식 없는 더미 값이다.
         "manyak.payment.google-play.service-account-json=test-only-service-account",
         "manyak.payment.google-play.package-name=${IntegrationTest.GOOGLE_PLAY_PACKAGE_NAME}",
+        // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
+        "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
+        "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
         // 환경변수(MANYAK_SLACK_FEEDBACK_WEBHOOK_URL·MANYAK_GOOGLE_FORM_FEEDBACK_ID)가 export돼 있어도 외부 발송을 막는다.
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
@@ -91,6 +96,7 @@ import java.util.concurrent.Executor
     MigrationIndexEventTestConfig::class,
     SubmissionApprovalTestSupport::class,
     NoResponseRetryRestTestClientConfig::class,
+    AppStoreTestRootConfig::class,
 )
 @MockitoSpyBean(
     types = [
@@ -103,6 +109,7 @@ import java.util.concurrent.Executor
         CreditPolicyRepository::class,
         CreditWalletRepository::class,
         CreditWalletService::class,
+        CreditOrderRepository::class,
         PushCampaignRepository::class,
         PushTargetRepository::class,
         UserNotificationStore::class,
@@ -138,5 +145,7 @@ abstract class IntegrationTest {
         const val INTERNAL_SHARED_SECRET = "internal-push-test-secret"
         const val GROBLE_WEBHOOK_SECRET = "test-only-groble-secret"
         const val GOOGLE_PLAY_PACKAGE_NAME = "app.manyak.test"
+        const val APP_STORE_BUNDLE_ID = "app.manyak.test.ios"
+        const val APP_STORE_APP_APPLE_ID = "1234567890"
     }
 }
