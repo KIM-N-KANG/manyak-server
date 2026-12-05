@@ -14,11 +14,13 @@
 | created_at | timestamp with time zone | now() | false |  |  |  |
 | updated_at | timestamp with time zone | now() | false |  |  |  |
 | deleted_at | timestamp with time zone |  | true |  |  |  |
+| apple_refresh_token | text |  | true |  |  | Apple 갱신 토큰 암호문(v1:base64(IV\|\|암호문)). 키는 MANYAK_APPLE_TOKEN_ENCRYPTION_KEY. 탈퇴 시 NULL |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
+| chk_social_accounts_apple_refresh_token_provider | CHECK | CHECK (((apple_refresh_token IS NULL) OR ((provider)::text = 'APPLE'::text))) |
 | ck_social_accounts_provider | CHECK | CHECK (((provider)::text = ANY ((ARRAY['GOOGLE'::character varying, 'KAKAO'::character varying, 'APPLE'::character varying, 'NAVER'::character varying])::text[]))) |
 | social_accounts_user_id_fkey | FOREIGN KEY | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE |
 | social_accounts_pkey | PRIMARY KEY | PRIMARY KEY (id) |
@@ -54,6 +56,7 @@ erDiagram
   timestamp_with_time_zone created_at
   timestamp_with_time_zone updated_at
   timestamp_with_time_zone deleted_at
+  text apple_refresh_token
 }
 "public.users" {
   bigint id
