@@ -271,6 +271,8 @@ Accept: application/json
 # 토큰과 대기 코드는 커밋하거나 client.log로 출력하지 않습니다.
 # 게이트 검증은 MANYAK_AUTH_CONSENT_GATE_ENABLED=true로 재기동 후 실행합니다.
 # 광고 수신 동의는 아래 완료 요청에 넣지 않고 기존 push-settings API를 사용합니다.
+# Apple(KNK-2363)은 socialProvider를 apple로 바꾸고, 앱이 Apple 요청에 해시로 넣은 원문 nonce를 private 환경 변수
+# socialNonce에 넣습니다. identityToken은 socialIdToken에 넣습니다. Google, Kakao는 nonce를 무시합니다.
 @socialProvider = google
 
 ### C0. 서버 상태
@@ -281,7 +283,7 @@ POST {{baseUrl}}/api/v1/auth/social/{{socialProvider}}
 Content-Type: application/json
 X-Manyak-Device-Id: consent-manual-device
 
-{"idToken":"{{socialIdToken}}"}
+{"idToken":"{{socialIdToken}}","nonce":"{{socialNonce}}"}
 
 > {%
     client.test("인증 응답은 두 상태 중 하나다", () => {
@@ -415,13 +417,53 @@ GET {{baseUrl}}/api/v1/stories/genres?q=판타지
 Authorization: Bearer {{unconsentedAccess}}
 
 ### 인증 정합 1. 미지원 소셜 제공자 — 인증 헤더 없이 400
-POST {{baseUrl}}/api/v1/auth/social/apple
+POST {{baseUrl}}/api/v1/auth/social/naver
 Content-Type: application/json
 
 { "idToken": "unsupported-provider-proof" }
 
 > {%
     client.test("미지원 제공자는 인증 요구 없이 400이다", () => {
+        client.assert(response.status === 400 && response.body.code === "BAD_REQUEST",
+            `400 BAD_REQUEST가 아닙니다. actual=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 인증 정합 1-1. Apple 소셜 인증의 nonce 누락 — 증명을 보기 전에 400 (KNK-2363, ACCOUNT 4-2-2)
+POST {{baseUrl}}/api/v1/auth/social/apple
+Content-Type: application/json
+
+{ "idToken": "apple-identity-token-without-nonce" }
+
+> {%
+    client.test("Apple 요청에 nonce가 없으면 400이다", () => {
+        client.assert(response.status === 400 && response.body.code === "BAD_REQUEST",
+            `400 BAD_REQUEST가 아닙니다. actual=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 인증 정합 1-2. Apple 소셜 인증의 nonce 불일치 — 401 (서명, 만료, nonce 실패를 구분하지 않음)
+# 검증기가 증명을 받아야 하므로 실제 Apple identityToken을 socialIdToken에 넣고, 앱이 쓴 원문과 다른 nonce를 보냅니다.
+POST {{baseUrl}}/api/v1/auth/social/apple
+Content-Type: application/json
+
+{ "idToken": "{{socialIdToken}}", "nonce": "not-the-nonce-used-by-the-app" }
+
+> {%
+    client.test("nonce 해시가 증명과 다르면 401이다", () => {
+        client.assert(response.status === 401, `401이 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 인증 정합 1-3. 호환 로그인의 apple — 토큰 헤더와 무관하게 400 (ACCOUNT 4-2-4)
+POST {{baseUrl}}/api/v1/auth/login/apple
+Authorization: Bearer invalid-token
+Content-Type: application/json
+
+{ "idToken": "apple-identity-token" }
+
+> {%
+    client.test("호환 로그인은 Apple을 받지 않는다", () => {
         client.assert(response.status === 400 && response.body.code === "BAD_REQUEST",
             `400 BAD_REQUEST가 아닙니다. actual=${JSON.stringify(response.body)}`);
     });

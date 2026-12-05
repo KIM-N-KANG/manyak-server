@@ -8,6 +8,7 @@ import com.knk.manyak.auth.dto.wireValue
 import com.knk.manyak.auth.repository.SocialAccountRepository
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.auth.social.SocialIdTokenVerifier
+import com.knk.manyak.auth.social.requireNonceFor
 import com.knk.manyak.auth.security.requireActiveStatus
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
@@ -71,9 +72,10 @@ class AccountLinkService(
     fun reauthenticate(userId: Long, request: SocialReauthRequest): LinkCodeResponse = SocialAuthPrivacyFilter.safely {
         requireLinkableAccount(userId)
         val verifier = verifierOrBadRequest(request.provider)
+        requireNonceFor(request.provider, request.nonce)
 
         val info = try {
-            verifier.verify(request.idToken)
+            verifier.verify(request.idToken, request.nonce)
         } catch (ex: Exception) {
             throw reauthFailed(ex)
         }
@@ -100,11 +102,12 @@ class AccountLinkService(
         var identityFailure: AnalyticsErrorType? = null
         try {
             val verifier = verifierOrBadRequest(provider)
+            requireNonceFor(provider, request.nonce)
             requireLinkCode(userId, linkCode)
             requireLinkableAccount(userId)
 
             val target = try {
-                verifier.verify(request.idToken)
+                verifier.verify(request.idToken, request.nonce)
             } catch (ex: Exception) {
                 identityFailure = if (AnalyticsErrorType.fromThrowable(ex) == AnalyticsErrorType.NETWORK) {
                     AnalyticsErrorType.NETWORK
@@ -152,7 +155,7 @@ class AccountLinkService(
 
     /**
      * `GET /auth/me`가 노출하는 연동 상태. 값은 **소문자**로 고정하고(프론트 경로·NextAuth provider ID가 소문자)
-     * 정렬은 enum 선언 순으로 고정한다. 로그인 경로가 없는 예약 provider(APPLE·NAVER)는 노출하지 않는다.
+     * 정렬은 enum 선언 순(google, kakao, apple)으로 고정한다. 로그인 경로가 없는 예약 provider(NAVER)는 노출하지 않는다.
      */
     fun linkedProviders(userId: Long): List<String> =
         socialAccountRepository.findByUserId(userId)
@@ -246,7 +249,7 @@ class AccountLinkService(
         }
     }
 
-    /** 로그인 경로가 배선된 provider만 연동 대상이다(APPLE·NAVER는 enum 예약분). */
+    /** 로그인 경로가 배선된 provider만 연동 대상이다(NAVER는 enum 예약분). */
     private fun verifierOrBadRequest(provider: SocialProvider): SocialIdTokenVerifier =
         verifiers[provider]
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 방식입니다.")

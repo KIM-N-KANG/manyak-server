@@ -95,7 +95,7 @@ class ServerAnalytics(
     fun feedbackSubmissionFailed(userId: Long?, errorType: AnalyticsErrorType) =
         emitForUser(EVENT_FEEDBACK_FAILED, userId, mapOf("error_type" to errorType.wireValue))
 
-    // --- 로그인(googleLogin·kakaoLogin) ---
+    // --- 로그인(googleLogin·kakaoLogin·appleLogin) ---
 
     /** 성공 시엔 이미 해석된 회원 public_id가 있으므로 조회 없이 회원 식별로 발행한다. [provider]는 소문자 표기(`google`, `kakao`)다. */
     fun socialLoginSucceeded(provider: String, userPublicId: String, isNewUser: Boolean, isRejoined: Boolean = false) =
@@ -112,11 +112,12 @@ class ServerAnalytics(
     /**
      * provider별 로그인 이벤트명 (성공, 실패). 이벤트명은 provider마다 갈리며, 기존 googleLogin 이벤트명은
      * 운영에서 발행 중이라 그대로 유지한다(개명하면 대시보드·퍼널이 끊긴다).
-     * 로그인 경로가 없는 예약 provider(APPLE·NAVER)는 null이라 발행을 건너뛴다 — 관측이 로그인을 깨지 않아야 한다.
+     * 로그인 경로가 없는 예약 provider(NAVER)는 null이라 발행을 건너뛴다 — 관측이 로그인을 깨지 않아야 한다.
      */
     private fun loginEvents(provider: String): Pair<String, String>? = when (provider) {
         "google" -> EVENT_GOOGLE_LOGIN_SUCCEEDED to EVENT_GOOGLE_LOGIN_FAILED
         "kakao" -> EVENT_KAKAO_LOGIN_SUCCEEDED to EVENT_KAKAO_LOGIN_FAILED
+        "apple" -> EVENT_APPLE_LOGIN_SUCCEEDED to EVENT_APPLE_LOGIN_FAILED
         else -> null
     }
 
@@ -307,6 +308,8 @@ class ServerAnalytics(
         const val EVENT_GOOGLE_LOGIN_FAILED = "server_login_googleLogin_processed_failed"
         const val EVENT_KAKAO_LOGIN_SUCCEEDED = "server_login_kakaoLogin_processed_succeeded"
         const val EVENT_KAKAO_LOGIN_FAILED = "server_login_kakaoLogin_processed_failed"
+        const val EVENT_APPLE_LOGIN_SUCCEEDED = "server_login_appleLogin_processed_succeeded"
+        const val EVENT_APPLE_LOGIN_FAILED = "server_login_appleLogin_processed_failed"
         const val EVENT_LINK_SUCCEEDED = "server_link_socialLink_processed_succeeded"
         const val EVENT_LINK_FAILED = "server_link_socialLink_processed_failed"
         const val EVENT_WITHDRAWAL_SUCCEEDED = "server_account_withdrawal_processed_succeeded"

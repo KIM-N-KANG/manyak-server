@@ -75,9 +75,9 @@ class SocialLoginService(
         }
     }
 
-    fun verifyIdentity(provider: SocialProvider, idToken: String): SocialUserInfo {
+    fun verifyIdentity(provider: SocialProvider, idToken: String, nonce: String? = null): SocialUserInfo {
         return try {
-            verifierFor(provider).verify(idToken)
+            verifierFor(provider).verify(idToken, nonce)
         } catch (e: Exception) {
             serverAnalytics.socialLoginFailed(provider.wireValue, classifyVerifyError(e))
             throw e
@@ -114,7 +114,7 @@ class SocialLoginService(
     }
 
     /**
-     * provider의 검증기를 찾는다. 배선이 없는 provider(APPLE·NAVER는 enum에만 예약 — 스펙 §4-5)는
+     * provider의 검증기를 찾는다. 배선이 없는 provider(NAVER는 enum에만 예약 — 스펙 §4-5)는
      * 토큰을 보지 않고 401로 막는다(fail-closed). 검증 없는 로그인 경로가 열리는 것보다 거부가 안전하다.
      */
     private fun verifierFor(provider: SocialProvider): SocialIdTokenVerifier =

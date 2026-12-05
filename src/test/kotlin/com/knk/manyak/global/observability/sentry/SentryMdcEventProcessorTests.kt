@@ -42,6 +42,7 @@ class SentryMdcEventProcessorTests {
         "/api/v1/auth/links/reauth", "/api/v1/auth/links/google", "/api/v1/auth/links/kakao",
         "/api/v1/auth/social/unknown", "/api/v1/auth/links/unknown",
         "/api/v1/auth/links/KaKaO",
+        "/api/v1/auth/social/apple", "/api/v1/auth/login/apple", "/api/v1/auth/links/apple",
     ])
     fun `스펙 5-4-8 인증 경로의 event와 transaction에서 요청 필드 4종을 제거한다`(path: String) {
         for (url in listOf("https://api.example.com$path?source=test", path)) {
@@ -58,6 +59,17 @@ class SentryMdcEventProcessorTests {
                 assertRequestPolicy(url, scrub = false, method = method)
             }
         }
+    }
+
+    @Test
+    fun `회원 탈퇴 요청은 Apple 인가 코드가 있을 수 있어 요청 필드를 제거하고 같은 경로의 다른 메서드는 보존한다`() {
+        // ACCOUNT 5-4-8: 회원 탈퇴 경로의 본문에는 appleAuthorizationCode가 실린다(KNK-2363).
+        for (url in listOf("/api/v1/users/me", "https://api.example.com/api/v1/users/me")) {
+            assertRequestPolicy(url, scrub = true, method = "DELETE")
+            assertRequestPolicy(url, scrub = true, method = "delete")
+            assertRequestPolicy(url, scrub = false, method = "PATCH")
+        }
+        assertRequestPolicy("/api/v1/users/me/personas", scrub = false, method = "DELETE")
     }
 
     @Test

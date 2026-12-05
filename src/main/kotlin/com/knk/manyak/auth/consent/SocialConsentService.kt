@@ -6,6 +6,7 @@ import com.knk.manyak.auth.dto.wireValue
 import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.social.SocialAccountRegistrar
 import com.knk.manyak.auth.social.SocialLoginService
+import com.knk.manyak.auth.social.requireNonceFor
 import com.knk.manyak.auth.social.SocialUserInfo
 import com.knk.manyak.global.observability.analytics.AnalyticsErrorType
 import com.knk.manyak.global.observability.analytics.ServerAnalytics
@@ -26,9 +27,11 @@ class SocialConsentService(
     private val codes: ConsentTokenStore,
     private val analytics: ServerAnalytics,
 ) {
-    fun start(provider: SocialProvider, idToken: String, deviceId: String?): SocialAuthResponse = safely {
+    fun start(provider: SocialProvider, idToken: String, deviceId: String?, nonce: String? = null): SocialAuthResponse = safely {
+        // nonce 누락은 형식 오류다. 아래 401 변환에 섞이지 않게 검증 전에 400으로 끊는다.
+        requireNonceFor(provider, nonce)
         val info = try {
-            login.verifyIdentity(provider, idToken)
+            login.verifyIdentity(provider, idToken, nonce)
         } catch (_: ResponseStatusException) {
             // JWT 라이브러리의 cause 메시지에 토큰 또는 클레임이 들어갈 수 있다.
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 ID 토큰입니다.")

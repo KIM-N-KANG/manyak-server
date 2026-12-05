@@ -1,6 +1,8 @@
 package com.knk.manyak.auth.service
 
+import com.knk.manyak.auth.dto.SocialProvider
 import com.knk.manyak.auth.dto.UserStatus
+import com.knk.manyak.auth.event.AppleTokenRevocationRequested
 import com.knk.manyak.auth.repository.SocialAccountRepository
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.auth.token.RefreshTokenStore
@@ -40,7 +42,7 @@ class UserWithdrawalService(
 ) {
 
     @Transactional
-    fun withdraw(userId: Long?) {
+    fun withdraw(userId: Long?, appleAuthorizationCode: String? = null) {
         val id = userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증입니다.")
         // 사용자 행을 **잠그고** 읽는다(KNK-1053, Codex 4차 리뷰 P1). [User]에는 `@Version`도 `@DynamicUpdate`도
         // 없어 dirty checking UPDATE가 전 컬럼을 자기 스냅샷으로 덮는다. 잠그지 않으면 탈퇴가 읽은 뒤 커밋된
@@ -75,7 +77,10 @@ class UserWithdrawalService(
         user.profileThumbnailBase64 = null
         // 이메일은 지우고 provider_user_id는 남긴다: 이메일은 그 자체로 연락 가능한 개인정보라 파기 대상이지만,
         // provider_user_id는 제공자 없이는 누구인지 알 수 없는 pseudonymous ID이고 재가입 매칭 키다.
-        socialAccountRepository.findByUserId(id).forEach { social ->
+        val socials = socialAccountRepository.findByUserId(id)
+        // 연동을 끊기 전에 판정한다. 탈퇴 직전에 Apple 활성 연동이 있던 회원만 철회 대상이다(ACCOUNT 4-1-14).
+        val hadAppleLink = socials.any { it.provider == SocialProvider.APPLE && it.deletedAt == null }
+        socials.forEach { social ->
             social.deletedAt = now
             social.email = null
         }
@@ -86,6 +91,11 @@ class UserWithdrawalService(
         // push 리스너가 flush+clear 하므로 엔티티 수정은 모두 이 앞에서 한다(뒤에서 바꾼 user·social 변경은 조용히 유실된다).
         events.publishEvent(UserWithdrawnEvent(id))
         refreshTokenStore.revokeAllForUser(id)
+        // 커밋 뒤 비동기로 철회한다(AppleTokenRevocationListener). 응답은 기다리지 않고 롤백되면 실행하지 않는다.
+        // Apple 연동이 없는 회원의 코드는 무시한다. 코드가 없으면 철회기가 WARN만 남긴다.
+        if (hadAppleLink) {
+            events.publishEvent(AppleTokenRevocationRequested(user.publicId.toString(), appleAuthorizationCode))
+        }
         analytics.withdrawalSucceeded(
             user.publicId.toString(), ChronoUnit.DAYS.between(user.createdAt, now),
             user.withdrawnFromStatus == UserStatus.SUSPENDED,

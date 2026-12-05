@@ -196,8 +196,8 @@ class ServerAnalyticsTest {
 
     @Test
     fun `로그인 경로가 없는 예약 provider는 이벤트를 발행하지 않는다`() {
-        // APPLE·NAVER는 enum 예약분이다(스펙 §4-5). 이벤트명을 지어내지 않고 조용히 건너뛴다(관측이 로그인을 깨지 않게).
-        analytics.socialLoginSucceeded("apple", userPublicId = memberPublicId.toString(), isNewUser = true)
+        // NAVER는 enum 예약분이다(스펙 §4-5). 이벤트명을 지어내지 않고 조용히 건너뛴다(관측이 로그인을 깨지 않게).
+        analytics.socialLoginSucceeded("naver", userPublicId = memberPublicId.toString(), isNewUser = true)
         analytics.socialLoginFailed("naver", AnalyticsErrorType.VALIDATION)
 
         assertThat(publisher.events).isEmpty()

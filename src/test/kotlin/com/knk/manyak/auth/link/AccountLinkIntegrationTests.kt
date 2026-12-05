@@ -149,28 +149,30 @@ class AccountLinkIntegrationTests : IntegrationTest() {
             .expectStatus().isOk
             .expectBody(Map::class.java).returnResult().responseBody!!["accessToken"] as String
 
-    private fun reauthExchange(accessToken: String, provider: String, idToken: String) =
+    private fun reauthExchange(accessToken: String, provider: String, idToken: String, nonce: String? = null) =
         restTestClient.post()
             .uri("/api/v1/auth/links/reauth")
             .header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken")
             .contentType(MediaType.APPLICATION_JSON)
-            .body("""{"provider":"$provider","idToken":"$idToken"}""")
+            .body("""{"provider":"$provider","idToken":"$idToken"${nonceField(nonce)}}""")
             .exchange()
 
     /** 재인증까지 마치고 링크 코드를 받아 온다. */
-    private fun issueLinkCode(accessToken: String, provider: String = "GOOGLE", idToken: String): String =
-        reauthExchange(accessToken, provider, idToken)
+    private fun issueLinkCode(accessToken: String, provider: String = "GOOGLE", idToken: String, nonce: String? = null): String =
+        reauthExchange(accessToken, provider, idToken, nonce)
             .expectStatus().isCreated
             .expectBody(Map::class.java).returnResult().responseBody!!["linkCode"] as String
 
-    private fun linkExchange(accessToken: String, provider: String, idToken: String, linkCode: String?) =
+    private fun linkExchange(accessToken: String, provider: String, idToken: String, linkCode: String?, nonce: String? = null) =
         restTestClient.post()
             .uri("/api/v1/auth/links/$provider")
             .header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken")
             .apply { if (linkCode != null) header("X-Manyak-Link-Code", linkCode) }
             .contentType(MediaType.APPLICATION_JSON)
-            .body("""{"idToken":"$idToken"}""")
+            .body("""{"idToken":"$idToken"${nonceField(nonce)}}""")
             .exchange()
+
+    private fun nonceField(nonce: String?) = nonce?.let { ""","nonce":"$it"""" } ?: ""
 
     private fun me(accessToken: String) = restTestClient.get()
         .uri("/api/v1/auth/me")
@@ -413,7 +415,7 @@ class AccountLinkIntegrationTests : IntegrationTest() {
         val code = issueLinkCode(access, idToken = GOOGLE_SUB)
 
         // 로그인 경로가 없는 예약 provider
-        linkExchange(access, "apple", "apple-sub", code).expectStatus().isBadRequest
+        linkExchange(access, "naver", "naver-sub", code).expectStatus().isBadRequest
         // enum에 없는 값
         linkExchange(access, "facebook", "fb-sub", code).expectStatus().isBadRequest
         // 빈 idToken
@@ -421,6 +423,55 @@ class AccountLinkIntegrationTests : IntegrationTest() {
     }
 
     // ---- 연동 상태(/auth/me) ----
+
+    // ---- Apple 연동(KNK-2363, ACCOUNT 5-5-5) ----
+
+    @Test
+    fun `Google 계정에 Apple을 연동하면 201이고 linkedProviders는 google, apple이다`() {
+        val access = login("google", GOOGLE_SUB)
+        val code = issueLinkCode(access, idToken = GOOGLE_SUB)
+
+        linkExchange(access, "apple", APPLE_SUB, code, nonce = "raw-nonce").expectStatus().isCreated
+
+        me(access).expectStatus().isOk.expectBody()
+            .jsonPath("$.linkedProviders.length()").isEqualTo(2)
+            .jsonPath("$.linkedProviders[0]").isEqualTo("google")
+            .jsonPath("$.linkedProviders[1]").isEqualTo("apple")
+        assertThat(socialAccountRepository.findAll().map { it.provider })
+            .containsExactlyInAnyOrder(SocialProvider.GOOGLE, SocialProvider.APPLE)
+    }
+
+    @Test
+    fun `Apple만 연동된 계정은 Apple로 재인증할 수 있다`() {
+        val access = appleAccount()
+
+        reauthExchange(access, "APPLE", APPLE_SUB, nonce = "raw-nonce").expectStatus().isCreated
+    }
+
+    @Test
+    fun `nonce 없는 Apple 연동과 재인증은 400이고 링크 코드를 소비하지 않는다`() {
+        val access = login("google", GOOGLE_SUB)
+        val code = issueLinkCode(access, idToken = GOOGLE_SUB)
+
+        linkExchange(access, "apple", APPLE_SUB, code).expectStatus().isBadRequest
+        linkExchange(access, "apple", APPLE_SUB, code, nonce = "").expectStatus().isBadRequest
+        assertThat(linkCodes.findUserId(code)).isNotNull()
+        assertThat(socialAccountRepository.findAll()).hasSize(1)
+
+        reauthExchange(appleAccount(), "APPLE", APPLE_SUB).expectStatus().isBadRequest
+    }
+
+    /** Apple 연동 행만 있는 회원의 access 토큰. 호환 로그인은 Apple을 받지 않으므로 직접 만든다. */
+    private fun appleAccount(): String {
+        val user = userRepository.save(com.knk.manyak.auth.entity.User(nickname = "애플회원"))
+        socialAccountRepository.save(
+            com.knk.manyak.auth.entity.SocialAccount(
+                userId = user.id, provider = SocialProvider.APPLE, providerUserId = APPLE_SUB,
+                email = null, connectedAt = java.time.Instant.now(),
+            ),
+        )
+        return jwtTokenProvider.issueAccessToken(user.publicId)
+    }
 
     @Test
     fun `me 응답의 linkedProviders는 소문자로 고정 순서다`() {
@@ -441,6 +492,18 @@ class AccountLinkIntegrationTests : IntegrationTest() {
             // 정렬은 google → kakao 고정(연동 순서와 무관)
             .jsonPath("$.linkedProviders[0]").isEqualTo("google")
             .jsonPath("$.linkedProviders[1]").isEqualTo("kakao")
+
+        val appleCode = issueLinkCode(access, provider = "KAKAO", idToken = KAKAO_SUB)
+        linkExchange(access, "apple", APPLE_SUB, appleCode, nonce = "raw-nonce").expectStatus().isCreated
+
+        me(access)
+            .expectStatus().isOk
+            .expectBody()
+            // 세 제공자 연동: google → kakao → apple(ACCOUNT 4-1-7)
+            .jsonPath("$.linkedProviders.length()").isEqualTo(3)
+            .jsonPath("$.linkedProviders[0]").isEqualTo("google")
+            .jsonPath("$.linkedProviders[1]").isEqualTo("kakao")
+            .jsonPath("$.linkedProviders[2]").isEqualTo("apple")
     }
 
     @Test
@@ -472,5 +535,6 @@ class AccountLinkIntegrationTests : IntegrationTest() {
     private companion object {
         const val GOOGLE_SUB = "link-google-sub"
         const val KAKAO_SUB = "link-kakao-sub"
+        const val APPLE_SUB = "link-apple-sub"
     }
 }

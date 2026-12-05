@@ -1,5 +1,9 @@
 package com.knk.manyak.auth.social
 
+import com.knk.manyak.auth.dto.SocialProvider
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
+
 /**
  * 소셜 provider가 발급한 ID 토큰을 검증하고 사용자 정보를 추출하는 포트.
  *
@@ -11,4 +15,20 @@ package com.knk.manyak.auth.social
  */
 fun interface SocialIdTokenVerifier {
     fun verify(idToken: String): SocialUserInfo
+
+    /**
+     * 요청의 원문 [nonce]와 함께 검증한다. Apple 검증기만 증명의 `nonce`를 대조하고 다른 제공자는 무시한다(ACCOUNT 4-1-1).
+     * 기본 구현은 nonce를 쓰지 않는 제공자와 테스트용 가짜 검증기를 위한 것이다.
+     */
+    fun verify(idToken: String, nonce: String?): SocialUserInfo = verify(idToken)
+}
+
+/**
+ * Apple 요청은 원문 `nonce`가 필수다. 없거나 비면 증명을 보기 전에 400으로 끊는다(ACCOUNT 4-2-2, 4-2-8, 4-2-9).
+ * 다른 provider는 `nonce`를 보지 않는다.
+ */
+fun requireNonceFor(provider: SocialProvider, nonce: String?) {
+    if (provider == SocialProvider.APPLE && nonce.isNullOrBlank()) {
+        throw ResponseStatusException(HttpStatus.BAD_REQUEST, "nonce가 필요합니다.")
+    }
 }
