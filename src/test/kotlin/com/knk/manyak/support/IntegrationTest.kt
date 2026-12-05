@@ -15,8 +15,10 @@ import com.knk.manyak.chat.service.ChatGenerationEvents
 import com.knk.manyak.chat.service.ChatGenerationReceivers
 import com.knk.manyak.chat.service.ChatGenerationStore
 import com.knk.manyak.chat.service.ChatRealtimeImageService
+import com.knk.manyak.credit.google.GooglePlayClient
 import com.knk.manyak.credit.repository.CreditPolicyRepository
 import com.knk.manyak.credit.repository.CreditWalletRepository
+import com.knk.manyak.credit.service.CreditWalletService
 import com.knk.manyak.credit.support.H2CreditAdminLocksConfig
 import com.knk.manyak.global.observability.StructuredLogger
 import com.knk.manyak.global.observability.aicall.AiCallRecorder
@@ -38,6 +40,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import java.util.concurrent.Executor
 
@@ -70,6 +73,9 @@ import java.util.concurrent.Executor
         "manyak.official-user-public-id=${IntegrationTest.OFFICIAL_USER_PUBLIC_ID}",
         "manyak.internal.shared-secret=${IntegrationTest.INTERNAL_SHARED_SECRET}",
         "manyak.payment.groble.webhook-secret=${IntegrationTest.GROBLE_WEBHOOK_SECRET}",
+        // Google Play 결제를 켠다. 실제 호출은 아래 GooglePlayClient 목이 막으므로 키는 형식 없는 더미 값이다.
+        "manyak.payment.google-play.service-account-json=test-only-service-account",
+        "manyak.payment.google-play.package-name=${IntegrationTest.GOOGLE_PLAY_PACKAGE_NAME}",
         // 환경변수(MANYAK_SLACK_FEEDBACK_WEBHOOK_URL·MANYAK_GOOGLE_FORM_FEEDBACK_ID)가 export돼 있어도 외부 발송을 막는다.
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
@@ -96,6 +102,7 @@ import java.util.concurrent.Executor
         AdminAuditLogRepository::class,
         CreditPolicyRepository::class,
         CreditWalletRepository::class,
+        CreditWalletService::class,
         PushCampaignRepository::class,
         PushTargetRepository::class,
         UserNotificationStore::class,
@@ -119,6 +126,8 @@ import java.util.concurrent.Executor
         AiCallRecorder::class,
     ],
 )
+// Google Play Developer API는 테스트에서 절대 호출하지 않는다. 목이 실제 빈 정의를 대체해 서비스 계정 키도 읽지 않는다.
+@MockitoBean(types = [GooglePlayClient::class])
 @MockitoSpyBean(name = "capturingAnalyticsEventPublisher", types = [AnalyticsEventPublisher::class])
 @MockitoSpyBean(name = "storyModerationExecutor", types = [Executor::class])
 @MockitoSpyBean(name = "pushExecutor", types = [Executor::class])
@@ -128,5 +137,6 @@ abstract class IntegrationTest {
         const val OFFICIAL_USER_PUBLIC_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         const val INTERNAL_SHARED_SECRET = "internal-push-test-secret"
         const val GROBLE_WEBHOOK_SECRET = "test-only-groble-secret"
+        const val GOOGLE_PLAY_PACKAGE_NAME = "app.manyak.test"
     }
 }

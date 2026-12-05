@@ -189,28 +189,36 @@ class ServerAnalytics(
         publishAfterCommit("server_payment_order_processed_succeeded", publicId, mapOf("product_id" to productId))
     }
 
-    fun paymentPurchaseSucceeded(orderId: Long, userId: Long, productId: String, priceKrw: Long, creditAmount: Long) =
+    /** [provider]는 주문의 결제 제공자 이름(`GROBLE`, `GOOGLE_PLAY`)이다. */
+    fun paymentPurchaseSucceeded(orderId: Long, userId: Long, provider: String, productId: String, priceKrw: Long, creditAmount: Long) =
         publishPaymentAfterCommit(
             "server_payment_purchase_processed_succeeded", orderId, userId,
-            mapOf("product_id" to productId, "price_krw" to priceKrw, "credit_amount" to creditAmount),
+            mapOf("provider" to provider, "product_id" to productId, "price_krw" to priceKrw, "credit_amount" to creditAmount),
         )
 
-    fun paymentRefundSucceeded(orderId: Long, userId: Long, productId: String, reversalShortfall: Long?) =
+    /** 요청이 없는 무효 구매 대사는 [insertIdPrefix]로 주문마다 다른 `insert_id`를 만든다(`voided:{주문 공개 식별자}`). */
+    fun paymentRefundSucceeded(
+        orderId: Long, userId: Long, provider: String, productId: String, reversalShortfall: Long?, insertIdPrefix: String? = null,
+    ) =
         publishPaymentAfterCommit(
             "server_payment_refund_processed_succeeded", orderId, userId,
             buildMap {
+                put("provider", provider)
                 put("product_id", productId)
                 reversalShortfall?.let { put("reversal_shortfall", it) }
             },
+            insertIdPrefix,
         )
 
-    private fun publishPaymentAfterCommit(eventType: String, orderId: Long, userId: Long, properties: Map<String, Any?>) {
+    private fun publishPaymentAfterCommit(
+        eventType: String, orderId: Long, userId: Long, properties: Map<String, Any?>, insertIdPrefix: String? = null,
+    ) {
         afterCommit {
             val publicId = resolvePublicId(userId)
             if (publicId == null) {
                 log.warn("분석 이벤트 주문 소유자 식별 실패로 발행 생략: orderId={}", orderId)
             } else {
-                publishSafely(eventType, publicId, properties, webhook = true)
+                publishSafely(eventType, publicId, properties, webhook = true, insertIdPrefix = insertIdPrefix)
             }
         }
     }
@@ -247,7 +255,9 @@ class ServerAnalytics(
             null
         }
 
-    private fun publishSafely(eventType: String, userPublicId: String?, properties: Map<String, Any?>, webhook: Boolean = false) {
+    private fun publishSafely(
+        eventType: String, userPublicId: String?, properties: Map<String, Any?>, webhook: Boolean = false, insertIdPrefix: String? = null,
+    ) {
         try {
             val rawDeviceHash = if (webhook) null else MDC.get(MdcKeys.DEVICE_ID_HASH)
             val realDeviceHash = rawDeviceHash?.takeIf { it.isNotBlank() && it != UNKNOWN }
@@ -271,7 +281,7 @@ class ServerAnalytics(
                     userId = userPublicId,
                     deviceId = deviceId,
                     sessionId = sessionId,
-                    insertId = "${requestId ?: NO_REQUEST}:$eventType",
+                    insertId = "${insertIdPrefix ?: requestId ?: NO_REQUEST}:$eventType",
                     eventProperties = eventProperties,
                     platform = platform,
                     appVersion = appVersion,

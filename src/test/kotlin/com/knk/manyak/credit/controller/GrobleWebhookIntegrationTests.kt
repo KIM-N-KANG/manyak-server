@@ -78,7 +78,7 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
         assertThat(event.deviceId).isNull()
         assertThat(event.sessionId).isNull()
         assertThat(event.eventProperties).containsEntry("is_logged_in", true)
-            .containsEntry("product_id", "if_5000").containsEntry("price_krw", 4800L).containsEntry("credit_amount", 5000L)
+            .containsEntry("provider", "GROBLE").containsEntry("product_id", "if_5000").containsEntry("price_krw", 4800L).containsEntry("credit_amount", 5000L)
             .doesNotContainKey("device_id_hash")
         assertThat(event.insertId).isEqualTo("${event.eventProperties["request_id"]}:${event.eventType}")
     }

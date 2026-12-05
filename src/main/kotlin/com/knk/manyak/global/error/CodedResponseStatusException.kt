@@ -10,7 +10,8 @@ import org.springframework.web.server.ResponseStatusException
  * 이 [errorCode]를 우선 사용하고, 일반 [ResponseStatusException]이면 기존대로 `status.name`을 코드로 쓴다.
  *
  * [reportable]이 false인 5xx는 원인이 이미 다른 로그에 남은 예상된 응답이다. Sentry로 보내지 않고 스택 없이 DEBUG 한 줄만 남긴다.
- * 지금은 검색 저장소 장애 중 커서 요청의 503만 쓴다(STORY 5-3-8). 다른 5xx에 쓰려면 스펙부터 정한다.
+ * 지금은 검색 저장소 장애 중 커서 요청의 503(STORY 5-3-8)과 Google Play 결제 미설정의 503(PAYMENT 5-4-7)만 쓴다.
+ * 다른 5xx에 쓰려면 스펙부터 정한다.
  */
 class CodedResponseStatusException(
     status: HttpStatusCode,
