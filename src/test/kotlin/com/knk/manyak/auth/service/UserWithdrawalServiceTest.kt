@@ -31,7 +31,8 @@ class UserWithdrawalServiceTest {
     private val refreshTokenStore: RefreshTokenStore = mock(RefreshTokenStore::class.java)
     private val analytics = mock(com.knk.manyak.global.observability.analytics.ServerAnalytics::class.java)
     private val events: ApplicationEventPublisher = mock(ApplicationEventPublisher::class.java)
-    private val service = UserWithdrawalService(userRepository, socialAccountRepository, refreshTokenStore, analytics, events)
+    private val service = UserWithdrawalService(userRepository, socialAccountRepository, refreshTokenStore, analytics, events,
+        com.knk.manyak.auth.social.AppleTokenCipher(""))
 
     @Test
     fun `탈퇴는 사용자 행을 잠그고 읽는다`() {

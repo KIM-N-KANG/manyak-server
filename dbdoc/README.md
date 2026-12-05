@@ -20,7 +20,7 @@
 | [public.feedbacks](public.feedbacks.md) | 8 |  | BASE TABLE |
 | [public.ai_call_logs](public.ai_call_logs.md) | 22 |  | BASE TABLE |
 | [public.users](public.users.md) | 20 |  | BASE TABLE |
-| [public.social_accounts](public.social_accounts.md) | 10 |  | BASE TABLE |
+| [public.social_accounts](public.social_accounts.md) | 11 |  | BASE TABLE |
 | [public.lorebooks](public.lorebooks.md) | 8 |  | BASE TABLE |
 | [public.story_lorebooks](public.story_lorebooks.md) | 5 |  | BASE TABLE |
 | [public.story_endings](public.story_endings.md) | 13 |  | BASE TABLE |
@@ -373,6 +373,7 @@ erDiagram
   timestamp_with_time_zone created_at
   timestamp_with_time_zone updated_at
   timestamp_with_time_zone deleted_at
+  text apple_refresh_token
 }
 "public.lorebooks" {
   bigint id

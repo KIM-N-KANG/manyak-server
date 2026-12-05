@@ -8,6 +8,9 @@ import com.knk.manyak.auth.dto.wireValue
 import com.knk.manyak.auth.repository.SocialAccountRepository
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.auth.social.SocialIdTokenVerifier
+import com.knk.manyak.auth.social.requireNonceFor
+import com.knk.manyak.auth.event.requestAppleTokenStore
+import org.springframework.context.ApplicationEventPublisher
 import com.knk.manyak.auth.security.requireActiveStatus
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
@@ -60,6 +63,7 @@ class AccountLinkService(
     @param:Value("\${manyak.auth.link.reauth-max-age:PT10M}")
     private val reauthMaxAge: Duration,
     transactionManager: PlatformTransactionManager,
+    private val events: ApplicationEventPublisher,
 ) {
     private val linkTransaction = TransactionTemplate(transactionManager)
 
@@ -71,9 +75,10 @@ class AccountLinkService(
     fun reauthenticate(userId: Long, request: SocialReauthRequest): LinkCodeResponse = SocialAuthPrivacyFilter.safely {
         requireLinkableAccount(userId)
         val verifier = verifierOrBadRequest(request.provider)
+        requireNonceFor(request.provider, request.nonce)
 
         val info = try {
-            verifier.verify(request.idToken)
+            verifier.verify(request.idToken, request.nonce)
         } catch (ex: Exception) {
             throw reauthFailed(ex)
         }
@@ -97,6 +102,8 @@ class AccountLinkService(
      * 끝난 바깥에서 재조회하므로 rollback-only 트랜잭션을 재사용하지 않는다.
      */
     fun link(userId: Long, provider: SocialProvider, linkCode: String?, request: AccountLinkRequest) = SocialAuthPrivacyFilter.safely {
+        // 필수값 검사는 요청 형식 검증이라 실패 이벤트로 집계하지 않는다(ACCOUNT 5-4-9). 소셜 인증 경로와 같게 바깥에 둔다.
+        requireNonceFor(provider, request.nonce)
         var identityFailure: AnalyticsErrorType? = null
         try {
             val verifier = verifierOrBadRequest(provider)
@@ -104,7 +111,7 @@ class AccountLinkService(
             requireLinkableAccount(userId)
 
             val target = try {
-                verifier.verify(request.idToken)
+                verifier.verify(request.idToken, request.nonce)
             } catch (ex: Exception) {
                 identityFailure = if (AnalyticsErrorType.fromThrowable(ex) == AnalyticsErrorType.NETWORK) {
                     AnalyticsErrorType.NETWORK
@@ -119,10 +126,12 @@ class AccountLinkService(
                 )
             }
 
+            var userPublicId: String? = null
             try {
                 linkTransaction.executeWithoutResult {
                     val user = userRepository.findByIdForUpdate(userId)
                         ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증입니다.")
+                    userPublicId = user.publicId.toString()
                     requireActiveStatus(user.status)
                     requireNoConflict(userId, provider, target.providerUserId)
                     socialAccountRepository.saveAndFlush(
@@ -144,6 +153,8 @@ class AccountLinkService(
             // 성공했을 때만 코드를 소비한다. 실패는 미소비로 남겨 TTL 안에서 재인증 없이 재시도할 수 있게 한다.
             linkCodeStore.consume(linkCode!!)
             serverAnalytics.socialLinkSucceeded(userId, provider.wireValue)
+            // 연동 트랜잭션은 이미 커밋됐다. Apple이면 갱신 토큰 저장을 요청한다(ACCOUNT 4-1-5).
+            events.requestAppleTokenStore(provider, userPublicId!!, target.providerUserId, request.authorizationCode)
         } catch (ex: Exception) {
             serverAnalytics.socialLinkFailed(userId, provider.wireValue, identityFailure ?: classifyLinkError(ex))
             throw ex
@@ -152,7 +163,7 @@ class AccountLinkService(
 
     /**
      * `GET /auth/me`가 노출하는 연동 상태. 값은 **소문자**로 고정하고(프론트 경로·NextAuth provider ID가 소문자)
-     * 정렬은 enum 선언 순으로 고정한다. 로그인 경로가 없는 예약 provider(APPLE·NAVER)는 노출하지 않는다.
+     * 정렬은 enum 선언 순(google, kakao, apple)으로 고정한다. 로그인 경로가 없는 예약 provider(NAVER)는 노출하지 않는다.
      */
     fun linkedProviders(userId: Long): List<String> =
         socialAccountRepository.findByUserId(userId)
@@ -246,7 +257,7 @@ class AccountLinkService(
         }
     }
 
-    /** 로그인 경로가 배선된 provider만 연동 대상이다(APPLE·NAVER는 enum 예약분). */
+    /** 로그인 경로가 배선된 provider만 연동 대상이다(NAVER는 enum 예약분). */
     private fun verifierOrBadRequest(provider: SocialProvider): SocialIdTokenVerifier =
         verifiers[provider]
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 방식입니다.")

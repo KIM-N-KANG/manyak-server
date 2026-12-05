@@ -13,6 +13,7 @@ import com.knk.manyak.auth.service.MeResponseAssembler
 import com.knk.manyak.auth.social.SocialLoginService
 import com.knk.manyak.auth.token.AuthTokenService
 import com.knk.manyak.global.observability.RequestCorrelationFilter
+import io.swagger.v3.oas.annotations.Hidden
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
@@ -109,6 +110,15 @@ class AuthController(
         @Valid @RequestBody request: SocialLoginRequest,
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,
     ): TokenResponse = socialLoginService.login(SocialProvider.KAKAO, request.idToken, deviceId)
+
+    /**
+     * 호환 로그인은 Apple을 받지 않는다(ACCOUNT 4-2-4, DECISIONS 23). Apple은 동의를 확인하는 소셜 인증 경로만 연다.
+     * 경로가 없으면 404나 인증 실패로 보이므로 명시적으로 400을 준다. 본문은 읽지 않는다.
+     */
+    @Hidden
+    @PostMapping("/login/apple")
+    fun loginWithApple(): TokenResponse =
+        throw ResponseStatusException(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 방식입니다.")
 
     @Operation(
         summary = "현재 로그인 사용자 조회",

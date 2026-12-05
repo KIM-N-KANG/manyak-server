@@ -68,6 +68,25 @@ interface SocialAccountRepository : JpaRepository<SocialAccount, Long> {
     )
     fun touchLastLoginAt(@Param("id") id: Long, @Param("now") now: Instant): Int
 
+    /**
+     * Apple 갱신 토큰 암호문을 **활성** 연동 행에만 저장한다(KNK-2363, ACCOUNT 4-1-5). 0이면 그 사이 연동이 끊긴 것이다.
+     * 이미 값이 있어도 덮어쓴다. 같은 신원의 동시 저장에서 한쪽 토큰을 철회하면 Apple 권한 전체가 끊길 수 있어서다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        """
+        UPDATE SocialAccount s SET s.appleRefreshToken = :token, s.updatedAt = :now
+        WHERE s.provider = :provider AND s.providerUserId = :providerUserId AND s.deletedAt IS NULL
+        """,
+    )
+    fun storeAppleRefreshToken(
+        @Param("provider") provider: SocialProvider,
+        @Param("providerUserId") providerUserId: String,
+        @Param("token") token: String,
+        @Param("now") now: Instant,
+    ): Int
+
     /** 계정 연동(KNK-739): 재인증 대상 확인과 provider 중복 판정에 쓴다. (user_id, provider)는 유니크다(V52). */
     fun findByUserIdAndProvider(
         userId: Long,

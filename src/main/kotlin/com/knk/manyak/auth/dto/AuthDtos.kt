@@ -37,16 +37,34 @@ data class TokenResponse(
     val isNewUser: Boolean = false,
 )
 
-@Schema(description = "소셜 로그인 요청(Google·Kakao 공통)")
+@Schema(description = "소셜 로그인 요청(Google·Kakao·Apple 공통)")
 @JsonIgnoreProperties(value = ["handoffCode"])
 data class SocialLoginRequest(
     @field:NotBlank
     @field:Schema(
-        description = "소셜 provider에서 발급받은 OIDC ID 토큰(JWT). 서버가 provider 공개키로 검증한다.",
+        description = "소셜 provider에서 발급받은 OIDC ID 토큰(JWT). Apple은 identityToken. 서버가 provider 공개키로 검증한다.",
         example = "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEyMyJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmdvb2dsZS5jb20iLCJzdWIiOiIxMTAxNjkifQ.signature",
     )
     val idToken: String,
-)
+
+    @field:Schema(
+        description = "클라이언트가 만든 원문 nonce. Apple만 필수이며 Apple 요청에는 이 값의 SHA-256 소문자 16진을 넣는다. " +
+            "다른 provider와 호환 로그인은 무시한다.",
+        nullable = true,
+    )
+    val nonce: String? = null,
+
+    @field:Schema(
+        description = "Apple 로그인 응답의 authorizationCode(선택). 탈퇴 때 철회할 갱신 토큰을 받는 데 쓴다. " +
+            "없거나 교환에 실패해도 로그인 결과는 같다. 다른 provider와 호환 로그인은 무시한다.",
+        nullable = true,
+    )
+    val authorizationCode: String? = null,
+) {
+    // 증명과 코드가 로그나 예외 메시지에 찍히지 않게 data class 기본 toString을 덮는다.
+    override fun toString(): String = "SocialLoginRequest(idToken=***, nonce=${nonce?.let { "***" }}, " +
+        "authorizationCode=${authorizationCode?.let { "***" }})"
+}
 
 @Schema(description = "refresh 토큰 회전 요청")
 data class RefreshTokenRequest(
@@ -96,7 +114,7 @@ data class MeResponse(
     val attendedToday: Boolean,
 
     @field:Schema(
-        description = "연동된 소셜 provider 목록(KNK-739). 값은 소문자 고정(google·kakao)이고 정렬은 google → kakao로 고정한다. " +
+        description = "연동된 소셜 provider 목록(KNK-739). 값은 소문자 고정(google·kakao·apple)이고 정렬은 google → kakao → apple로 고정한다. " +
             "연동 상태 전용 엔드포인트를 따로 두지 않고 이 필드로만 노출한다(마이 페이지가 이미 이 호출을 한다).",
         example = "[\"google\"]",
     )

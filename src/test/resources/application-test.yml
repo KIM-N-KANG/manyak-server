@@ -70,6 +70,15 @@ manyak:
     kakao:
       # 위와 같은 이유의 더미 값(카카오 REST API 키 자리).
       client-ids: test-only-kakao-rest-api-key
+    apple:
+      # 위와 같은 이유의 더미 값(번들 ID 자리). 서명 키는 비워 탈퇴 테스트가 실제 Apple을 호출하지 않게 한다.
+      # 철회 동작은 AppleTokenRevokerTests가 JVM에서 만든 키와 테스트용 HTTP 서버로 검증한다.
+      client-ids: test-only.manyak.app
+      team-id: TESTTEAMID
+      key-id: TESTKEYID
+      private-key: ""
+      # 테스트 전용 토큰 암호화 키(평문 "test-only-apple-token-key-32byte"의 base64). 저장된 토큰 철회 흐름을 켠다.
+      token-encryption-key: dGVzdC1vbmx5LWFwcGxlLXRva2VuLWtleS0zMmJ5dGU=
   ai:
     moderation:
       poll-enabled: false

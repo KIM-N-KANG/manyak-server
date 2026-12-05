@@ -105,6 +105,7 @@ erDiagram
   timestamp_with_time_zone created_at
   timestamp_with_time_zone updated_at
   timestamp_with_time_zone deleted_at
+  text apple_refresh_token
 }
 "public.credit_wallets" {
   bigint id

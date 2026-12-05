@@ -50,6 +50,7 @@ class NimbusSocialIdTokenVerifierTest {
         name: String? = "Alice",
         picture: String? = "https://example.com/a.png",
         expiresAt: Instant = Instant.now().plusSeconds(600),
+        nonce: String? = null,
     ): String {
         val now = Instant.now()
         val builder = JWTClaimsSet.Builder()
@@ -61,6 +62,7 @@ class NimbusSocialIdTokenVerifierTest {
         email?.let { builder.claim("email", it) }
         name?.let { builder.claim("name", it) }
         picture?.let { builder.claim("picture", it) }
+        nonce?.let { builder.claim("nonce", it) }
         val signed = SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.RS256).keyID(rsaKey.keyID).build(),
             builder.build(),
@@ -297,6 +299,60 @@ class NimbusSocialIdTokenVerifierTest {
         assertThat(AuthConfig.KAKAO_ISSUERS).containsExactly(KAKAO_ISSUER)
         assertThat(AuthConfig.GOOGLE_JWK_SET_URI).isEqualTo("https://www.googleapis.com/oauth2/v3/certs")
         assertThat(AuthConfig.GOOGLE_ISSUERS).containsExactlyInAnyOrder(GOOGLE_ISSUER, "accounts.google.com")
+        assertThat(AuthConfig.APPLE_JWK_SET_URI).isEqualTo("https://appleid.apple.com/auth/keys")
+        assertThat(AuthConfig.APPLE_ISSUERS).containsExactly(APPLE_ISSUER)
+    }
+
+    // ---- Apple nonce(KNK-2363, ACCOUNT 4-1-1) ----
+
+    private fun appleVerifier(): NimbusSocialIdTokenVerifier =
+        NimbusSocialIdTokenVerifier(SocialProvider.APPLE, setOf(APPLE_ISSUER), listOf(APPLE_CLIENT_ID), decoder())
+
+    private fun appleToken(nonce: String?, email: String? = "relay@privaterelay.appleid.com") =
+        signToken(issuer = APPLE_ISSUER, audience = APPLE_CLIENT_ID, subject = "apple-sub-1", email = email, name = null, picture = null, nonce = nonce)
+
+    private fun assertUnauthorized(block: () -> Unit) {
+        assertThatThrownBy { block() }
+            .isInstanceOf(ResponseStatusException::class.java)
+            .extracting("statusCode")
+            .hasToString("401 UNAUTHORIZED")
+    }
+
+    @Test
+    fun `Apple 증명의 nonce가 원문의 SHA-256 소문자 16진이면 통과한다`() {
+        val info = appleVerifier().verify(appleToken(nonce = RAW_NONCE_SHA256), RAW_NONCE)
+
+        assertThat(info.providerUserId).isEqualTo("apple-sub-1")
+        assertThat(info.email).isEqualTo("relay@privaterelay.appleid.com")
+    }
+
+    @Test
+    fun `Apple 증명의 nonce가 원문 해시와 다르면 401이다`() {
+        assertUnauthorized { appleVerifier().verify(appleToken(nonce = RAW_NONCE_SHA256), "other-nonce") }
+        // 해시하지 않은 원문을 증명에 그대로 실어도 통과시키지 않는다.
+        assertUnauthorized { appleVerifier().verify(appleToken(nonce = RAW_NONCE), RAW_NONCE) }
+    }
+
+    @Test
+    fun `Apple 증명에 nonce가 없으면 401이다`() {
+        assertUnauthorized { appleVerifier().verify(appleToken(nonce = null), RAW_NONCE) }
+    }
+
+    @Test
+    fun `Apple 검증에 원문 nonce를 주지 않으면 401이다`() {
+        assertUnauthorized { appleVerifier().verify(appleToken(nonce = RAW_NONCE_SHA256), null) }
+        assertUnauthorized { appleVerifier().verify(appleToken(nonce = RAW_NONCE_SHA256)) }
+    }
+
+    @Test
+    fun `Google 검증기는 요청의 nonce를 무시한다`() {
+        assertThat(googleVerifier().verify(signToken(), "any-nonce").providerUserId).isEqualTo("google-sub-1")
+    }
+
+    @Test
+    fun `Apple 검증기는 Apple 발급자만 받는다`() {
+        val google = signToken(issuer = GOOGLE_ISSUER, audience = APPLE_CLIENT_ID, nonce = RAW_NONCE_SHA256)
+        assertUnauthorized { appleVerifier().verify(google, RAW_NONCE) }
     }
 
     private companion object {
@@ -307,5 +363,11 @@ class NimbusSocialIdTokenVerifierTest {
         const val KAKAO_ISSUER = "https://kauth.kakao.com"
         const val KAKAO_APP_A = "kakao-rest-api-key-app-a"
         const val KAKAO_APP_B = "kakao-rest-api-key-app-b"
+
+        const val APPLE_ISSUER = "https://appleid.apple.com"
+        const val APPLE_CLIENT_ID = "app.manyak"
+        const val RAW_NONCE = "raw-nonce-0123"
+        // printf 'raw-nonce-0123' | shasum -a 256 으로 만든 고정값. 구현의 해시 계산과 독립으로 둔다.
+        const val RAW_NONCE_SHA256 = "ed54a8e714d8e48d41d2a9a479e7b33d2d68bd555b1ab885de103cd05c77baae"
     }
 }
