@@ -62,6 +62,49 @@ class AppleLoginIntegrationTests : IntegrationTest() {
         assertThat(socials.findAll().single().email).isEqualTo("user@example.com")
     }
 
+    // ---- Apple 토큰 저장 요청(ACCOUNT 4-1-5, 5-5-7). 교환과 저장 동작은 AppleTokenRevokerTests가 본다. ----
+
+    @Autowired private lateinit var storer: com.knk.manyak.auth.social.AppleRefreshTokenStorer
+
+    @Test
+    fun `동의 완료는 대기에 보관한 코드로, 소셜 인증 완료는 요청의 코드로 커밋 뒤 저장을 요청한다`() {
+        val pending = json(social("apple", """{"idToken":"apple-store","nonce":"n1","authorizationCode":"code-at-start"}""").expectStatus().isOk)
+        assertThat(pending["status"].asText()).isEqualTo("CONSENT_REQUIRED")
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.after(200).never())
+            .store(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+
+        client.post().uri("/api/v1/auth/social/complete")
+            .header("X-Manyak-Consent-Token", pending["consentToken"].asText())
+            .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
+        val publicId = users.findAll().single().publicId.toString()
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000)).store(publicId, "apple-store", "code-at-start")
+
+        val again = json(social("apple", """{"idToken":"apple-store","nonce":"n2","authorizationCode":"code-at-login"}""").expectStatus().isOk)
+        assertThat(again["status"].asText()).isEqualTo("COMPLETED")
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000)).store(publicId, "apple-store", "code-at-login")
+    }
+
+    @Test
+    fun `저장이 실패해도 Apple 로그인은 성공하고 다른 제공자의 코드는 무시한다`() {
+        org.mockito.Mockito.doThrow(IllegalStateException("apple down")).`when`(storer)
+            .store(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+        val pending = json(social("apple", """{"idToken":"apple-fail","nonce":"n","authorizationCode":"code"}""").expectStatus().isOk)
+        client.post().uri("/api/v1/auth/social/complete")
+            .header("X-Manyak-Consent-Token", pending["consentToken"].asText())
+            .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
+            .expectBody().jsonPath("$.accessToken").isNotEmpty
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.timeout(3000))
+            .store(users.findAll().single().publicId.toString(), "apple-fail", "code")
+
+        org.mockito.Mockito.reset(storer)
+        val google = json(social("google", """{"idToken":"google-code","authorizationCode":"ignored"}""").expectStatus().isOk)
+        client.post().uri("/api/v1/auth/social/complete")
+            .header("X-Manyak-Consent-Token", google["consentToken"].asText())
+            .contentType(MediaType.APPLICATION_JSON).body(ALL_CONSENTS).exchange().expectStatus().isOk
+        org.mockito.Mockito.verify(storer, org.mockito.Mockito.after(300).never())
+            .store(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+    }
+
     @Test
     fun `Apple 요청에 nonce가 없거나 비면 400이고 계정을 만들지 않는다`() {
         social("apple", """{"idToken":"apple-sub"}""").expectStatus().isBadRequest

@@ -7,6 +7,8 @@ import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.social.SocialAccountRegistrar
 import com.knk.manyak.auth.social.SocialLoginService
 import com.knk.manyak.auth.social.requireNonceFor
+import com.knk.manyak.auth.event.requestAppleTokenStore
+import org.springframework.context.ApplicationEventPublisher
 import com.knk.manyak.auth.social.SocialUserInfo
 import com.knk.manyak.global.observability.analytics.AnalyticsErrorType
 import com.knk.manyak.global.observability.analytics.ServerAnalytics
@@ -26,8 +28,15 @@ class SocialConsentService(
     private val consents: UserConsentService,
     private val codes: ConsentTokenStore,
     private val analytics: ServerAnalytics,
+    private val events: ApplicationEventPublisher,
 ) {
-    fun start(provider: SocialProvider, idToken: String, deviceId: String?, nonce: String? = null): SocialAuthResponse = safely {
+    fun start(
+        provider: SocialProvider,
+        idToken: String,
+        deviceId: String?,
+        nonce: String? = null,
+        authorizationCode: String? = null,
+    ): SocialAuthResponse = safely {
         // nonce 누락은 형식 오류다. 아래 401 변환에 섞이지 않게 검증 전에 400으로 끊는다.
         requireNonceFor(provider, nonce)
         val info = try {
@@ -42,12 +51,15 @@ class SocialConsentService(
             if (user != null && !status.terms.needsConsent && !status.privacy.needsConsent && !status.age14.needsConsent) {
                 val confirmed = registrar.completeExistingAuthentication(provider, info, UserConsentRequest())
                 if (confirmed != null) {
-                    return@afterVerification SocialAuthResponse("COMPLETED", token = login.finishLogin(provider, confirmed, false, deviceId))
+                    val token = login.finishLogin(provider, confirmed, false, deviceId)
+                    events.requestAppleTokenStore(provider, confirmed.publicId.toString(), info.providerUserId, authorizationCode)
+                    return@afterVerification SocialAuthResponse("COMPLETED", token = token)
                 }
             }
             // 조회 후 탈퇴한 경우에도 신규 계약으로 다시 동의를 받는다.
             val current = registrar.findForAuthentication(provider, info)
-            val pending = PendingSocialConsent(provider, info.providerUserId, info.email, current?.id, deviceId)
+            val pending = PendingSocialConsent(provider, info.providerUserId, info.email, current?.id, deviceId,
+                authorizationCode.takeIf { provider == SocialProvider.APPLE })
             val issued = codes.issue(pending)
             SocialAuthResponse("CONSENT_REQUIRED", consentToken = issued.code, expiresAt = issued.expiresAt,
                 isNewUser = current == null, consents = consents.authenticationStatus(current?.id))
@@ -65,6 +77,8 @@ class SocialConsentService(
             val sourceDevice = pending.deviceId ?: deviceId
             login.finishLogin(pending.provider, user, created, sourceDevice) {
                 codes.consume(requireNotNull(code))
+            }.also {
+                events.requestAppleTokenStore(pending.provider, user.publicId.toString(), pending.providerUserId, pending.appleAuthorizationCode)
             }
         }
     }

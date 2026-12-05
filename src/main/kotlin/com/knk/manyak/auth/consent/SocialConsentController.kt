@@ -42,7 +42,7 @@ class SocialConsentController(private val service: SocialConsentService) {
         @Parameter(schema = Schema(allowableValues = ["google", "kakao", "apple"])) @PathVariable provider: String,
         @Valid @RequestBody request: SocialLoginRequest,
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,
-    ): SocialAuthResponse = service.start(providerOf(provider), request.idToken, deviceId, request.nonce)
+    ): SocialAuthResponse = service.start(providerOf(provider), request.idToken, deviceId, request.nonce, request.authorizationCode)
 
     @Operation(summary = "필수 동의와 소셜 가입 완료", description = "현행 필수 항목을 모두 제출합니다. 계정과 동의를 함께 저장한 뒤 토큰을 발급하며 성공 시에만 대기 코드를 소비합니다. 정지 회원도 이 경로로 로그인할 수 있습니다.",
         requestBody = io.swagger.v3.oas.annotations.parameters.RequestBody(content = [Content(mediaType = "application/json",

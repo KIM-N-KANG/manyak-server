@@ -80,9 +80,13 @@ Accept: application/json
 # 응답 핸들러에 저장한 withdrawUserPublicId를 넣어 다음 SQL 결과가 0행인지 확인:
 # SELECT d.id FROM story_drafts d JOIN users u ON u.id = d.user_id WHERE u.public_id = '<withdrawUserPublicId>';
 
-### 2-1. [KNK-2363] Apple 연동 회원의 탈퇴 — 본문의 appleAuthorizationCode로 커밋 뒤 Apple 토큰 철회
-# 2번 대신 Apple로 가입한 버려도 되는 계정으로 실행합니다. 앱이 탈퇴 직전에 Apple 로그인으로 새로 받은
-# authorizationCode를 private 환경 변수 appleAuthorizationCode에 넣습니다(5분 안에 1회만 유효).
+### 2-1. [KNK-2363] Apple 연동 회원의 탈퇴 — 커밋 뒤 Apple 토큰 철회
+# 2번 대신 Apple로 가입한 버려도 되는 계정으로 실행합니다.
+# 로그인 때 갱신 토큰이 저장돼 있으면(social_accounts.apple_refresh_token) 교환 없이 그 토큰으로 철회하고 컬럼을 지웁니다
+# (로그 source=stored). 저장된 토큰이 없거나 복호화에 실패하면 본문의 appleAuthorizationCode를 교환해 철회합니다(source=code).
+# 코드 경로를 볼 때는 앱이 탈퇴 직전에 Apple 로그인으로 새로 받은 authorizationCode를 private 환경 변수
+# appleAuthorizationCode에 넣습니다(5분 안에 1회만 유효). 저장된 토큰이 있으면 코드는 쓰이지 않습니다.
+# 탈퇴 뒤 DB에서 apple_refresh_token 이 NULL인지 확인합니다.
 # 서버에 MANYAK_APPLE_CLIENT_IDS, MANYAK_APPLE_TEAM_ID, MANYAK_APPLE_KEY_ID, MANYAK_APPLE_PRIVATE_KEY가 있어야 철회합니다.
 # 철회 결과는 응답에 드러나지 않습니다. 서버 로그의 event_name=apple_token_revocation 한 줄로 확인합니다:
 #   result=revoked(INFO), code_missing, config_missing, exchange_failed, subject_mismatch, revoke_failed, queue_full

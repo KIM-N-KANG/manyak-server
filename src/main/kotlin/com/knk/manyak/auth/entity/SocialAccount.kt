@@ -77,6 +77,13 @@ class SocialAccount(
      */
     @Column(name = "deleted_at")
     var deletedAt: Instant? = null,
+
+    /**
+     * 탈퇴 때 철회할 Apple 갱신 토큰의 암호문(KNK-2363, V132). APPLE 행에만 값이 있고(CHECK) 탈퇴 시 NULL로 지운다.
+     * 평문은 어디에도 두지 않는다. 이 클래스는 data class가 아니라 기본 `toString`에 값이 드러나지 않는다.
+     */
+    @Column(name = "apple_refresh_token", columnDefinition = "text")
+    var appleRefreshToken: String? = null,
 ) {
     @PreUpdate
     fun updateTimestamp() {

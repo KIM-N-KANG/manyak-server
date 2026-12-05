@@ -192,14 +192,15 @@ Accept: application/json
 
 ### 7-B. [KNK-2363] Google 계정에 Apple 연동 → 201, 이어서 /auth/me 의 linkedProviders 가 google, apple
 # 2번으로 새 linkCode 를 받은 뒤 실행합니다. 실제 Apple identityToken 은 private 환경 변수 appleIdToken,
-# 앱이 그 요청에 해시로 넣은 원문 nonce 는 appleNonce 에 넣습니다.
+# 앱이 그 요청에 해시로 넣은 원문 nonce 는 appleNonce 에, 같은 응답의 authorizationCode 는 appleAuthorizationCode 에 넣습니다.
+# 연동 커밋 뒤 서버가 갱신 토큰을 받아 저장합니다(로그 event_name=apple_token_exchange, result=stored).
 POST {{baseUrl}}/api/v1/auth/links/apple
 Authorization: Bearer {{accessToken}}
 X-Manyak-Link-Code: {{linkCode}}
 Content-Type: application/json
 Accept: application/json
 
-{ "idToken": "{{appleIdToken}}", "nonce": "{{appleNonce}}" }
+{ "idToken": "{{appleIdToken}}", "nonce": "{{appleNonce}}", "authorizationCode": "{{appleAuthorizationCode}}" }
 
 > {%
     client.test("Apple 연동은 201이다", () => {

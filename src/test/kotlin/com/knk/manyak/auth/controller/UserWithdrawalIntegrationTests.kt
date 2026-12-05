@@ -153,7 +153,7 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
 
         assertWithdrawn(user)
         org.mockito.Mockito.verify(structuredLogger, org.mockito.Mockito.timeout(3000)).warn(
-            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "result" to "code_missing"),
+            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "source" to "code", "result" to "code_missing"),
         )
     }
 
@@ -165,7 +165,7 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
 
         assertWithdrawn(user)
         org.mockito.Mockito.verify(structuredLogger, org.mockito.Mockito.timeout(3000)).warn(
-            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "result" to "config_missing"),
+            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "source" to "code", "result" to "config_missing"),
         )
     }
 
@@ -178,7 +178,7 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
 
         assertWithdrawn(user)
         org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.after(300).never())
-            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString())
+            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
     }
 
     @Autowired
@@ -195,10 +195,10 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
 
         assertWithdrawn(user)
         org.mockito.Mockito.verify(structuredLogger).warn(
-            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "result" to "queue_full"),
+            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "source" to "code", "result" to "queue_full"),
         )
         org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.never())
-            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString())
+            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
     }
 
     @Test
@@ -212,7 +212,7 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
 
         assertEquals(UserStatus.ACTIVE, userRepository.findById(user.id).orElseThrow().status)
         org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.after(300).never())
-            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString())
+            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
         assertTrue(org.mockito.Mockito.mockingDetails(structuredLogger).invocations.none { it.arguments.firstOrNull() == "apple_token_revocation" })
     }
 
@@ -255,6 +255,41 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
             appender.stop()
         }
         assertEquals(UserStatus.ACTIVE, userRepository.findById(user.id).orElseThrow().status)
+    }
+
+    // ---- 저장된 토큰 철회(ACCOUNT 4-1-14 "철회할 토큰", 5-5-7) ----
+
+    @Autowired private lateinit var appleTokenCipher: com.knk.manyak.auth.social.AppleTokenCipher
+
+    private fun saveAppleMemberWithToken(stored: String): User = saveMember().also {
+        socialAccountRepository.save(SocialAccount(userId = it.id, provider = SocialProvider.APPLE, providerUserId = "apple-sub-${it.id}",
+            email = null, appleRefreshToken = stored))
+    }
+
+    @Test
+    fun `저장된 토큰이 있는 회원의 탈퇴는 그 토큰을 복호화해 철회를 요청하고 컬럼을 지운다`() {
+        val user = saveAppleMemberWithToken(appleTokenCipher.encrypt("stored-apple-refresh"))
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker)
+            .revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "stored-apple-refresh")
+
+        withdraw(user, null).expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000))
+            .revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "stored-apple-refresh")
+        assertNull(socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${user.id}")!!.appleRefreshToken)
+    }
+
+    @Test
+    fun `저장된 토큰을 복호화하지 못하면 요청의 코드로 철회를 요청하고 컬럼을 지운다`() {
+        val user = saveAppleMemberWithToken("v1:" + java.util.Base64.getEncoder().encodeToString(ByteArray(40)))
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker).revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}", null)
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000))
+            .revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}", null)
+        assertNull(socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${user.id}")!!.appleRefreshToken)
     }
 
     @Test

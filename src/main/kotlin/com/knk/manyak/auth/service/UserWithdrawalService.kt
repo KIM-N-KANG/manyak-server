@@ -4,6 +4,7 @@ import com.knk.manyak.auth.dto.SocialProvider
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.event.AppleTokenRevocationRequested
 import com.knk.manyak.auth.repository.SocialAccountRepository
+import com.knk.manyak.auth.social.AppleTokenCipher
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.auth.token.RefreshTokenStore
 import com.knk.manyak.global.observability.analytics.ServerAnalytics
@@ -39,6 +40,7 @@ class UserWithdrawalService(
     private val refreshTokenStore: RefreshTokenStore,
     private val analytics: ServerAnalytics,
     private val events: ApplicationEventPublisher,
+    private val appleTokenCipher: AppleTokenCipher,
 ) {
 
     @Transactional
@@ -79,10 +81,14 @@ class UserWithdrawalService(
         // provider_user_id는 제공자 없이는 누구인지 알 수 없는 pseudonymous ID이고 재가입 매칭 키다.
         val socials = socialAccountRepository.findByUserId(id)
         // 연동을 끊기 전에 판정한다. 탈퇴 직전에 Apple 활성 연동이 있던 회원만 철회 대상이다(ACCOUNT 4-1-14).
-        val appleSubject = socials.firstOrNull { it.provider == SocialProvider.APPLE && it.deletedAt == null }?.providerUserId
+        val apple = socials.firstOrNull { it.provider == SocialProvider.APPLE && it.deletedAt == null }
+        val appleSubject = apple?.providerUserId
+        // 저장된 갱신 토큰은 연동을 끊기 전에 복호화해 이벤트에 담고 컬럼은 지운다. 복호화에 실패하면 코드 경로로 넘어간다.
+        val storedAppleRefreshToken = apple?.appleRefreshToken?.let(appleTokenCipher::decrypt)
         socials.forEach { social ->
             social.deletedAt = now
             social.email = null
+            social.appleRefreshToken = null
         }
         // 다른 모듈의 회원 데이터 삭제. 동기 리스너가 이 트랜잭션 안에서 story(제출본, 초안) 다음 push(토큰, 알림 내역)
         // 순서로 지우고, 실패하면 예외가 여기로 전파돼 탈퇴 전체가 롤백된다. 알림 내역을 제출본보다 뒤에 지우는 순서는
@@ -91,10 +97,12 @@ class UserWithdrawalService(
         // push 리스너가 flush+clear 하므로 엔티티 수정은 모두 이 앞에서 한다(뒤에서 바꾼 user·social 변경은 조용히 유실된다).
         events.publishEvent(UserWithdrawnEvent(id))
         refreshTokenStore.revokeAllForUser(id)
-        // 커밋 뒤 비동기로 철회한다(AppleTokenRevocationListener). 응답은 기다리지 않고 롤백되면 실행하지 않는다.
+        // 커밋 뒤 비동기로 철회한다(AppleTokenRevocationListener). 저장된 토큰이 있으면 교환 없이 그 토큰을 쓴다. 응답은 기다리지 않고 롤백되면 실행하지 않는다.
         // Apple 연동이 없는 회원의 코드는 무시한다. 코드가 없으면 철회기가 WARN만 남긴다.
         if (appleSubject != null) {
-            events.publishEvent(AppleTokenRevocationRequested(user.publicId.toString(), appleAuthorizationCode, appleSubject))
+            events.publishEvent(
+                AppleTokenRevocationRequested(user.publicId.toString(), appleAuthorizationCode, appleSubject, storedAppleRefreshToken),
+            )
         }
         analytics.withdrawalSucceeded(
             user.publicId.toString(), ChronoUnit.DAYS.between(user.createdAt, now),

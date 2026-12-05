@@ -77,6 +77,8 @@ manyak:
       team-id: TESTTEAMID
       key-id: TESTKEYID
       private-key: ""
+      # 테스트 전용 토큰 암호화 키(평문 "test-only-apple-token-key-32byte"의 base64). 저장된 토큰 철회 흐름을 켠다.
+      token-encryption-key: dGVzdC1vbmx5LWFwcGxlLXRva2VuLWtleS0zMmJ5dGU=
   ai:
     moderation:
       poll-enabled: false

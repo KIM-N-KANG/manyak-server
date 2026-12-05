@@ -53,7 +53,18 @@ data class SocialLoginRequest(
         nullable = true,
     )
     val nonce: String? = null,
-)
+
+    @field:Schema(
+        description = "Apple 로그인 응답의 authorizationCode(선택). 탈퇴 때 철회할 갱신 토큰을 받는 데 쓴다. " +
+            "없거나 교환에 실패해도 로그인 결과는 같다. 다른 provider와 호환 로그인은 무시한다.",
+        nullable = true,
+    )
+    val authorizationCode: String? = null,
+) {
+    // 증명과 코드가 로그나 예외 메시지에 찍히지 않게 data class 기본 toString을 덮는다.
+    override fun toString(): String = "SocialLoginRequest(idToken=***, nonce=${nonce?.let { "***" }}, " +
+        "authorizationCode=${authorizationCode?.let { "***" }})"
+}
 
 @Schema(description = "refresh 토큰 회전 요청")
 data class RefreshTokenRequest(

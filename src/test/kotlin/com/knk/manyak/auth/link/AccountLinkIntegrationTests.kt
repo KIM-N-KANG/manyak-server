@@ -42,6 +42,7 @@ class AccountLinkIntegrationTests : IntegrationTest() {
     private lateinit var databaseCleaner: DatabaseCleaner
 
     @Autowired private lateinit var linkCodes: LinkCodeStore
+    @Autowired private lateinit var appleTokenStorer: com.knk.manyak.auth.social.AppleRefreshTokenStorer
     @Autowired private lateinit var serverAnalytics: com.knk.manyak.global.observability.analytics.ServerAnalytics
     @Autowired private lateinit var transactionManager: org.springframework.transaction.PlatformTransactionManager
 
@@ -112,6 +113,7 @@ class AccountLinkIntegrationTests : IntegrationTest() {
             mapOf(SocialProvider.KAKAO to verifier), socialAccountRepository, userRepository,
             linkCodes, org.mockito.Mockito.mock(com.knk.manyak.global.observability.analytics.ServerAnalytics::class.java),
             java.time.Duration.ofMinutes(10), transactionManager,
+            org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher::class.java),
         )
         try {
             lateinit var future: java.util.concurrent.Future<Throwable?>
@@ -164,13 +166,15 @@ class AccountLinkIntegrationTests : IntegrationTest() {
             .expectStatus().isCreated
             .expectBody(Map::class.java).returnResult().responseBody!!["linkCode"] as String
 
-    private fun linkExchange(accessToken: String, provider: String, idToken: String, linkCode: String?, nonce: String? = null) =
+    private fun linkExchange(
+        accessToken: String, provider: String, idToken: String, linkCode: String?, nonce: String? = null, authorizationCode: String? = null,
+    ) =
         restTestClient.post()
             .uri("/api/v1/auth/links/$provider")
             .header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken")
             .apply { if (linkCode != null) header("X-Manyak-Link-Code", linkCode) }
             .contentType(MediaType.APPLICATION_JSON)
-            .body("""{"idToken":"$idToken"${nonceField(nonce)}}""")
+            .body("""{"idToken":"$idToken"${nonceField(nonce)}${authorizationCode?.let { ""","authorizationCode":"$it"""" } ?: ""}}""")
             .exchange()
 
     private fun nonceField(nonce: String?) = nonce?.let { ""","nonce":"$it"""" } ?: ""
@@ -432,8 +436,11 @@ class AccountLinkIntegrationTests : IntegrationTest() {
         val access = login("google", GOOGLE_SUB)
         val code = issueLinkCode(access, idToken = GOOGLE_SUB)
 
-        linkExchange(access, "apple", APPLE_SUB, code, nonce = "raw-nonce").expectStatus().isCreated
+        linkExchange(access, "apple", APPLE_SUB, code, nonce = "raw-nonce", authorizationCode = "link-code").expectStatus().isCreated
 
+        // 연동 커밋 뒤 갱신 토큰 저장을 요청한다(ACCOUNT 4-1-5). 교환과 저장은 AppleTokenRevokerTests가 본다.
+        org.mockito.Mockito.verify(appleTokenStorer, org.mockito.Mockito.timeout(3000))
+            .store(userRepository.findAll().single().publicId.toString(), APPLE_SUB, "link-code")
         me(access).expectStatus().isOk.expectBody()
             .jsonPath("$.linkedProviders.length()").isEqualTo(2)
             .jsonPath("$.linkedProviders[0]").isEqualTo("google")

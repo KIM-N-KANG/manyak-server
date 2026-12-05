@@ -80,13 +80,15 @@ class AppleTokenRevokerTests {
     private fun revoker(properties: AppleAuthProperties = properties(), readTimeout: Duration = Duration.ofSeconds(5)) =
         AppleTokenRevoker(properties, logger, "http://127.0.0.1:${server.address.port}", Duration.ofSeconds(3), readTimeout)
 
-    private fun singleLog(): Triple<String, String, Map<String, Any?>> = logs.single().also {
-        assertThat(it.second).isEqualTo("apple_token_revocation")
-        // 코드, 토큰, 클라이언트 비밀은 어떤 결과에서도 로그에 남기지 않는다(ACCOUNT 5-4-8).
-        assertThat(it.third.toString()).doesNotContain(CODE, "apple-refresh-secret", "apple-access", "eyJ")
-        assertThat(it.third.keys).isSubsetOf("user_public_id", "result", "error")
-        assertThat(it.third["user_public_id"]).isEqualTo(USER)
-    }
+    private fun singleLog(event: String = "apple_token_revocation", source: String? = "code"): Triple<String, String, Map<String, Any?>> =
+        logs.single().also {
+            assertThat(it.second).isEqualTo(event)
+            // 코드, 토큰, 암호문, 클라이언트 비밀은 어떤 결과에서도 로그에 남기지 않는다(ACCOUNT 5-4-8).
+            assertThat(it.third.toString()).doesNotContain(CODE, "apple-refresh-secret", "apple-access", "eyJ", "v1:", STORED_TOKEN)
+            assertThat(it.third.keys).isSubsetOf("user_public_id", "source", "result", "error")
+            assertThat(it.third["user_public_id"]).isEqualTo(USER)
+            assertThat(it.third["source"]).isEqualTo(source)
+        }
 
     @Test
     fun `코드를 교환한 뒤 받은 갱신 토큰을 철회하고 INFO 한 줄을 남긴다`() {
@@ -115,6 +117,149 @@ class AppleTokenRevokerTests {
         val log = singleLog()
         assertThat(log.first).isEqualTo("INFO")
         assertThat(log.third["result"]).isEqualTo("revoked")
+    }
+
+    // ---- 저장된 토큰 철회(ACCOUNT 4-1-14 "철회할 토큰", 5-5-7) ----
+
+    @Test
+    fun `저장된 토큰이 있으면 교환 없이 그 토큰을 철회하고 source는 stored다`() {
+        revoker().revoke(USER, CODE, APPLE_SUB, storedRefreshToken = STORED_TOKEN)
+
+        assertThat(requests.map { it.first }).containsExactly("/auth/revoke")
+        assertThat(requests.single().second).containsEntry("token", STORED_TOKEN).containsEntry("token_type_hint", "refresh_token")
+        val log = singleLog(source = "stored")
+        assertThat(log.first to log.third["result"]).isEqualTo("INFO" to "revoked")
+    }
+
+    @Test
+    fun `저장된 토큰이 있어도 서명 설정이 없으면 호출하지 않고 config_missing이다`() {
+        revoker(properties(teamId = "")).revoke(USER, null, APPLE_SUB, storedRefreshToken = STORED_TOKEN)
+
+        assertThat(requests).isEmpty()
+        assertThat(singleLog(source = "stored").third["result"]).isEqualTo("config_missing")
+    }
+
+    @Test
+    fun `저장된 토큰의 철회가 실패하면 revoke_failed다`() {
+        responses["/auth/revoke"] = 400 to """{"error":"invalid_grant"}"""
+
+        revoker().revoke(USER, null, APPLE_SUB, storedRefreshToken = STORED_TOKEN)
+
+        assertThat(singleLog(source = "stored").third).containsEntry("result", "revoke_failed").containsEntry("error", "invalid_grant")
+    }
+
+    // ---- Apple 토큰 저장(ACCOUNT 4-1-5, 5-5-7) ----
+
+    private val cipher = AppleTokenCipher(Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() }))
+    private var storedAccount: com.knk.manyak.auth.entity.SocialAccount? = null
+    private var updatedRows = 1
+    private val savedCiphertexts = CopyOnWriteArrayList<String>()
+    private val accounts = org.mockito.Mockito.mock(com.knk.manyak.auth.repository.SocialAccountRepository::class.java) { invocation ->
+        when (invocation.method.name) {
+            "findByProviderAndProviderUserId" -> storedAccount
+            "storeAppleRefreshToken" -> {
+                assertThat(invocation.arguments[0]).isEqualTo(com.knk.manyak.auth.dto.SocialProvider.APPLE)
+                assertThat(invocation.arguments[1]).isEqualTo(APPLE_SUB)
+                savedCiphertexts += invocation.arguments[2] as String
+                updatedRows
+            }
+            else -> null
+        }
+    }
+
+    private fun storer(properties: AppleAuthProperties = properties(), tokenCipher: AppleTokenCipher = cipher) =
+        AppleRefreshTokenStorer(revoker(properties), tokenCipher, accounts, logger)
+
+    private fun appleAccount(token: String? = null) = com.knk.manyak.auth.entity.SocialAccount(
+        userId = 1L, provider = com.knk.manyak.auth.dto.SocialProvider.APPLE, providerUserId = APPLE_SUB, appleRefreshToken = token,
+    )
+
+    @Test
+    fun `코드를 교환해 sub를 대조한 갱신 토큰을 암호화해 저장하고 INFO stored를 남긴다`() {
+        storedAccount = appleAccount()
+
+        storer().store(USER, APPLE_SUB, CODE)
+
+        assertThat(requests.map { it.first }).containsExactly("/auth/token")
+        assertThat(requests.single().second).containsEntry("code", CODE).containsEntry("client_id", CLIENT_ID)
+        val ciphertext = savedCiphertexts.single()
+        assertThat(ciphertext).startsWith("v1:").doesNotContain("apple-refresh-secret")
+        assertThat(cipher.decrypt(ciphertext)).isEqualTo("apple-refresh-secret")
+        val log = singleLog("apple_token_exchange", source = null)
+        assertThat(log.first to log.third["result"]).isEqualTo("INFO" to "stored")
+    }
+
+    @Test
+    fun `코드가 없거나 이미 저장된 토큰이 있으면 교환하지 않고 로그도 없다`() {
+        storedAccount = appleAccount()
+        storer().store(USER, APPLE_SUB, null)
+        storer().store(USER, APPLE_SUB, " ")
+        storedAccount = appleAccount(token = "v1:already")
+        storer().store(USER, APPLE_SUB, CODE)
+
+        assertThat(requests).isEmpty()
+        assertThat(savedCiphertexts).isEmpty()
+        assertThat(logs).isEmpty()
+    }
+
+    @Test
+    fun `다른 Apple 계정의 코드면 저장하지 않고 subject_mismatch다`() {
+        storedAccount = appleAccount()
+        responses["/auth/token"] = tokenResponse(idToken(sub = "someone-else"))
+
+        storer().store(USER, APPLE_SUB, CODE)
+
+        assertThat(savedCiphertexts).isEmpty()
+        assertThat(requests.map { it.first }).containsExactly("/auth/token")
+        val log = singleLog("apple_token_exchange", source = null)
+        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "subject_mismatch")
+    }
+
+    @Test
+    fun `교환이 실패하면 저장하지 않고 exchange_failed와 Apple error 값을 남긴다`() {
+        storedAccount = appleAccount()
+        responses["/auth/token"] = 400 to """{"error":"invalid_grant"}"""
+
+        storer().store(USER, APPLE_SUB, CODE)
+
+        assertThat(savedCiphertexts).isEmpty()
+        assertThat(singleLog("apple_token_exchange", source = null).third)
+            .containsEntry("result", "exchange_failed").containsEntry("error", "invalid_grant")
+    }
+
+    @Test
+    fun `저장 전에 연동이 끊겼으면 받은 토큰을 바로 철회하고 unlinked다`() {
+        storedAccount = appleAccount()
+        updatedRows = 0
+
+        storer().store(USER, APPLE_SUB, CODE)
+
+        assertThat(requests.map { it.first }).containsExactly("/auth/token", "/auth/revoke")
+        assertThat(requests[1].second).containsEntry("token", "apple-refresh-secret")
+        val log = singleLog("apple_token_exchange", source = null)
+        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "unlinked")
+    }
+
+    @Test
+    fun `암호화 키나 서명 설정이 없으면 교환하지 않고 config_missing이다`() {
+        storedAccount = appleAccount()
+        storer(tokenCipher = AppleTokenCipher("")).store(USER, APPLE_SUB, CODE)
+        storer(properties = properties(teamId = "")).store(USER, APPLE_SUB, CODE)
+
+        assertThat(requests).isEmpty()
+        assertThat(logs.map { it.second to it.third["result"] })
+            .containsExactly("apple_token_exchange" to "config_missing", "apple_token_exchange" to "config_missing")
+    }
+
+    @Test
+    fun `저장 실행기가 거절하면 교환하지 않고 queue_full이다`() {
+        val listener = AppleTokenStoreListener(storer()) { throw org.springframework.core.task.TaskRejectedException("full") }
+
+        listener.onStoreRequested(com.knk.manyak.auth.event.AppleTokenStoreRequested(USER, APPLE_SUB, CODE))
+
+        assertThat(requests).isEmpty()
+        val log = singleLog("apple_token_exchange", source = null)
+        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "queue_full")
     }
 
     @Test
@@ -206,10 +351,11 @@ class AppleTokenRevokerTests {
         val listener = AppleTokenRevocationListener(revoker()) { throw org.springframework.core.task.TaskRejectedException("full") }
 
         listener.onRevocationRequested(com.knk.manyak.auth.event.AppleTokenRevocationRequested(USER, CODE, APPLE_SUB))
+        listener.onRevocationRequested(com.knk.manyak.auth.event.AppleTokenRevocationRequested(USER, null, APPLE_SUB, STORED_TOKEN))
 
         assertThat(requests).isEmpty()
-        val log = singleLog()
-        assertThat(log.first to log.third["result"]).isEqualTo("WARN" to "queue_full")
+        assertThat(logs.map { Triple(it.first, it.third["source"], it.third["result"]) })
+            .containsExactly(Triple("WARN", "code", "queue_full"), Triple("WARN", "stored", "queue_full"))
     }
 
     @Test
@@ -289,5 +435,6 @@ class AppleTokenRevokerTests {
         const val TEAM_ID = "TEAM123456"
         const val KEY_ID = "KEY1234567"
         const val APPLE_SUB = "001234.apple-sub.0001"
+        const val STORED_TOKEN = "stored-apple-refresh-token"
     }
 }

@@ -3,6 +3,7 @@ package com.knk.manyak.auth.config
 import com.knk.manyak.auth.dto.SocialProvider
 import com.knk.manyak.auth.jwt.JwtTokenProvider
 import com.knk.manyak.auth.social.AppleAuthProperties
+import com.knk.manyak.auth.social.AppleTokenCipher
 import com.knk.manyak.auth.social.AppleTokenRevoker
 import com.knk.manyak.global.observability.MdcTaskDecorator
 import com.knk.manyak.global.observability.StructuredLogger
@@ -72,8 +73,12 @@ class AuthConfig {
     fun appleTokenRevoker(properties: AppleAuthProperties, logger: StructuredLogger): AppleTokenRevoker =
         AppleTokenRevoker(properties, logger)
 
+    /** 토큰 암호화 키가 있는데 형식이 틀리면 여기서 기동이 실패한다(ACCOUNT 6). */
+    @Bean
+    fun appleTokenCipher(properties: AppleAuthProperties): AppleTokenCipher = AppleTokenCipher(properties.tokenEncryptionKey)
+
     /**
-     * Apple 철회 전용 실행기(ACCOUNT 5-3-5). 다른 비동기 작업과 나누고 스레드 2개, 대기열 100건으로 묶는다.
+     * Apple 토큰 저장과 철회 전용 실행기(ACCOUNT 5-3-5). 다른 비동기 작업과 나누고 스레드 2개, 대기열 100건으로 묶는다.
      * 대기열이 차면 거절하고 리스너가 `queue_full`로 남긴다.
      */
     @Bean(name = [APPLE_REVOCATION_EXECUTOR])

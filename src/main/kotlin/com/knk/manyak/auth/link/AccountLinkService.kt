@@ -9,6 +9,8 @@ import com.knk.manyak.auth.repository.SocialAccountRepository
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.auth.social.SocialIdTokenVerifier
 import com.knk.manyak.auth.social.requireNonceFor
+import com.knk.manyak.auth.event.requestAppleTokenStore
+import org.springframework.context.ApplicationEventPublisher
 import com.knk.manyak.auth.security.requireActiveStatus
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
@@ -61,6 +63,7 @@ class AccountLinkService(
     @param:Value("\${manyak.auth.link.reauth-max-age:PT10M}")
     private val reauthMaxAge: Duration,
     transactionManager: PlatformTransactionManager,
+    private val events: ApplicationEventPublisher,
 ) {
     private val linkTransaction = TransactionTemplate(transactionManager)
 
@@ -123,10 +126,12 @@ class AccountLinkService(
                 )
             }
 
+            var userPublicId: String? = null
             try {
                 linkTransaction.executeWithoutResult {
                     val user = userRepository.findByIdForUpdate(userId)
                         ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증입니다.")
+                    userPublicId = user.publicId.toString()
                     requireActiveStatus(user.status)
                     requireNoConflict(userId, provider, target.providerUserId)
                     socialAccountRepository.saveAndFlush(
@@ -148,6 +153,8 @@ class AccountLinkService(
             // 성공했을 때만 코드를 소비한다. 실패는 미소비로 남겨 TTL 안에서 재인증 없이 재시도할 수 있게 한다.
             linkCodeStore.consume(linkCode!!)
             serverAnalytics.socialLinkSucceeded(userId, provider.wireValue)
+            // 연동 트랜잭션은 이미 커밋됐다. Apple이면 갱신 토큰 저장을 요청한다(ACCOUNT 4-1-5).
+            events.requestAppleTokenStore(provider, userPublicId!!, target.providerUserId, request.authorizationCode)
         } catch (ex: Exception) {
             serverAnalytics.socialLinkFailed(userId, provider.wireValue, identityFailure ?: classifyLinkError(ex))
             throw ex

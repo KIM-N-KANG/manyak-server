@@ -274,6 +274,9 @@ manyak:
       team-id: ${MANYAK_APPLE_TEAM_ID:}
       key-id: ${MANYAK_APPLE_KEY_ID:}
       private-key: ${MANYAK_APPLE_PRIVATE_KEY:}
+      # Apple 갱신 토큰 암호화 키(base64 32바이트, AES-256-GCM, KNK-2363). 비면 로그인 때 토큰을 저장하지 않고
+      # 탈퇴 때는 요청의 코드로만 철회한다. 형식이 틀리면 기동 실패. 바꾸면 기존 암호문을 읽지 못해 탈퇴 때 코드 경로로 넘어간다.
+      token-encryption-key: ${MANYAK_APPLE_TOKEN_ENCRYPTION_KEY:}
     link:
       # 계정 연동(KNK-739) 재인증 ID 토큰의 발급 시각(iat) 허용 범위. 이보다 오래된 토큰은 거부한다.
       # 최초 로그인 때 받아 보관해 둔 ID 토큰 재제출을 막는 장치라, 늘릴수록 공용 기기 보호가 약해진다.
