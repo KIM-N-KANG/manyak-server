@@ -845,3 +845,8 @@ internal fun postChunked(port: Int, path: String, body: String, headers: Map<Str
     return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
         .use { it.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() }
 }
+
+/** 알림 이력 대사 테스트가 같은 거래와 알림 본문을 쓴다. */
+internal fun appStoreTransaction(user: User?) = transaction(user)
+
+internal fun appStoreNotification(type: String, transaction: Map<String, Any?>?) = notification(type, transaction)

@@ -52,6 +52,16 @@ class AppStoreNotificationService(
             null
         }?.takeIf { it.isObject }?.path("signedPayload")?.takeIf { it.isString }?.stringValue()
             ?: invalid(HttpStatus.BAD_REQUEST)
+        handle(signedPayload)
+    }
+
+    /**
+     * 4-1-23 알림 이력 대사의 진입점. 이력의 서명된 알림을 서버 알림 수신과 같은 검증과 처리에 넘긴다.
+     * 서명 검증 실패는 지표 `invalid`로 세고 401 예외를 던지며, 처리 중 예외는 그대로 던진다.
+     */
+    fun reprocess(signedPayload: String) = handle(signedPayload)
+
+    private fun handle(signedPayload: String) {
         val result = try {
             val notification = verifier.verify(signedPayload)
             try {

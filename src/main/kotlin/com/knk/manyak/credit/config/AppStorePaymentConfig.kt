@@ -1,27 +1,64 @@
 package com.knk.manyak.credit.config
 
+import com.knk.manyak.credit.appstore.AppStoreServerApiClient
 import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
+import com.knk.manyak.credit.appstore.parseAppStorePrivateKey
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
 import tools.jackson.databind.ObjectMapper
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.time.Duration
 
 @ConfigurationProperties("manyak.payment.app-store")
 class AppStorePaymentProperties(
     val bundleId: String = "",
     /** App Store Connect의 앱 Apple ID. 운영 환경(`Production`) 서버 알림의 `data.appAppleId`와 대조한다. */
     val appAppleId: String = "",
+    val api: Api = Api(),
+    val notificationHistory: NotificationHistory = NotificationHistory(),
 ) {
     /** 번들 ID가 있어야 구매 적립과 서버 알림이 동작한다(6-3). */
     val configured: Boolean get() = bundleId.isNotBlank()
+
+    /** 번들 ID와 인앱 구매 키 셋이 모두 있어야 App Store Server API를 호출하고 알림 이력 대사를 실행한다(6-3). */
+    val apiConfigured: Boolean get() = configured && api.keyId.isNotBlank() && api.issuerId.isNotBlank() && api.privateKey.isNotBlank()
+
+    /** App Store Connect에서 발급한 인앱 구매 키. [privateKey]는 PEM 원문이고 저장소와 로그에 남기지 않는다(5-1-4). */
+    class Api(val keyId: String = "", val issuerId: String = "", val privateKey: String = "") {
+        override fun toString(): String = "Api(keyId=$keyId, issuerId=$issuerId, privateKey=***)"
+    }
+
+    class NotificationHistory(
+        val fixedDelay: Duration = Duration.ofHours(1),
+        val lookback: Duration = Duration.ofDays(29),
+    ) {
+        init {
+            require(!fixedDelay.isZero && !fixedDelay.isNegative) { "알림 이력 대사 주기는 양수여야 합니다." }
+            require(!lookback.isZero && !lookback.isNegative && lookback < Duration.ofDays(30)) {
+                "알림 이력 대사 조회 구간은 0일 초과 30일 미만이어야 합니다."
+            }
+        }
+    }
 }
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AppStorePaymentProperties::class)
 class AppStorePaymentConfig {
+    /**
+     * 주소는 프로파일 고정값이다. 개발(dev)은 Sandbox, 그 밖은 운영(4-1-23).
+     * 빈 키는 미설정으로 기동하고, 형식이 잘못된 키는 기동에 실패한다(6-4).
+     */
+    @Bean
+    fun appStoreServerApiClient(properties: AppStorePaymentProperties, environment: Environment) = AppStoreServerApiClient(
+        if (environment.matchesProfiles("dev")) AppStoreServerApiClient.SANDBOX_URL else AppStoreServerApiClient.PRODUCTION_URL,
+        properties.api.keyId, properties.api.issuerId, properties.bundleId,
+        properties.api.privateKey.takeIf { it.isNotBlank() }?.let(::parseAppStorePrivateKey),
+    )
+
     @Bean
     fun appStoreSignatureVerifier(mapper: ObjectMapper) = AppStoreSignatureVerifier(appleRootCertificate(), mapper)
 

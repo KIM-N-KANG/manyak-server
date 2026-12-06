@@ -15,6 +15,7 @@ import com.knk.manyak.chat.service.ChatGenerationEvents
 import com.knk.manyak.chat.service.ChatGenerationReceivers
 import com.knk.manyak.chat.service.ChatGenerationStore
 import com.knk.manyak.chat.service.ChatRealtimeImageService
+import com.knk.manyak.credit.appstore.AppStoreServerApiClient
 import com.knk.manyak.credit.appstore.AppStoreTestRootConfig
 import com.knk.manyak.credit.google.GooglePlayClient
 import com.knk.manyak.credit.google.GooglePlayRtdnTestKeyConfig
@@ -86,6 +87,10 @@ import java.util.concurrent.Executor
         // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
         "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
         "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
+        // 알림 이력 대사를 켠다. 실제 호출은 아래 AppStoreServerApiClient 목이 막으므로 키는 형식 없는 더미 값이다.
+        "manyak.payment.app-store.api.key-id=TESTKEY123",
+        "manyak.payment.app-store.api.issuer-id=test-only-issuer",
+        "manyak.payment.app-store.api.private-key=test-only-private-key",
         // 환경변수(MANYAK_SLACK_FEEDBACK_WEBHOOK_URL·MANYAK_GOOGLE_FORM_FEEDBACK_ID)가 export돼 있어도 외부 발송을 막는다.
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
@@ -143,6 +148,8 @@ import java.util.concurrent.Executor
 )
 // Google Play Developer API는 테스트에서 절대 호출하지 않는다. 목이 실제 빈 정의를 대체해 서비스 계정 키도 읽지 않는다.
 @MockitoBean(types = [GooglePlayClient::class])
+// App Store Server API도 호출하지 않는다. 목이 실제 빈 정의를 대체해 인앱 구매 키도 읽지 않는다.
+@MockitoBean(types = [AppStoreServerApiClient::class])
 @MockitoSpyBean(name = "capturingAnalyticsEventPublisher", types = [AnalyticsEventPublisher::class])
 @MockitoSpyBean(name = "storyModerationExecutor", types = [Executor::class])
 @MockitoSpyBean(name = "pushExecutor", types = [Executor::class])
