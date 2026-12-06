@@ -22,6 +22,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
         "manyak.payment.groble.webhook-secret=",
         "manyak.payment.google-play.service-account-json=",
         "manyak.payment.google-play.package-name=",
+        "manyak.payment.google-play.rtdn.audience=",
+        "manyak.payment.google-play.rtdn.service-account-email=",
         "manyak.payment.app-store.bundle-id=",
         "manyak.payment.app-store.app-apple-id=",
         "manyak.admin.langfuse.host=",

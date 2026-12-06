@@ -17,6 +17,8 @@ import com.knk.manyak.chat.service.ChatGenerationStore
 import com.knk.manyak.chat.service.ChatRealtimeImageService
 import com.knk.manyak.credit.appstore.AppStoreTestRootConfig
 import com.knk.manyak.credit.google.GooglePlayClient
+import com.knk.manyak.credit.google.GooglePlayRtdnTestKeyConfig
+import com.knk.manyak.credit.google.GooglePlayRtdnTestKeys
 import com.knk.manyak.credit.repository.CreditOrderRepository
 import com.knk.manyak.credit.repository.CreditPolicyRepository
 import com.knk.manyak.credit.repository.CreditWalletRepository
@@ -78,6 +80,9 @@ import java.util.concurrent.Executor
         // Google Play 결제를 켠다. 실제 호출은 아래 GooglePlayClient 목이 막으므로 키는 형식 없는 더미 값이다.
         "manyak.payment.google-play.service-account-json=test-only-service-account",
         "manyak.payment.google-play.package-name=${IntegrationTest.GOOGLE_PLAY_PACKAGE_NAME}",
+        // 실시간 알림을 켠다. 검증기는 GooglePlayRtdnTestKeyConfig가 테스트 키를 신뢰하는 것으로 바꾼다.
+        "manyak.payment.google-play.rtdn.audience=${GooglePlayRtdnTestKeys.AUDIENCE}",
+        "manyak.payment.google-play.rtdn.service-account-email=${GooglePlayRtdnTestKeys.SERVICE_ACCOUNT}",
         // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
         "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
         "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
@@ -97,6 +102,7 @@ import java.util.concurrent.Executor
     SubmissionApprovalTestSupport::class,
     NoResponseRetryRestTestClientConfig::class,
     AppStoreTestRootConfig::class,
+    GooglePlayRtdnTestKeyConfig::class,
 )
 @MockitoSpyBean(
     types = [

@@ -177,6 +177,7 @@ POST /api/v1/users/me/notifications/read-all readAll
 POST /api/v1/users/me/notifications/{notificationId}/read read
 POST /api/v1/users/me/personas create
 POST /api/v1/webhooks/app-store receiveAppStore
+POST /api/v1/webhooks/google-play receiveGooglePlay
 POST /api/v1/webhooks/groble receive
 PUT /api/v1/admin/chat-models/{code}/promotion upsert_2
 PUT /api/v1/admin/credits/policies/{policyKey} upsert_1

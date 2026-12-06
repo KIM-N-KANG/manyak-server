@@ -338,6 +338,11 @@ manyak:
       voided-reconcile:
         fixed-delay: 1h
         lookback: 29d
+      # 실시간 개발자 알림의 Pub/Sub 푸시 구독. 결제 설정과 둘 다 있어야 /webhooks/google-play가 처리하고, 하나라도 비면 503이다.
+      # 대상은 환경의 푸시 주소, 서비스 계정은 구독이 OIDC 토큰을 서명하는 계정이다(KNK-2367).
+      rtdn:
+        audience: ${MANYAK_GOOGLE_PLAY_RTDN_AUDIENCE:}
+        service-account-email: ${MANYAK_GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT_EMAIL:}
     groble:
       # 미설정 기동은 허용하되 주문 생성은 링크·시크릿 중 하나라도 비어 있으면 503이다.
       webhook-secret: ${MANYAK_GROBLE_WEBHOOK_SECRET:}
