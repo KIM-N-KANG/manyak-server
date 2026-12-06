@@ -107,8 +107,10 @@ class GooglePlayNotificationService(
         val userId = accounts.userIdOfGooglePlayAccount(account) ?: return ignored("회원을 정할 수 없는 구매", messageId)
         val order = try {
             orderTransactions.complete(userId, product, reference, token).first
-        } catch (_: DataIntegrityViolationException) {
-            // 같은 토큰의 앱 요청이 먼저 주문을 만들었다. 롤백됐고 적립은 그쪽이 했다.
+        } catch (exception: DataIntegrityViolationException) {
+            // 같은 토큰의 앱 요청이 먼저 주문을 만들었으면 롤백됐고 적립은 그쪽이 했다. 그 주문이 없으면 다른 제약 위반이라
+            // 다시 던져 500으로 Pub/Sub의 재전송을 받는다(GooglePlayPurchaseService.credit과 같다).
+            if (orders.findByProviderRef(reference) == null) throw exception
             return "duplicate"
         }
         purchases.consume(order.id, order.productId, token)

@@ -6,6 +6,7 @@ import com.knk.manyak.auth.jwt.JwtTokenProvider
 import com.knk.manyak.credit.google.GooglePlayProductPurchase
 import com.knk.manyak.credit.google.GooglePlayUnavailableException
 import com.knk.manyak.credit.service.googlePlayAccountId
+import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import java.util.UUID
@@ -41,6 +42,7 @@ import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.http.MediaType
@@ -298,6 +300,22 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
 
         assertThat(orders.findAll().single().userId).isEqualTo(suspended.id)
         assertThat(walletService.balanceOf(suspended.id)).isEqualTo(5000)
+    }
+
+    @Test fun `구매 알림의 주문 생성이 중복 주문 없이 무결성 위반으로 실패하면 duplicate로 끝내지 않고 Sentry에 한 건 보내는 500이다`() {
+        val user = user()
+        stubPurchase("token-integrity", purchased(googlePlayAccountId(user.publicId)))
+        doThrow(DataIntegrityViolationException("다른 제약 위반")).`when`(orders).saveAndFlush(any())
+        val duplicate = metric("duplicate")
+
+        val captured = sentryEvents {
+            send(purchasedNotification("token-integrity")).expectStatus().isEqualTo(500)
+                .expectBody().jsonPath("$.code").isEqualTo("INTERNAL_SERVER_ERROR")
+        }
+
+        assertThat(captured).hasSize(1)
+        assertThat(orders.count()).isZero()
+        assertThat(metric("duplicate") - duplicate).isZero()
     }
 
     @Test fun `구매 알림의 구매 조회 호출이 실패하면 주문 없이 Sentry에 한 건 보내는 500이다`() {
