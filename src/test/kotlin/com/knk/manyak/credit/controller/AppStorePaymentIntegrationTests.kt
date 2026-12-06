@@ -684,7 +684,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.COMPLETED)
     }
 
-    @Test fun `폐기 여부를 확인하지 못하면 구매는 Sentry 없이 주문 없는 502이고 서버 알림은 Sentry에 한 건 보내는 500이다`() {
+    @Test fun `폐기 여부를 확인하지 못하면 구매는 주문 없는 502, 서버 알림은 500이고 둘 다 Sentry에 한 건씩 보낸다`() {
         val user = user()
         val tx = transaction(user)
         doThrow(AppStoreRevocationUncheckedException()).`when`(verifier).verifyTransaction(anyString())
@@ -701,7 +701,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
                 .expectStatus().isEqualTo(500).expectBody().jsonPath("$.code").isEqualTo("INTERNAL_SERVER_ERROR")
         }
 
-        assertThat(purchaseEvents).isEmpty()
+        assertThat(purchaseEvents).hasSize(1)
         assertThat(notificationEvents).hasSize(1)
         assertThat(orders.count()).isZero()
         assertThat(purchaseMetric("error") - before).isEqualTo(1.0)
