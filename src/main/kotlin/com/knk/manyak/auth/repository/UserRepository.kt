@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.util.UUID
 
-/** [UserRepository.findPublicIdsByIdIn]의 행. */
+/** [UserRepository.findPublicIdsByIdIn], [UserRepository.findPublicIdsOfUndeleted]의 행. */
 interface UserPublicIdRow {
     val id: Long
     val publicId: UUID
@@ -24,6 +24,10 @@ interface UserRepository : JpaRepository<User, Long> {
     /** 내부 id 묶음의 공개 식별자. 엔티티를 영속성 컨텍스트에 올리지 않는다. 없는 id는 결과에 없다. */
     @Query("SELECT u.id AS id, u.publicId AS publicId FROM User u WHERE u.id IN :ids")
     fun findPublicIdsByIdIn(@Param("ids") ids: Collection<Long>): List<UserPublicIdRow>
+
+    /** 탈퇴하지 않은 회원 전체의 공개 식별자. 엔티티를 영속성 컨텍스트에 올리지 않는다. Google Play 계정 식별값 조회가 훑는다. */
+    @Query("SELECT u.id AS id, u.publicId AS publicId FROM User u WHERE u.status <> com.knk.manyak.auth.dto.UserStatus.DELETED")
+    fun findPublicIdsOfUndeleted(): List<UserPublicIdRow>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.publicId = :publicId")
