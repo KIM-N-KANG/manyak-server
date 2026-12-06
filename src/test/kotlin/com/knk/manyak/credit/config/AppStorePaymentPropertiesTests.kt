@@ -41,16 +41,21 @@ class AppStorePaymentPropertiesTests {
         }
     }
 
-    @Test fun `빈 키는 기동하고 키 셋과 번들 ID가 모두 있어야 알림 이력 대사가 켜진다`() {
+    @Test fun `빈 키는 기동하고 키 셋과 번들 ID, 운영은 앱 Apple ID까지 있어야 알림 이력 대사가 켜진다`() {
         runner("manyak.payment.app-store.api.private-key=").run { assertThat(it).hasNotFailed() }
-        fun properties(bundle: String = "app.ios", keyId: String = "K", issuer: String = "I", key: String = "P") =
-            AppStorePaymentProperties(bundleId = bundle, api = AppStorePaymentProperties.Api(keyId, issuer, key))
+        fun properties(bundle: String = "app.ios", appleId: String = "123", keyId: String = "K", issuer: String = "I", key: String = "P") =
+            AppStorePaymentProperties(bundleId = bundle, appAppleId = appleId, api = AppStorePaymentProperties.Api(keyId, issuer, key))
 
-        assertThat(properties().apiConfigured).isTrue()
-        assertThat(properties(bundle = "").apiConfigured).isFalse()
-        assertThat(properties(keyId = "").apiConfigured).isFalse()
-        assertThat(properties(issuer = " ").apiConfigured).isFalse()
-        assertThat(properties(key = "").apiConfigured).isFalse()
+        for (dev in listOf(true, false)) {
+            assertThat(properties().apiConfigured(dev)).isTrue()
+            assertThat(properties(bundle = "").apiConfigured(dev)).isFalse()
+            assertThat(properties(keyId = "").apiConfigured(dev)).isFalse()
+            assertThat(properties(issuer = " ").apiConfigured(dev)).isFalse()
+            assertThat(properties(key = "").apiConfigured(dev)).isFalse()
+        }
+        // 앱 Apple ID는 운영(dev 외 프로파일)에서만 필요하다.
+        assertThat(properties(appleId = "").apiConfigured(devProfile = true)).isTrue()
+        assertThat(properties(appleId = "").apiConfigured(devProfile = false)).isFalse()
     }
 
     @Test fun `알림 이력 조회 구간은 30일 미만이고 기본값은 29일, 주기는 1시간이다`() {

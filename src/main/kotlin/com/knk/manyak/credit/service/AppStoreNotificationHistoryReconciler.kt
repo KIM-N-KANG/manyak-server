@@ -3,6 +3,7 @@ package com.knk.manyak.credit.service
 import com.knk.manyak.credit.appstore.AppStoreServerApiClient
 import com.knk.manyak.credit.config.AppStorePaymentProperties
 import com.knk.manyak.global.observability.StructuredLogger
+import org.springframework.core.env.Environment
 import org.springframework.stereotype.Service
 import java.time.Clock
 
@@ -17,10 +18,13 @@ class AppStoreNotificationHistoryReconciler(
     private val api: AppStoreServerApiClient,
     private val notifications: AppStoreNotificationService,
     private val structuredLogger: StructuredLogger,
+    environment: Environment,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    private val devProfile = environment.matchesProfiles("dev")
+
     fun run() {
-        if (!properties.apiConfigured) return
+        if (!properties.apiConfigured(devProfile)) return
         try {
             val end = clock.instant()
             val payloads = api.notificationHistory(end.minus(properties.notificationHistory.lookback), end)
