@@ -23,12 +23,12 @@ class GooglePlayPaymentProperties(
 
     class VoidedReconcile(
         val fixedDelay: Duration = Duration.ofHours(1),
-        val lookback: Duration = Duration.ofDays(30),
+        val lookback: Duration = Duration.ofDays(29),
     ) {
         init {
             require(!fixedDelay.isZero && !fixedDelay.isNegative) { "무효 구매 대사 주기는 양수여야 합니다." }
-            require(!lookback.isZero && !lookback.isNegative && lookback <= Duration.ofDays(30)) {
-                "무효 구매 대사 조회 구간은 0일 초과 30일 이하여야 합니다."
+            require(!lookback.isZero && !lookback.isNegative && lookback < Duration.ofDays(30)) {
+                "무효 구매 대사 조회 구간은 0일 초과 30일 미만이어야 합니다."
             }
         }
     }
