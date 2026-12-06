@@ -1,6 +1,17 @@
 package com.knk.manyak.credit.controller
 
 import com.knk.manyak.auth.entity.User
+import com.knk.manyak.auth.dto.UserStatus
+import com.knk.manyak.auth.jwt.JwtTokenProvider
+import com.knk.manyak.credit.google.GooglePlayProductPurchase
+import com.knk.manyak.credit.google.GooglePlayUnavailableException
+import com.knk.manyak.credit.service.googlePlayAccountId
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
+import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.credit.config.GroblePaymentProperties
 import com.knk.manyak.credit.dto.CreditOrderStatus
@@ -55,6 +66,7 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var meters: MeterRegistry
     @Autowired private lateinit var google: GooglePlayClient
     @Autowired private lateinit var reconciler: GooglePlayVoidedPurchaseReconciler
+    @Autowired private lateinit var jwt: JwtTokenProvider
     @LocalServerPort private var port: Int = 0
 
     @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
@@ -199,6 +211,107 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
         assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.COMPLETED)
     }
 
+    // --- 구매 알림 ---
+
+    @Test fun `주문 없는 토큰의 구매 알림은 계정 식별값의 회원에게 적립하고 커밋 뒤 한 번 소비하며 구매 이벤트를 발행한다`() {
+        val user = user()
+        stubPurchase("token-notified", purchased(googlePlayAccountId(user.publicId)))
+        val before = metric("completed")
+
+        send(purchasedNotification("token-notified")).expectStatus().isOk.expectBody().isEmpty
+
+        val order = orders.findAll().single()
+        assertThat(order.userId).isEqualTo(user.id)
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(order.providerRef).isEqualTo(purchaseTokenHash("token-notified"))
+        assertThat(order.consumeToken).isNull()
+        assertThat(walletService.balanceOf(user.id)).isEqualTo(5000)
+        verify(google, times(1)).consume(PACKAGE, "if_5000", "token-notified")
+        assertThat(analytics.ofType("payment_purchase").single().userId).isEqualTo(user.publicId.toString())
+        assertThat(metric("completed") - before).isEqualTo(1.0)
+    }
+
+    @Test fun `구매 알림과 앱 요청은 어느 쪽이 먼저 와도 주문 1건과 적립 1회이고 나중 알림은 duplicate다`() {
+        val user = user()
+        stubPurchase("token-notify-first", purchased(googlePlayAccountId(user.publicId)))
+        stubPurchase("token-app-first", purchased(googlePlayAccountId(user.publicId)))
+        val duplicate = metric("duplicate")
+
+        send(purchasedNotification("token-notify-first")).expectStatus().isOk
+        val appOrder = appPurchase(user, "token-notify-first")
+        appPurchase(user, "token-app-first")
+        send(purchasedNotification("token-app-first")).expectStatus().isOk
+
+        assertThat(orders.findAll()).hasSize(2)
+        assertThat(appOrder["orderId"]).isEqualTo(orders.findByProviderRef(purchaseTokenHash("token-notify-first"))!!.publicId.toString())
+        assertThat(ledger(CreditReason.PURCHASE)).hasSize(2)
+        assertThat(walletService.balanceOf(user.id)).isEqualTo(10000)
+        assertThat(metric("duplicate") - duplicate).isEqualTo(1.0)
+    }
+
+    @Test fun `구매 알림과 앱 요청이 동시에 처리돼도 주문 1건과 적립 1회이고 앱은 같은 주문으로 200이다`() {
+        val user = user()
+        val barrier = CyclicBarrier(2)
+        `when`(google.getProductPurchase(PACKAGE, "if_5000", "token-race")).thenAnswer {
+            barrier.await(10, TimeUnit.SECONDS)
+            purchased(googlePlayAccountId(user.publicId))
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        val app = try {
+            val notified = pool.submit { send(purchasedNotification("token-race")).expectStatus().isOk }
+            val requested = pool.submit<Map<String, Any?>> { appPurchase(user, "token-race") }
+            notified.get(30, TimeUnit.SECONDS)
+            requested.get(30, TimeUnit.SECONDS)
+        } finally { pool.shutdownNow() }
+
+        val order = orders.findAll().single()
+        assertThat(app["orderId"]).isEqualTo(order.publicId.toString())
+        assertThat(ledger(CreditReason.PURCHASE)).hasSize(1)
+        assertThat(walletService.balanceOf(user.id)).isEqualTo(5000)
+    }
+
+    @Test fun `취소 알림, 설정에 없는 상품, 결제 대기, 계정 식별값 없음, 회원 없음, 탈퇴 회원의 구매 알림은 200이고 주문이 없다`() {
+        val user = user()
+        val deleted = users.save(User(nickname = "탈퇴 회원", status = UserStatus.DELETED))
+        val account = googlePlayAccountId(user.publicId)
+        stubPurchase("token-pending", purchased(account, state = 2))
+        stubPurchase("token-no-account", purchased(null))
+        stubPurchase("token-no-member", purchased(googlePlayAccountId(UUID.randomUUID())))
+        stubPurchase("token-deleted", purchased(googlePlayAccountId(deleted.publicId)))
+        val before = metric("ignored")
+
+        send(purchasedNotification("token-cancel", notificationType = 2)).expectStatus().isOk
+        send(purchasedNotification("token-unknown-sku", sku = "if_unknown")).expectStatus().isOk
+        for (token in listOf("token-pending", "token-no-account", "token-no-member", "token-deleted")) {
+            send(purchasedNotification(token)).expectStatus().isOk.expectBody().isEmpty
+        }
+
+        assertThat(orders.count()).isZero()
+        assertThat(metric("ignored") - before).isEqualTo(6.0)
+    }
+
+    @Test fun `구매 알림은 정지 회원에게도 적립한다`() {
+        val suspended = users.save(User(nickname = "정지 회원", status = UserStatus.SUSPENDED))
+        stubPurchase("token-suspended", purchased(googlePlayAccountId(suspended.publicId)))
+
+        send(purchasedNotification("token-suspended")).expectStatus().isOk
+
+        assertThat(orders.findAll().single().userId).isEqualTo(suspended.id)
+        assertThat(walletService.balanceOf(suspended.id)).isEqualTo(5000)
+    }
+
+    @Test fun `구매 알림의 구매 조회 호출이 실패하면 주문 없이 Sentry에 한 건 보내는 500이다`() {
+        `when`(google.getProductPurchase(PACKAGE, "if_5000", "token-unavailable")).thenThrow(GooglePlayUnavailableException())
+
+        val captured = sentryEvents {
+            send(purchasedNotification("token-unavailable")).expectStatus().isEqualTo(500)
+                .expectBody().jsonPath("$.code").isEqualTo("INTERNAL_SERVER_ERROR")
+        }
+
+        assertThat(captured).hasSize(1)
+        assertThat(orders.count()).isZero()
+    }
+
     // --- 도우미 ---
 
     private fun user() = users.save(User(nickname = "구매 회원"))
@@ -212,6 +325,23 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
 
     private fun sendBody(body: String, token: String = GooglePlayRtdnTestKeys.token()) =
         client.post().uri(PATH).header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).body(body).exchange()
+
+    private fun stubPurchase(token: String, purchase: GooglePlayProductPurchase) {
+        `when`(google.getProductPurchase(PACKAGE, "if_5000", token)).thenReturn(purchase)
+    }
+
+    private fun purchased(account: String?, state: Int = 0) = GooglePlayProductPurchase(
+        purchaseState = state, consumptionState = 0, productId = "if_5000", quantity = 1, purchaseType = null,
+        obfuscatedExternalAccountId = account,
+    )
+
+    private fun appPurchase(user: User, token: String): Map<String, Any?> =
+        client.post().uri("/api/v1/users/me/credits/purchases/google-play").header("Authorization", "Bearer ${jwt.issueAccessToken(user.publicId)}")
+            .contentType(MediaType.APPLICATION_JSON).body(mapOf("productId" to "if_5000", "purchaseToken" to token))
+            .exchange().expectStatus().isOk.expectBody(Map::class.java).returnResult().responseBody!!
+            .let { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) }
+
+    private fun ledger(reason: CreditReason) = transactions.findAll().filter { it.reason == reason }.map { it.amount }
 
     private fun reversals() = transactions.findAll().filter { it.reason == CreditReason.PURCHASE_REVERSAL }.map { it.amount }
 
@@ -249,6 +379,10 @@ private fun notificationJson(payload: Pair<String, Any>, packageName: String = P
 
 /** 알림(DeveloperNotification) JSON의 base64. */
 private fun notification(payload: Pair<String, Any>, packageName: String = PACKAGE) = encode(notificationJson(payload, packageName))
+
+private fun purchasedNotification(token: String, notificationType: Int = 1, sku: String = "if_5000") = notification(
+    "oneTimeProductNotification" to mapOf("version" to "1.0", "notificationType" to notificationType, "purchaseToken" to token, "sku" to sku),
+)
 
 private fun voided(token: String, productType: Int = 2, refundType: Int = 1, packageName: String = PACKAGE) =
     notification(voidedPayload(token, productType, refundType), packageName)
