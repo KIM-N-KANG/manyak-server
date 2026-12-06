@@ -332,11 +332,12 @@ manyak:
       # 둘 중 하나라도 비면 Google Play 구매 적립은 503이고 무효 구매 대사는 실행하지 않는다(KNK-2351).
       service-account-json: ${MANYAK_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:}
       package-name: ${MANYAK_GOOGLE_PLAY_PACKAGE_NAME:}
-      # 무효 구매 대사의 주기와 조회 구간은 설정 파일 고정값이다(Google Play가 무효 구매를 제공하는 30일 전체).
+      # 무효 구매 대사의 주기와 조회 구간은 설정 파일 고정값이다. Google Play는 무효 구매를 30일 동안 제공하지만
+      # 시작 시각이 정확히 30일 전인 조회를 400으로 거절하므로 29일로 둔다(30일 미만만 허용, KNK-2365).
       # 라이선스 테스트 구매 허용은 설정이 아니라 dev 프로파일로만 정한다.
       voided-reconcile:
         fixed-delay: 1h
-        lookback: 30d
+        lookback: 29d
     groble:
       # 미설정 기동은 허용하되 주문 생성은 링크·시크릿 중 하나라도 비어 있으면 503이다.
       webhook-secret: ${MANYAK_GROBLE_WEBHOOK_SECRET:}

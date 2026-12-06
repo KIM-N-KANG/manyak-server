@@ -381,7 +381,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         assertThat(metric("voided", "skipped") - before).isEqualTo(2.0)
     }
 
-    @Test fun `대사는 최근 30일 구간을 조회해 29일 전에 무효가 된 구매도 회수한다`() {
+    @Test fun `대사는 최근 29일 구간을 조회해 29일 전에 무효가 된 구매도 회수한다`() {
         val user = user()
         stub(user, "token-29days")
         purchase(user, "token-29days")
@@ -395,7 +395,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         val start = ArgumentCaptor.forClass(Long::class.java)
         verify(google).listVoidedPurchases(eqv(PACKAGE), start.capture())
         assertThat(Instant.ofEpochMilli(start.value)).isBetween(
-            startedAt.minus(Duration.ofDays(30)).minusSeconds(5), Instant.now().minus(Duration.ofDays(30)).plusSeconds(5))
+            startedAt.minus(Duration.ofDays(29)).minusSeconds(5), Instant.now().minus(Duration.ofDays(29)).plusSeconds(5))
         assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.REFUNDED)
     }
 
