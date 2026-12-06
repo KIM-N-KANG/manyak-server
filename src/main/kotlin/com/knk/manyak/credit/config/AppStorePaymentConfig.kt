@@ -24,8 +24,13 @@ class AppStorePaymentProperties(
     /** 번들 ID가 있어야 구매 적립과 서버 알림이 동작한다(6-3). */
     val configured: Boolean get() = bundleId.isNotBlank()
 
-    /** 번들 ID와 인앱 구매 키 셋이 모두 있어야 App Store Server API를 호출하고 알림 이력 대사를 실행한다(6-3). */
-    val apiConfigured: Boolean get() = configured && api.keyId.isNotBlank() && api.issuerId.isNotBlank() && api.privateKey.isNotBlank()
+    /**
+     * 번들 ID와 인앱 구매 키 셋이 모두 있어야 App Store Server API를 호출하고 알림 이력 대사를 실행한다(4-1-23, 6-4).
+     * 운영(dev 외 프로파일)은 앱 Apple ID도 있어야 한다. 없으면 이력의 운영 알림이 모두 무시돼 대사가 아무것도 메우지 못한다.
+     */
+    fun apiConfigured(devProfile: Boolean): Boolean =
+        configured && api.keyId.isNotBlank() && api.issuerId.isNotBlank() && api.privateKey.isNotBlank() &&
+            (devProfile || appAppleId.isNotBlank())
 
     /** App Store Connect에서 발급한 인앱 구매 키. [privateKey]는 PEM 원문이고 저장소와 로그에 남기지 않는다(5-1-4). */
     class Api(val keyId: String = "", val issuerId: String = "", val privateKey: String = "") {
