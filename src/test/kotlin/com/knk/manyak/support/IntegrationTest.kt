@@ -144,6 +144,7 @@ import java.util.concurrent.Executor
         AiCallRecorder::class,
         com.knk.manyak.auth.social.AppleTokenRevoker::class,
         com.knk.manyak.auth.social.AppleRefreshTokenStorer::class,
+        com.knk.manyak.credit.appstore.AppStoreSignatureVerifier::class,
     ],
 )
 // Google Play Developer API는 테스트에서 절대 호출하지 않는다. 목이 실제 빈 정의를 대체해 서비스 계정 키도 읽지 않는다.

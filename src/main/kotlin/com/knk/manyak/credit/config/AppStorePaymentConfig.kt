@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.config
 
+import com.apple.itunes.storekit.model.Environment as AppleEnvironment
+import com.apple.itunes.storekit.verification.SignedDataVerifier
 import com.knk.manyak.credit.appstore.AppStoreServerApiClient
 import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
 import com.knk.manyak.credit.appstore.parseAppStorePrivateKey
@@ -59,16 +61,32 @@ class AppStorePaymentConfig {
      */
     @Bean
     fun appStoreServerApiClient(properties: AppStorePaymentProperties, environment: Environment) = AppStoreServerApiClient(
-        if (environment.matchesProfiles("dev")) AppStoreServerApiClient.SANDBOX_URL else AppStoreServerApiClient.PRODUCTION_URL,
-        properties.api.keyId, properties.api.issuerId, properties.bundleId,
         properties.api.privateKey.takeIf { it.isNotBlank() }?.let(::parseAppStorePrivateKey),
+        properties.api.keyId, properties.api.issuerId, properties.bundleId, sandbox = environment.matchesProfiles("dev"),
     )
 
+    /** 운영 검증기는 내장한 Apple 루트를 신뢰하고 Apple OCSP로 인증서 폐기를 온라인 확인한다(5-1-4). */
     @Bean
-    fun appStoreSignatureVerifier(mapper: ObjectMapper) = AppStoreSignatureVerifier(appleRootCertificate(), mapper)
+    fun appStoreSignatureVerifier(properties: AppStorePaymentProperties, environment: Environment, mapper: ObjectMapper) =
+        AppStoreSignatureVerifier(
+            appStoreSignedDataVerifier(appleRootCertificate(), properties, sandbox = environment.matchesProfiles("dev"), onlineChecks = true),
+            mapper,
+        )
 
     /** https://www.apple.com/certificateauthority/AppleRootCA-G3.cer 원본. SHA-256 63343abf…653e9179. */
     fun appleRootCertificate(): X509Certificate =
         checkNotNull(javaClass.getResourceAsStream("/appstore/AppleRootCA-G3.cer")) { "Apple 루트 인증서가 없습니다." }
             .use { CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate }
 }
+
+/**
+ * Apple 공식 서명 검증기. 번들 ID, 앱 Apple ID, 환경(dev는 Sandbox, 그 밖은 운영)을 넘긴다.
+ * 이 값들의 불일치는 [AppStoreSignatureVerifier]가 기존 판정 규칙에 넘긴다. 라이브러리는 운영 환경이면 앱 Apple ID를 요구하므로,
+ * 비어 있거나 숫자가 아니면 0을 넘긴다. 그 경우 운영 서버 알림은 미설정 503이거나 앱 Apple ID 불일치로 무시된다.
+ */
+fun appStoreSignedDataVerifier(
+    root: X509Certificate, properties: AppStorePaymentProperties, sandbox: Boolean, onlineChecks: Boolean,
+) = SignedDataVerifier(
+    setOf(root.encoded.inputStream()), properties.bundleId, properties.appAppleId.toLongOrNull() ?: 0L,
+    if (sandbox) AppleEnvironment.SANDBOX else AppleEnvironment.PRODUCTION, onlineChecks,
+)

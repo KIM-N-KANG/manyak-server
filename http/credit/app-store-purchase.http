@@ -1,7 +1,8 @@
 # KNK-2362 App Store 구매 적립과 서버 알림 수동 검증 (PAYMENT 4-2-12, 4-2-13)
 # 준비: PostgreSQL·Redis 기동 후 ./gradlew bootRun. accessToken은 로그인 응답에서 직접 입력한다.
 # MANYAK_APP_STORE_BUNDLE_ID가 비면 구매 적립과 서버 알림이 503이다. dev 외 프로파일은 MANYAK_APP_STORE_APP_APPLE_ID도 비면 서버 알림만 503이다.
-# 서버는 App Store를 호출하지 않고 Apple 루트 인증서(AppleRootCA-G3)로 서명만 검증한다. Sandbox 거래와 알림은 dev 프로파일에서만 처리한다.
+# 서명은 Apple 공식 App Store Server Library가 Apple 루트 인증서(AppleRootCA-G3)로 검증하고 인증서 폐기를 Apple OCSP로 확인한다(KNK-2369).
+# Apple OCSP에 닿지 못하면 구매 적립은 주문 없이 502 BAD_GATEWAY, 서버 알림은 500이다. Sandbox 거래와 알림은 dev 프로파일에서만 처리한다.
 # 서명된 거래는 iOS 앱이 StoreKit 2 결제를 시작할 때 appAccountToken에 accessToken 회원 공개 식별자(UUID)를 넣어 받은 JWS여야 한다.
 # 서명된 거래와 서버 알림 원문은 커밋하지 않는다. 서버 알림은 App Store Connect에 등록한 URL로 Apple이 보내며 여기서는 거절 케이스만 직접 보낸다.
 # Sandbox 결제는 유료 앱 계약, 은행, 세금 정보가 모두 활성인 뒤에 된다(Apple TN3186). Sandbox 알림은 다시 오지 않으므로 실패는 Sentry로 확인한다.

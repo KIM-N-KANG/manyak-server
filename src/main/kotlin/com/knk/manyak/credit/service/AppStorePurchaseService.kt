@@ -4,6 +4,7 @@ import com.knk.manyak.auth.security.SuspensionGuard
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
 import com.knk.manyak.credit.appstore.AppStoreTransaction
+import com.knk.manyak.credit.appstore.AppStoreRevocationUncheckedException
 import com.knk.manyak.credit.appstore.AppStoreVerificationException
 import com.knk.manyak.credit.config.AppStorePaymentProperties
 import com.knk.manyak.credit.config.GroblePaymentProperties
@@ -63,9 +64,13 @@ class AppStorePurchaseService(
             )
         }
         val transaction = try {
-            AppStoreTransaction.from(verifier.verify(signedTransaction))
+            AppStoreTransaction.from(verifier.verifyTransaction(signedTransaction))
         } catch (_: AppStoreVerificationException) {
             null
+        } catch (_: AppStoreRevocationUncheckedException) {
+            // 폐기 여부를 확인하지 못했다. 주문을 만들지 않고 앱이 같은 거래로 다시 보내게 한다(4-2-12, 5-3-3).
+            // Google Play 조회 실패 502와 같이 Sentry로 보낸다(5-3-8, 5-4).
+            throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "App Store 인증서 폐기 여부를 확인하지 못했습니다.")
         } ?: throw AppStoreRejectedException(AppStoreRejection.SIGNATURE)
         appStoreRejection(transaction, properties.bundleId, productIds(), allowSandbox, checkRevocation = true)
             ?.let { throw AppStoreRejectedException(it) }
