@@ -43,6 +43,7 @@ import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doCallRealMethod
 import org.mockito.Mockito.doNothing
 import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
@@ -363,7 +364,17 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         assertThat(event.insertId).isEqualTo("voided:${order.publicId}:server_payment_refund_processed_succeeded")
         assertThat(event.eventProperties).containsEntry("provider", "GOOGLE_PLAY").containsEntry("product_id", "if_5000")
             .containsEntry("reversal_shortfall", 1200L).doesNotContainKey("request_id")
-        verify(structuredLogger).event("google_play_voided_reconciled", mapOf("voided_scanned" to 1, "orders_reversed" to 1))
+        verify(structuredLogger).event("google_play_voided_reconciled",
+            mapOf("voided_scanned" to 1, "orders_reversed" to 1, "consume_retried" to 0))
+    }
+
+    @Test fun `무효 구매와 소비 대기 주문이 없으면 완료 로그를 한 번 남기고 세 필드는 0이다`() {
+        `when`(google.listVoidedPurchases(eqv(PACKAGE), anyLong())).thenReturn(emptyList())
+
+        reconciler.run()
+
+        verify(structuredLogger).event("google_play_voided_reconciled",
+            mapOf("voided_scanned" to 0, "orders_reversed" to 0, "consume_retried" to 0))
     }
 
     @Test fun `주문이 없는 무효 구매와 해시가 같은 다른 제공자 주문은 건너뛴다`() {
@@ -413,6 +424,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         reconciler.run()
         assertThat(orders.findByProviderRef(purchaseTokenHash("token-list-fail"))!!.status).isEqualTo(CreditOrderStatus.COMPLETED)
         verify(structuredLogger).event("google_play_voided_reconciliation_failed", mapOf("error" to "GooglePlayUnavailableException"))
+        assertThat(reconciledLogs()).isZero()
         // 목록 조회 실패와 무관하게 같은 실행에서 남은 토큰을 소비한다(4-1-21 격리).
         assertThat(orders.findByProviderRef(purchaseTokenHash("token-pending-consume"))!!.consumeToken).isNull()
         verify(google, times(2)).consume(PACKAGE, "if_5000", "token-pending-consume")
@@ -463,6 +475,8 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         verify(google, times(1)).consume(PACKAGE, "if_5000", "token-consumed")
         assertThat(metric("consume", "consumed") - consumed).isEqualTo(1.0)
         assertThat(metric("consume", "cleared") - cleared).isEqualTo(1.0)
+        verify(structuredLogger).event("google_play_voided_reconciled",
+            mapOf("voided_scanned" to 0, "orders_reversed" to 0, "consume_retried" to 2))
     }
 
     @Test fun `소비 재시도의 조회나 소비가 실패한 주문은 토큰을 남기고 다른 주문은 처리한다`() {
@@ -586,6 +600,9 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
             .jsonPath("$.code").isEqualTo("BAD_REQUEST")
             .jsonPath("$.message").value<String> { assertThat(it).doesNotContain(token) }
     }
+
+    private fun reconciledLogs() = mockingDetails(structuredLogger).invocations
+        .count { it.method.name == "event" && it.arguments[0] == "google_play_voided_reconciled" }
 
     /** Mockito eq는 객체에 null을 돌려줘 Kotlin non-null 인자에서 NPE가 난다. 매처를 등록한 뒤 값을 그대로 넘긴다. */
     private fun <T> eqv(value: T): T = eq(value) ?: value
