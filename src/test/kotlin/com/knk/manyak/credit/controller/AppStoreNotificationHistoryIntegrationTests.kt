@@ -31,6 +31,7 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.core.env.Environment
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -51,6 +52,7 @@ class AppStoreNotificationHistoryIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var meters: MeterRegistry
     @Autowired private lateinit var api: AppStoreServerApiClient
     @Autowired private lateinit var reconciler: AppStoreNotificationHistoryReconciler
+    @Autowired private lateinit var environment: Environment
 
     @BeforeEach fun clean() = cleaner.cleanAll()
 
@@ -145,9 +147,18 @@ class AppStoreNotificationHistoryIntegrationTests : IntegrationTest() {
         )
         for (keys in unconfigured) {
             AppStoreNotificationHistoryReconciler(
-                AppStorePaymentProperties(properties.bundleId, properties.appAppleId, keys), api, notifications, structuredLogger,
+                AppStorePaymentProperties(properties.bundleId, properties.appAppleId, keys), api, notifications, structuredLogger, environment,
             ).run()
         }
+
+        verifyNoInteractions(api)
+        assertThat(events("app_store_notification_history_reconciled")).isZero()
+    }
+
+    @Test fun `운영 프로파일에서 앱 Apple ID가 비면 조회하지 않는다`() {
+        AppStoreNotificationHistoryReconciler(
+            AppStorePaymentProperties(properties.bundleId, "", properties.api), api, notifications, structuredLogger, environment,
+        ).run()
 
         verifyNoInteractions(api)
         assertThat(events("app_store_notification_history_reconciled")).isZero()
@@ -157,7 +168,7 @@ class AppStoreNotificationHistoryIntegrationTests : IntegrationTest() {
 
     private fun user() = users.save(User(nickname = "구매 회원"))
 
-    private fun reconciler(clock: Clock) = AppStoreNotificationHistoryReconciler(properties, api, notifications, structuredLogger, clock)
+    private fun reconciler(clock: Clock) = AppStoreNotificationHistoryReconciler(properties, api, notifications, structuredLogger, environment, clock)
 
     private fun complete(user: User, transaction: Map<String, Any?>) {
         orderTransactions.complete(user.id, products.products.single { it.id == "if_5000" }, transaction.id())
