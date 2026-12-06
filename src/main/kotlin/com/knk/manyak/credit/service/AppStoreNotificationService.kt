@@ -25,7 +25,7 @@ import java.time.Instant
 
 /**
  * 4-1-20 App Store 서버 알림 수신(App Store Server Notifications V2). 처리와 무시는 모두 200이다.
- * 미설정 503과 검증 뒤 처리 중 서버 오류의 500은 전역 핸들러가 Sentry로 보낸다. 서명 검증 실패 401과 본문 400은 보내지 않는다(결정 27).
+ * 미설정 503과 검증 뒤 처리 중 서버 오류의 500, 인증서 폐기를 확인하지 못한 500은 전역 핸들러가 Sentry로 보낸다. 서명 검증 실패 401과 본문 400은 보내지 않는다(결정 27).
  */
 @Service
 class AppStoreNotificationService(
@@ -63,7 +63,7 @@ class AppStoreNotificationService(
 
     private fun handle(signedPayload: String) {
         val result = try {
-            val notification = verifier.verify(signedPayload)
+            val notification = verifier.verifyNotification(signedPayload)
             try {
                 process(notification)
             } catch (_: DataIntegrityViolationException) {
@@ -83,7 +83,7 @@ class AppStoreNotificationService(
         appStoreNotificationIgnoreReason(data, properties, allowSandbox)?.let { return ignored(type, it) }
         val signedTransaction = data.path("signedTransactionInfo").takeIf { it.isString }?.stringValue()
             ?: return ignored(type, "거래 없음")
-        val transaction = AppStoreTransaction.from(verifier.verify(signedTransaction)) ?: return ignored(type, "거래 ID")
+        val transaction = AppStoreTransaction.from(verifier.verifyTransaction(signedTransaction)) ?: return ignored(type, "거래 ID")
         if (transaction.bundleId != properties.bundleId) return ignored(type, "번들")
         if (!appStoreEnvironmentAllowed(transaction.environment, allowSandbox)) return ignored(type, "환경")
         val order = orders.findByProviderRef(transaction.transactionId)

@@ -96,6 +96,7 @@ class CreditOrderController(
         ApiResponse(responseCode = "400", description = "필드 검증 실패, 서명 검증 실패, 거래 판정 불일치, 다른 회원의 주문에 쓰인 거래", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
         ApiResponse(responseCode = "401", description = "인증 필요", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
         ApiResponse(responseCode = "403", description = "정지 계정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "502", description = "Apple OCSP에 닿지 못해 인증서 폐기 여부를 확인하지 못함. 주문 없음, 같은 거래로 다시 보냄", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
         ApiResponse(responseCode = "503", description = "App Store 결제 미설정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
     ])
     @PostMapping("/api/v1/users/me/credits/purchases/app-store")

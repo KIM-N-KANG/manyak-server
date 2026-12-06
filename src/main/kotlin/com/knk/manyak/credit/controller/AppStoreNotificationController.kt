@@ -27,7 +27,7 @@ class AppStoreNotificationController(private val notifications: AppStoreNotifica
         ApiResponse(responseCode = "200", description = "처리 또는 무시 완료"),
         ApiResponse(responseCode = "400", description = "본문 64 KiB 초과, JSON 객체가 아니거나 signedPayload가 없거나 문자열이 아님", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
         ApiResponse(responseCode = "401", description = "알림 또는 알림에 든 거래의 서명 검증 실패", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
-        ApiResponse(responseCode = "500", description = "검증 뒤 처리 중 서버 오류", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "500", description = "검증 뒤 처리 중 서버 오류 또는 인증서 폐기 확인 실패(Apple OCSP 응답 없음)", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
         ApiResponse(responseCode = "503", description = "App Store 결제 미설정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
     ])
     @SecurityRequirements

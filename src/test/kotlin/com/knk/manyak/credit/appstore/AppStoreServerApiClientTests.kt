@@ -17,19 +17,16 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
-import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneOffset
 
-/** PAYMENT 5-5-10 "알림 이력 요청", "알림 이력 페이지"와 조회 실패(5-3-3). 키는 실행 중에 만든다. */
+/** PAYMENT 5-5-10 "알림 이력 요청", "알림 이력 페이지"와 조회 실패(5-3-3). 공식 API 클라이언트의 요청을 목 서버로 받는다. 키는 실행 중에 만든다. */
 class AppStoreServerApiClientTests {
     private val server = MockWebServer().startOnLoopback()
     private val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
     private val now = Instant.parse("2026-12-07T03:00:00Z")
     private val client = AppStoreServerApiClient(
-        server.loopbackUrl(""), "KEY123", "issuer-uuid", "app.manyak.test.ios", keys.private as ECPrivateKey,
-        Clock.fixed(now, ZoneOffset.UTC),
+        keys.private as ECPrivateKey, "KEY123", "issuer-uuid", "app.manyak.test.ios", sandbox = false, baseUrl = server.loopbackUrl(""),
     )
     private val mapper = JsonMapper()
     private val start = now.minus(Duration.ofDays(29))
@@ -39,6 +36,7 @@ class AppStoreServerApiClientTests {
     @Test fun `알림 이력은 받지 못한 알림만 구간으로 조회하고 요청마다 ES256 JWT를 붙인다`() {
         server.enqueue(json("""{"notificationHistory":[{"signedPayload":"payload-1","sendAttempts":[]}],"hasMore":false}"""))
 
+        val requestedAt = Instant.now()
         val payloads = client.notificationHistory(start, now)
 
         assertThat(payloads).containsExactly("payload-1")
@@ -58,8 +56,9 @@ class AppStoreServerApiClientTests {
         assertThat(claims.issuer).isEqualTo("issuer-uuid")
         assertThat(claims.audience).containsExactly("appstoreconnect-v1")
         assertThat(claims.getStringClaim("bid")).isEqualTo("app.manyak.test.ios")
-        assertThat(claims.issueTime.toInstant()).isEqualTo(now)
-        assertThat(claims.expirationTime.toInstant()).isEqualTo(now.plusSeconds(300))
+        // 공식 클라이언트는 만료를 호출 시각에서 5분 뒤로 정하고 발급 시각(iat)은 넣지 않는다.
+        assertThat(claims.expirationTime.toInstant())
+            .isBetween(requestedAt.plusSeconds(299), Instant.now().plusSeconds(301))
     }
 
     @Test fun `hasMore이면 paginationToken으로 같은 본문을 다시 보내 두 페이지를 모두 돌려준다`() {
@@ -94,7 +93,7 @@ class AppStoreServerApiClientTests {
     }
 
     @Test fun `개인 키가 없으면 호출하지 않고 조회 실패다`() {
-        val unconfigured = AppStoreServerApiClient(server.loopbackUrl(""), "KEY123", "issuer-uuid", "app.manyak.test.ios", null)
+        val unconfigured = AppStoreServerApiClient(null, "KEY123", "issuer-uuid", "app.manyak.test.ios", sandbox = false, baseUrl = server.loopbackUrl(""))
 
         assertThatThrownBy { unconfigured.notificationHistory(start, now) }.isInstanceOf(AppStoreApiException::class.java)
         assertThat(server.requestCount).isZero()

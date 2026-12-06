@@ -4,6 +4,8 @@ import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.jwt.JwtTokenProvider
 import com.knk.manyak.auth.repository.UserRepository
+import com.knk.manyak.credit.appstore.AppStoreRevocationUncheckedException
+import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
 import com.knk.manyak.credit.appstore.AppStoreTestPki
 import com.knk.manyak.credit.appstore.AppStoreTestPki.Chain
 import com.knk.manyak.credit.dto.CreditOrderProvider
@@ -67,6 +69,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var walletService: CreditWalletService
     @Autowired private lateinit var analytics: PaymentAnalyticsCapture
     @Autowired private lateinit var meters: MeterRegistry
+    @Autowired private lateinit var verifier: AppStoreSignatureVerifier
     @LocalServerPort private var port = 0
 
     @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
@@ -679,6 +682,29 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
 
         assertThat(captured).hasSize(1)
         assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.COMPLETED)
+    }
+
+    @Test fun `폐기 여부를 확인하지 못하면 구매는 Sentry 없이 주문 없는 502이고 서버 알림은 Sentry에 한 건 보내는 500이다`() {
+        val user = user()
+        val tx = transaction(user)
+        doThrow(AppStoreRevocationUncheckedException()).`when`(verifier).verifyTransaction(anyString())
+        doThrow(AppStoreRevocationUncheckedException()).`when`(verifier).verifyNotification(anyString())
+        val before = purchaseMetric("error")
+
+        val purchaseEvents = sentryEvents {
+            client.post().uri(PURCHASE_PATH).header("Authorization", bearer(user)).contentType(MediaType.APPLICATION_JSON)
+                .body(mapOf("signedTransaction" to sign(tx))).exchange()
+                .expectStatus().isEqualTo(502).expectBody().jsonPath("$.code").isEqualTo("BAD_GATEWAY")
+        }
+        val notificationEvents = sentryEvents {
+            notifyRaw(mapOf("signedPayload" to sign(notification("ONE_TIME_CHARGE", tx))))
+                .expectStatus().isEqualTo(500).expectBody().jsonPath("$.code").isEqualTo("INTERNAL_SERVER_ERROR")
+        }
+
+        assertThat(purchaseEvents).isEmpty()
+        assertThat(notificationEvents).hasSize(1)
+        assertThat(orders.count()).isZero()
+        assertThat(purchaseMetric("error") - before).isEqualTo(1.0)
     }
 
     // --- 제공자 공통 ---

@@ -8,6 +8,8 @@ import com.nimbusds.jose.crypto.ECDSASigner
 import com.nimbusds.jose.crypto.MACSigner
 import com.nimbusds.jose.util.Base64
 import com.nimbusds.jose.util.Base64URL
+import com.knk.manyak.credit.config.AppStorePaymentProperties
+import com.knk.manyak.credit.config.appStoreSignedDataVerifier
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Primary
@@ -42,10 +44,12 @@ object AppStoreTestPki {
     private val leaf = issue("Test Leaf", intermediate, ca = false, appleOid = LEAF_OID)
     private val otherRoot = issue("Other Root", null, ca = true, appleOid = null)
     private val otherIntermediate = issue("Other Intermediate", otherRoot, ca = true, appleOid = INTERMEDIATE_OID)
+    // 닫힌 포트의 OCSP 주소를 가진 사슬. 온라인 확인을 켜면 Apple OCSP 응답 없음과 같은 폐기 상태 미정이 된다.
+    private val ocspIntermediate = issue("OCSP Intermediate", rootCa, ca = true, appleOid = INTERMEDIATE_OID, ocsp = UNREACHABLE_OCSP)
 
     val root: X509Certificate = rootCa.cert
 
-    enum class Chain { VALID, OTHER_ROOT, EXPIRED_LEAF, NO_EXTENSION }
+    enum class Chain { VALID, OTHER_ROOT, EXPIRED_LEAF, NO_EXTENSION, UNREACHABLE_OCSP }
 
     private val chains = mapOf(
         Chain.VALID to listOf(leaf, intermediate, rootCa),
@@ -57,6 +61,9 @@ object AppStoreTestPki {
         ),
         // App Store 서명용 확장이 없는 말단.
         Chain.NO_EXTENSION to listOf(issue("Plain Leaf", intermediate, ca = false, appleOid = null), intermediate, rootCa),
+        Chain.UNREACHABLE_OCSP to listOf(
+            issue("OCSP Leaf", ocspIntermediate, ca = false, appleOid = LEAF_OID, ocsp = UNREACHABLE_OCSP), ocspIntermediate, rootCa,
+        ),
     )
 
     fun sign(payload: Map<String, Any?>, chain: Chain = Chain.VALID, certificates: Int = 3): String {
@@ -79,12 +86,14 @@ object AppStoreTestPki {
     }
 
     /** [issuer]가 없으면 자체 서명 루트. JDK에 인증서 발급 API가 없어 X.509 v3의 DER을 직접 조립한다. */
-    private fun issue(name: String, issuer: Issued?, ca: Boolean, appleOid: String?, until: Instant = this.until): Issued {
+    private fun issue(name: String, issuer: Issued?, ca: Boolean, appleOid: String?, until: Instant = this.until, ocsp: String? = null): Issued {
         val keys: KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val extensions = buildList {
             // basicConstraints, critical. CA는 cA=TRUE, 말단은 빈 SEQUENCE.
             add(seq(oid("2.5.29.19"), der(0x01, byteArrayOf(-1)), octets(if (ca) seq(der(0x01, byteArrayOf(-1))) else seq())))
             appleOid?.let { add(seq(oid(it), octets(byteArrayOf(0x05, 0x00)))) }
+            // authorityInfoAccess의 OCSP 주소(uniformResourceIdentifier [6]).
+            ocsp?.let { add(seq(oid("1.3.6.1.5.5.7.1.1"), octets(seq(seq(oid("1.3.6.1.5.5.7.48.1"), der(0x86, it.toByteArray())))))) }
         }
         val tbs = seq(
             der(0xA0, der(0x02, byteArrayOf(2))),
@@ -127,14 +136,17 @@ object AppStoreTestPki {
     }
 
     private const val ECDSA_SHA256 = "1.2.840.10045.4.3.2"
+    private const val UNREACHABLE_OCSP = "http://127.0.0.1:9/ocsp"
     private const val LEAF_OID = "1.2.840.113635.100.6.11.1"
     private const val INTERMEDIATE_OID = "1.2.840.113635.100.6.2.1"
 }
 
-/** 통합 테스트의 검증기는 테스트 루트를 신뢰한다. 운영 검증기 빈은 그대로 두고 이 빈이 우선한다. */
+/** 통합 테스트의 검증기는 테스트 루트를 신뢰하고 온라인 폐기 확인을 끈다. 운영 검증기 빈은 그대로 두고 이 빈이 우선한다. */
 @TestConfiguration(proxyBeanMethods = false)
 class AppStoreTestRootConfig {
     @Bean
     @Primary
-    fun testAppStoreSignatureVerifier(mapper: ObjectMapper) = AppStoreSignatureVerifier(AppStoreTestPki.root, mapper)
+    fun testAppStoreSignatureVerifier(properties: AppStorePaymentProperties, mapper: ObjectMapper) = AppStoreSignatureVerifier(
+        appStoreSignedDataVerifier(AppStoreTestPki.root, properties, sandbox = false, onlineChecks = false), mapper,
+    )
 }
