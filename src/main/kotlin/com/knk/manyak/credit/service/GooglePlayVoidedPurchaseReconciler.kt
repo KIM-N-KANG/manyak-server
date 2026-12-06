@@ -32,11 +32,17 @@ class GooglePlayVoidedPurchaseReconciler(
     fun run() {
         if (!properties.configured) return
         // 두 단계의 실패를 따로 격리한다. 목록 조회가 실패해도 소비 재시도는 실행한다(소비가 3일 밀리면 자동 환불).
-        reverseVoided()
-        retryConsumes()
+        val reconciled = reverseVoided()
+        val consumeRetried = retryConsumes()
+        // 완료 로그는 목록 조회가 성공한 실행마다, 회수가 없어도 소비 재시도까지 끝난 뒤 남긴다(5-4 무효 구매 대사 완료).
+        if (reconciled != null) {
+            structuredLogger.event("google_play_voided_reconciled", "voided_scanned" to reconciled.first,
+                "orders_reversed" to reconciled.second, "consume_retried" to consumeRetried)
+        }
     }
 
-    private fun reverseVoided() {
+    /** 목록 조회가 성공하면 (조회한 무효 구매 수, 회수한 주문 수), 실패하면 null. */
+    private fun reverseVoided(): Pair<Int, Int>? {
         try {
             val voided = google.listVoidedPurchases(
                 properties.packageName, clock.instant().minus(properties.voidedReconcile.lookback).toEpochMilli(),
@@ -60,20 +66,21 @@ class GooglePlayVoidedPurchaseReconciler(
                     structuredLogger.event("google_play_voided_order_failed", "order_id" to order.id, "error" to exception.javaClass.simpleName)
                 }
             }
-            if (reversed > 0) structuredLogger.event("google_play_voided_reconciled", "voided_scanned" to voided.size, "orders_reversed" to reversed)
+            return voided.size to reversed
         } catch (exception: Exception) {
             // 원인 메시지에 토큰이나 조회 주소가 섞일 수 있어 클래스 이름만 남긴다.
             structuredLogger.event("google_play_voided_reconciliation_failed", "error" to exception.javaClass.simpleName)
+            return null
         }
     }
 
     /** 회수가 먼저라 이번 실행에서 환불 상태가 된 주문은 토큰이 이미 지워져 소비하지 않는다. */
-    private fun retryConsumes() {
-        try {
-            orders.findGooglePlayConsumePending().forEach(::retryConsume)
-        } catch (exception: Exception) {
-            logger.warn("Google Play 소비 재시도 실패: error={}", exception.javaClass.simpleName)
-        }
+    /** 다시 처리한 소비 대기 주문 수. 소비 대기 조회가 실패하면 0. */
+    private fun retryConsumes(): Int = try {
+        orders.findGooglePlayConsumePending().onEach(::retryConsume).size
+    } catch (exception: Exception) {
+        logger.warn("Google Play 소비 재시도 실패: error={}", exception.javaClass.simpleName)
+        0
     }
 
     private fun retryConsume(order: CreditOrder) {
