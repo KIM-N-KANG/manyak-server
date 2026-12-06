@@ -35,4 +35,15 @@ class GooglePlayPaymentPropertiesTests {
     fun `조회 구간 기본값은 29일이다`() {
         assertThat(GooglePlayPaymentProperties.VoidedReconcile().lookback).isEqualTo(Duration.ofDays(29))
     }
+
+    @Test
+    fun `실시간 알림은 결제 설정과 대상, 푸시 서비스 계정이 모두 있어야 켜진다`() {
+        fun properties(json: String = "{}", audience: String = "aud", email: String = "push@test") =
+            GooglePlayPaymentProperties(serviceAccountJson = json, packageName = "app.manyak", rtdn = GooglePlayPaymentProperties.Rtdn(audience, email))
+
+        assertThat(properties().rtdnConfigured).isTrue()
+        assertThat(properties(json = "").rtdnConfigured).isFalse()
+        assertThat(properties(audience = "").rtdnConfigured).isFalse()
+        assertThat(properties(email = " ").rtdnConfigured).isFalse()
+    }
 }
