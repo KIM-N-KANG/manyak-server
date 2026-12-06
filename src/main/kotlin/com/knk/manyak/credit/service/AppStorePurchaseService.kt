@@ -69,9 +69,8 @@ class AppStorePurchaseService(
             null
         } catch (_: AppStoreRevocationUncheckedException) {
             // 폐기 여부를 확인하지 못했다. 주문을 만들지 않고 앱이 같은 거래로 다시 보내게 한다(4-2-12, 5-3-3).
-            throw CodedResponseStatusException(
-                HttpStatus.BAD_GATEWAY, HttpStatus.BAD_GATEWAY.name, "App Store 인증서 폐기 여부를 확인하지 못했습니다.", reportable = false,
-            )
+            // Google Play 조회 실패 502와 같이 Sentry로 보낸다(5-3-8, 5-4).
+            throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "App Store 인증서 폐기 여부를 확인하지 못했습니다.")
         } ?: throw AppStoreRejectedException(AppStoreRejection.SIGNATURE)
         appStoreRejection(transaction, properties.bundleId, productIds(), allowSandbox, checkRevocation = true)
             ?.let { throw AppStoreRejectedException(it) }
