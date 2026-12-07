@@ -49,15 +49,18 @@ class AppStoreOrderTransactions(
         return order to reward.balance
     }
 
-    /** 주문보다 먼저 온 환불. 적립 없는 환불 상태로 만들어 뒤늦은 구매 증빙과 구매 알림이 적립하지 못하게 한다. */
+    /**
+     * 주문보다 먼저 온 환불. 적립 없는 환불 상태로 만들어 뒤늦은 구매 증빙과 구매 알림이 적립하지 못하게 한다.
+     * [sandbox] 거래면 주문에 표식을 남긴다(3-2 `sandbox`).
+     */
     @Transactional
-    fun markRefunded(userId: Long, product: CreditProduct, transactionId: String, revokedAt: Instant) {
+    fun markRefunded(userId: Long, product: CreditProduct, transactionId: String, revokedAt: Instant, sandbox: Boolean = false) {
         val now = clock.instant()
         val order = orders.saveAndFlush(CreditOrder(
             userId = userId, productId = product.id, provider = CreditOrderProvider.APP_STORE,
             status = CreditOrderStatus.REFUNDED, priceKrw = product.appPriceKrw, creditAmount = product.totalCredits,
             providerRef = transactionId, createdAt = now, completedAt = now, refundedAt = now, reversalShortfall = 0,
-            providerEventAt = revokedAt,
+            providerEventAt = revokedAt, sandbox = sandbox,
         ))
         analytics.paymentRefundSucceeded(order.id, userId, order.provider.name, order.productId, 0)
     }

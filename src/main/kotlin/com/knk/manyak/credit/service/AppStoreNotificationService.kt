@@ -100,7 +100,7 @@ class AppStoreNotificationService(
                     outcome(type, orderTransactions.refund(order, revokedAt))
                 } else {
                     create(type, transaction, checkRevocation = false) { userId, product ->
-                        orderTransactions.markRefunded(userId, product, transaction.transactionId, revokedAt)
+                        orderTransactions.markRefunded(userId, product, transaction.transactionId, revokedAt, sandbox = transaction.sandbox)
                         "marked"
                     }
                 }

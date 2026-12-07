@@ -87,20 +87,23 @@ class AppStorePurchaseService(
         if (account != requester) {
             throw AppStoreRejectedException(AppStoreRejection.ACCOUNT)
         }
-        existing(userId, transaction.transactionId)?.let { return it }
+        existing(userId, transaction)?.let { return it }
         val product = products.products.single { it.id == transaction.productId }
         return try {
             orderTransactions.complete(userId, product, transaction.transactionId, sandbox = transaction.sandbox).also { count("completed") }
         } catch (exception: DataIntegrityViolationException) {
             // 같은 거래의 동시 요청이나 구매 알림에서 진 쪽이다. 롤백된 뒤 이긴 쪽 주문을 재요청처럼 응답한다.
-            existing(userId, transaction.transactionId) ?: throw exception
+            existing(userId, transaction) ?: throw exception
         }
     }
 
-    /** 같은 거래 ID의 주문. 본인 것이면 구매 알림이 만든 주문과 적립 없는 환불 주문도 적립 없이 응답한다. */
-    private fun existing(userId: Long, transactionId: String): Pair<CreditOrder, Long>? {
-        val order = orders.findByProviderRef(transactionId) ?: return null
-        if (order.provider != CreditOrderProvider.APP_STORE || order.userId != userId) {
+    /**
+     * 같은 거래 ID의 주문. 본인 것이면 구매 알림이 만든 주문과 적립 없는 환불 주문도 적립 없이 응답한다.
+     * Sandbox와 운영 거래 ID가 겹친 것이면 같은 회원이어도 이미 쓰인 거래로 거절한다(결정 31).
+     */
+    private fun existing(userId: Long, transaction: AppStoreTransaction): Pair<CreditOrder, Long>? {
+        val order = orders.findByProviderRef(transaction.transactionId) ?: return null
+        if (order.provider != CreditOrderProvider.APP_STORE || order.userId != userId || order.sandbox != transaction.sandbox) {
             throw AppStoreRejectedException(AppStoreRejection.TRANSACTION_IN_USE)
         }
         count("duplicate")
@@ -140,11 +143,14 @@ internal fun appStoreRejection(
     else -> null
 }
 
-/** 운영(`Production`)만 허용하고 Sandbox는 개발 환경에서만 허용한다. 대소문자를 구분하지 않는다(4-2-12, 4-2-13). */
+/**
+ * 운영(`Production`)은 늘 허용하고 Sandbox는 [allowSandbox]일 때만 허용한다. 대소문자를 구분하지 않는다(4-2-12, 4-2-13).
+ * [allowSandbox]는 구매 적립이면 [appStoreSandboxAllowed](개발 환경 전부, 운영은 허용 회원 본인), 서버 알림이면 개발 환경만이다.
+ */
 internal fun appStoreEnvironmentAllowed(environment: String?, allowSandbox: Boolean): Boolean =
     environment.equals("Production", ignoreCase = true) || (allowSandbox && environment.equals("Sandbox", ignoreCase = true))
 
-/** dev 프로파일은 Sandbox 거래와 알림을 모두 처리한다. 속성이나 환경 변수로 열 수 없다(5-1-4). */
+/** dev 프로파일은 Sandbox 거래와 알림을 모두 처리한다. 속성이나 환경 변수로 열 수 없다(5-1-4). 운영 구매의 허용 회원 예외는 [appStoreSandboxAllowed]다. */
 internal fun allowsAppStoreSandbox(environment: Environment): Boolean = environment.matchesProfiles("dev")
 
 /**

@@ -19,7 +19,7 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * 3-2 `sandbox`, 5-4-9 구매 이벤트. 개발 프로파일의 Sandbox 구매 알림과 주문 없는 환불 번복이 만든 주문도 표식을 남긴다.
+ * 3-2 `sandbox`, 5-4-9 구매 이벤트. 개발 프로파일의 Sandbox 구매 알림과 주문 없는 환불, 환불 번복이 만든 주문도 표식을 남긴다.
  * 통합 테스트 프로파일은 운영과 같은 비개발이라 Sandbox 알림을 무시하므로 서비스만 떼어 개발 프로파일로 본다.
  */
 class AppStoreNotificationSandboxTests {
@@ -54,13 +54,23 @@ class AppStoreNotificationSandboxTests {
         verify(orderTransactions).complete(7L, product, "tx-reversed", signedAt, true)
     }
 
+    @Test fun `개발 프로파일의 주문 없는 Sandbox 환불은 Sandbox 표식으로 적립 없는 환불 주문을 만들고 운영 거래는 표식이 없다`() {
+        val revokedAt = Instant.ofEpochMilli(Instant.now().toEpochMilli())
+
+        receive("REFUND", "Sandbox", "tx-refund-sandbox", revokedAt)
+        receive("REFUND", "Production", "tx-refund-production", revokedAt)
+
+        verify(orderTransactions).markRefunded(7L, product, "tx-refund-sandbox", revokedAt, true)
+        verify(orderTransactions).markRefunded(7L, product, "tx-refund-production", revokedAt, false)
+    }
+
     /** [type] 알림과 그 안의 [environment] 거래를 검증기가 통과시킨 것으로 처리한다. 알림의 서명 시각을 돌려준다. */
-    private fun receive(type: String, environment: String, transactionId: String): Instant {
+    private fun receive(type: String, environment: String, transactionId: String, revokedAt: Instant? = null): Instant {
         val signedAt = Instant.ofEpochMilli(Instant.now().toEpochMilli())
         val transaction = mapOf(
             "transactionId" to transactionId, "bundleId" to BUNDLE, "productId" to product.id, "type" to "Consumable",
             "quantity" to 1, "appAccountToken" to member.toString(), "environment" to environment,
-        )
+        ) + (revokedAt?.let { mapOf("revocationDate" to it.toEpochMilli()) } ?: emptyMap())
         val notification = mapOf(
             "notificationType" to type, "signedDate" to signedAt.toEpochMilli(),
             "data" to mapOf(

@@ -8,6 +8,7 @@ import com.knk.manyak.credit.appstore.AppStoreRevocationUncheckedException
 import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
 import com.knk.manyak.credit.appstore.AppStoreTestPki
 import com.knk.manyak.credit.appstore.AppStoreTestPki.Chain
+import com.knk.manyak.credit.config.GroblePaymentProperties
 import com.knk.manyak.credit.dto.CreditOrderProvider
 import com.knk.manyak.credit.dto.CreditOrderStatus
 import com.knk.manyak.credit.dto.CreditReason
@@ -15,6 +16,7 @@ import com.knk.manyak.credit.entity.CreditOrder
 import com.knk.manyak.credit.repository.CreditLotRepository
 import com.knk.manyak.credit.repository.CreditOrderRepository
 import com.knk.manyak.credit.repository.CreditTransactionRepository
+import com.knk.manyak.credit.service.AppStoreOrderTransactions
 import com.knk.manyak.credit.service.CreditDeduction
 import com.knk.manyak.credit.service.CreditWalletService
 import com.knk.manyak.support.AlternateConfigIntegrationTest
@@ -70,6 +72,8 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var analytics: PaymentAnalyticsCapture
     @Autowired private lateinit var meters: MeterRegistry
     @Autowired private lateinit var verifier: AppStoreSignatureVerifier
+    @Autowired private lateinit var orderTransactions: AppStoreOrderTransactions
+    @Autowired private lateinit var paymentProducts: GroblePaymentProperties
     @LocalServerPort private var port = 0
 
     @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
@@ -249,6 +253,34 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(second["orderId"]).isEqualTo(first["orderId"])
         assertThat(second["balance"]).isEqualTo(5000)
         assertThat(transactions.count()).isEqualTo(1)
+    }
+
+    @Test fun `허용 회원의 Sandbox 주문과 같은 거래 ID의 Production 거래는 같은 회원이어도 400이고 기존 주문을 유지한다`() {
+        val reviewer = sandboxReviewer()
+        val tx = transaction(reviewer)
+        val first = purchase(reviewer, sign(tx + ("environment" to "Sandbox")))
+
+        reject(reviewer, sign(tx))
+
+        val order = orders.findAll().single()
+        assertThat(order.publicId.toString()).isEqualTo(first["orderId"])
+        assertThat(order.sandbox).isTrue()
+        assertThat(transactions.count()).isEqualTo(1)
+        assertThat(walletService.balanceOf(reviewer.id)).isEqualTo(5000)
+    }
+
+    @Test fun `허용 회원의 Production 주문과 같은 거래 ID의 Sandbox 거래는 같은 회원이어도 400이고 기존 주문을 유지한다`() {
+        val reviewer = sandboxReviewer()
+        val tx = transaction(reviewer)
+        val first = purchase(reviewer, sign(tx))
+
+        reject(reviewer, sign(tx + ("environment" to "Sandbox")))
+
+        val order = orders.findAll().single()
+        assertThat(order.publicId.toString()).isEqualTo(first["orderId"])
+        assertThat(order.sandbox).isFalse()
+        assertThat(transactions.count()).isEqualTo(1)
+        assertThat(walletService.balanceOf(reviewer.id)).isEqualTo(5000)
     }
 
     @Test fun `허용 목록이 설정된 운영 프로파일에서 다른 회원의 Production 거래는 Sandbox 표식 없이 적립하고 구매 이벤트를 한 번 발행한다`() {
@@ -528,6 +560,24 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
         assertThat(order.creditTransactionId).isNotNull()
+        assertThat(walletService.balanceOf(user.id)).isEqualTo(5000)
+    }
+
+    @Test fun `Sandbox 표식의 적립 없는 환불 주문은 환불 번복으로 완료가 돼도 표식을 유지한다`() {
+        // 통합 테스트 프로파일은 Sandbox 알림을 무시하므로 알림이 부르는 주문 트랜잭션을 직접 부른다(개발 프로파일 경로는 AppStoreNotificationSandboxTests).
+        val user = user()
+        val tx = transaction(user)
+        val transactionId = tx.getValue("transactionId") as String
+        val revokedAt = Instant.now()
+        val product = paymentProducts.products.single { it.id == tx["productId"] }
+
+        orderTransactions.markRefunded(user.id, product, transactionId, revokedAt, sandbox = true)
+        assertThat(orders.findAll().single().sandbox).isTrue()
+        orderTransactions.reinstate(orders.findAll().single(), revokedAt.plusSeconds(60))
+
+        val order = orders.findAll().single()
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(order.sandbox).isTrue()
         assertThat(walletService.balanceOf(user.id)).isEqualTo(5000)
     }
 
