@@ -36,7 +36,14 @@ class AppStorePurchaseService(
     private val meters: MeterRegistry,
     environment: Environment,
 ) {
-    private val allowSandbox = allowsAppStoreSandbox(environment)
+    private val devSandbox = allowsAppStoreSandbox(environment)
+
+    init {
+        if (!devSandbox && properties.sandboxAccountsInvalid) {
+            // 값은 남기지 않는다(5-1-4).
+            logger.warn("Sandbox 허용 회원 목록에 표준 UUID가 아닌 값이 있어 운영 Sandbox 거래를 모두 거절합니다.")
+        }
+    }
 
     fun purchase(userId: Long, signedTransaction: String): AppStorePurchaseResponse {
         val (order, balance) = try {
@@ -72,15 +79,19 @@ class AppStorePurchaseService(
             // Google Play 조회 실패 502와 같이 Sentry로 보낸다(5-3-8, 5-4).
             throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "App Store 인증서 폐기 여부를 확인하지 못했습니다.")
         } ?: throw AppStoreRejectedException(AppStoreRejection.SIGNATURE)
+        val account = appStoreAccount(transaction.appAccountToken)
+        val requester = accounts.requirePublicIdOf(userId)
+        val allowSandbox = appStoreSandboxAllowed(devSandbox, account, requester, properties.sandboxAccountIds)
         appStoreRejection(transaction, properties.bundleId, productIds(), allowSandbox, checkRevocation = true)
             ?.let { throw AppStoreRejectedException(it) }
-        if (appStoreAccount(transaction.appAccountToken) != accounts.requirePublicIdOf(userId)) {
+        if (account != requester) {
             throw AppStoreRejectedException(AppStoreRejection.ACCOUNT)
         }
         existing(userId, transaction.transactionId)?.let { return it }
         val product = products.products.single { it.id == transaction.productId }
+        val sandbox = transaction.environment.equals("Sandbox", ignoreCase = true)
         return try {
-            orderTransactions.complete(userId, product, transaction.transactionId).also { count("completed") }
+            orderTransactions.complete(userId, product, transaction.transactionId, sandbox = sandbox).also { count("completed") }
         } catch (exception: DataIntegrityViolationException) {
             // 같은 거래의 동시 요청이나 구매 알림에서 진 쪽이다. 롤백된 뒤 이긴 쪽 주문을 재요청처럼 응답한다.
             existing(userId, transaction.transactionId) ?: throw exception
@@ -134,8 +145,15 @@ internal fun appStoreRejection(
 internal fun appStoreEnvironmentAllowed(environment: String?, allowSandbox: Boolean): Boolean =
     environment.equals("Production", ignoreCase = true) || (allowSandbox && environment.equals("Sandbox", ignoreCase = true))
 
-/** Sandbox 거래와 알림은 dev 프로파일에서만 처리한다. 속성이나 환경 변수로 열 수 없다(5-1-4). */
+/** dev 프로파일은 Sandbox 거래와 알림을 모두 처리한다. 속성이나 환경 변수로 열 수 없다(5-1-4). */
 internal fun allowsAppStoreSandbox(environment: Environment): Boolean = environment.matchesProfiles("dev")
+
+/**
+ * 구매 적립의 Sandbox 허용(4-1-19, 5-1-4). dev 프로파일이면 모두, 그 밖은 서명된 거래의 계정 토큰이 요청 회원이고
+ * 그 회원이 허용 목록에 있을 때만 연다. 서버 알림은 이 판정을 쓰지 않는다(운영은 Sandbox 알림을 계속 무시).
+ */
+internal fun appStoreSandboxAllowed(devProfile: Boolean, account: UUID?, requester: UUID, sandboxAccounts: Set<UUID>): Boolean =
+    devProfile || (account == requester && requester in sandboxAccounts)
 
 /** 앱이 거래의 `appAccountToken`에 넣는 회원 공개 식별자. 표준 UUID 문자열이 아니면 null. */
 internal fun appStoreAccount(token: String?): UUID? =

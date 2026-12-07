@@ -2,17 +2,22 @@
 # 준비: PostgreSQL·Redis 기동 후 ./gradlew bootRun. accessToken은 로그인 응답에서 직접 입력한다.
 # MANYAK_APP_STORE_BUNDLE_ID가 비면 구매 적립과 서버 알림이 503이다. dev 외 프로파일은 MANYAK_APP_STORE_APP_APPLE_ID도 비면 서버 알림만 503이다.
 # 서명은 Apple 공식 App Store Server Library가 Apple 루트 인증서(AppleRootCA-G3)로 검증하고 인증서 폐기를 Apple OCSP로 확인한다(KNK-2369).
-# Apple OCSP에 닿지 못하면 구매 적립은 주문 없이 502 BAD_GATEWAY, 서버 알림은 500이다. Sandbox 거래와 알림은 dev 프로파일에서만 처리한다.
+# Apple OCSP에 닿지 못하면 구매 적립은 주문 없이 502 BAD_GATEWAY, 서버 알림은 500이다.
+# Sandbox 거래와 알림은 dev 프로파일이 모두 처리한다. dev 외 프로파일은 MANYAK_APP_STORE_SANDBOX_ACCOUNTS(회원 공개 식별자, 콤마 구분)에 든
+# 회원 본인의 Sandbox 거래만 구매 적립하고(13~14번) Sandbox 서버 알림은 계속 무시한다. 목록에 표준 소문자 UUID가 아닌 값이 섞이면 모두 거절한다.
 # 서명된 거래는 iOS 앱이 StoreKit 2 결제를 시작할 때 appAccountToken에 accessToken 회원 공개 식별자(UUID)를 넣어 받은 JWS여야 한다.
 # 서명된 거래와 서버 알림 원문은 커밋하지 않는다. 서버 알림은 App Store Connect에 등록한 URL로 Apple이 보내며 여기서는 거절 케이스만 직접 보낸다.
 # Sandbox 결제는 유료 앱 계약, 은행, 세금 정보가 모두 활성인 뒤에 된다(Apple TN3186). Sandbox 알림은 다시 오지 않으므로 실패는 Sentry로 확인한다.
 # 위에서부터 실행한다. 3번 응답의 orderId와 balance를 4~5번이 쓴다. 실제 서명된 거래가 없으면 3~6번은 실행하지 않는다.
-# 분석 전송 환경: 3번 적립 커밋에 server_payment_purchase_processed_succeeded 1건(provider=APP_STORE, price_krw=6700). 재요청과 거절에는 발행 없음.
+# 분석 전송 환경: 3번 적립 커밋에 server_payment_purchase_processed_succeeded 1건(provider=APP_STORE, price_krw=6700). 재요청, 거절, Sandbox 거래에는 발행 없음.
+# 13~14번은 dev 외 프로파일에서 허용 목록 회원의 Sandbox 결제로 받은 거래가 있을 때만 실행한다. 공개 식별자와 거래 원문은 커밋하지 않는다.
 @baseUrl = http://localhost:8080
 @accessToken = REPLACE_WITH_ACCESS_TOKEN
 @otherAccessToken = REPLACE_WITH_OTHER_ACCESS_TOKEN
 @suspendedAccessToken = REPLACE_WITH_SUSPENDED_ACCESS_TOKEN
 @signedTransaction = REPLACE_WITH_SIGNED_TRANSACTION
+@sandboxAccessToken = REPLACE_WITH_SANDBOX_ACCOUNT_ACCESS_TOKEN
+@sandboxSignedTransaction = REPLACE_WITH_SANDBOX_SIGNED_TRANSACTION
 
 ### 1. 서버 헬스
 GET {{baseUrl}}/actuator/health
@@ -162,6 +167,35 @@ Content-Type: application/json
     });
 %}
 
-### 13. 자유 조회: 실제 DB의 주문 공개 식별자를 넣어 상태를 본다 (환불 알림 뒤 REFUNDED, 환불 번복 뒤 COMPLETED 확인용)
+### 13. Sandbox 허용 회원 본인의 Sandbox 거래 (dev 외 프로파일): 200. 주문 sandbox=true, 구매 이벤트 없음, 다시 보내면 같은 주문
+# 목록 밖 회원의 Sandbox 거래나 목록이 비었거나 잘못된 설정이면 400이다. dev 프로파일은 목록과 무관하게 200이다.
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{sandboxAccessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "{{sandboxSignedTransaction}}"}
+
+> {%
+    client.test("Sandbox 허용 회원 적립", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(/^[0-9a-f-]{36}$/.test(response.body.orderId), `UUID expected actual=${response.body.orderId}`);
+    });
+%}
+
+### 14. 허용 회원의 Sandbox 거래를 다른 회원이 전송 (dev 외 프로파일): 400
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/app-store
+Authorization: Bearer {{otherAccessToken}}
+Content-Type: application/json
+
+{"signedTransaction": "{{sandboxSignedTransaction}}"}
+
+> {%
+    client.test("다른 회원의 Sandbox 거래 거절", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+        client.assert(response.body.message === "App Store 구매 검증에 실패했습니다.", `actual=${response.body.message}`);
+    });
+%}
+
+### 15. 자유 조회: 실제 DB의 주문 공개 식별자를 넣어 상태를 본다 (환불 알림 뒤 REFUNDED, 환불 번복 뒤 COMPLETED 확인용)
 GET {{baseUrl}}/api/v1/users/me/credits/orders/REPLACE_WITH_ORDER_ID
 Authorization: Bearer {{accessToken}}

@@ -87,6 +87,8 @@ import java.util.concurrent.Executor
         // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
         "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
         "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
+        // 운영(dev 외) 프로파일의 Sandbox 허용 회원 하나를 켠다. 이 공개 식별자의 회원을 만든 테스트에만 영향이 있다.
+        "manyak.payment.app-store.sandbox-accounts=${IntegrationTest.APP_STORE_SANDBOX_ACCOUNT}",
         // 알림 이력 대사를 켠다. 실제 호출은 아래 AppStoreServerApiClient 목이 막으므로 키는 형식 없는 더미 값이다.
         "manyak.payment.app-store.api.key-id=TESTKEY123",
         "manyak.payment.app-store.api.issuer-id=test-only-issuer",
@@ -164,5 +166,7 @@ abstract class IntegrationTest {
         const val GOOGLE_PLAY_PACKAGE_NAME = "app.manyak.test"
         const val APP_STORE_BUNDLE_ID = "app.manyak.test.ios"
         const val APP_STORE_APP_APPLE_ID = "1234567890"
+        /** 테스트용으로 지어낸 Sandbox 허용 회원 공개 식별자. 실제 계정과 무관하다. */
+        const val APP_STORE_SANDBOX_ACCOUNT = "3f6c2a9e-8b1d-4e57-a0c4-7d92e1b56f08"
     }
 }

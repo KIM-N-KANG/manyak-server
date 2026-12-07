@@ -26,6 +26,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
         "manyak.payment.google-play.rtdn.service-account-email=",
         "manyak.payment.app-store.bundle-id=",
         "manyak.payment.app-store.app-apple-id=",
+        "manyak.payment.app-store.sandbox-accounts=",
         "manyak.payment.app-store.api.key-id=",
         "manyak.payment.app-store.api.issuer-id=",
         "manyak.payment.app-store.api.private-key=",

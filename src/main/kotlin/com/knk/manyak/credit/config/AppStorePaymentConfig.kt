@@ -14,6 +14,7 @@ import tools.jackson.databind.ObjectMapper
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Duration
+import java.util.UUID
 
 @ConfigurationProperties("manyak.payment.app-store")
 class AppStorePaymentProperties(
@@ -22,9 +23,17 @@ class AppStorePaymentProperties(
     val appAppleId: String = "",
     val api: Api = Api(),
     val notificationHistory: NotificationHistory = NotificationHistory(),
+    /** 운영(dev 외 프로파일)에서 본인의 Sandbox 거래를 적립할 회원 공개 식별자. 콤마 구분(5-1-4, 6-3). 로그에 남기지 않는다. */
+    val sandboxAccounts: String = "",
 ) {
     /** 번들 ID가 있어야 구매 적립과 서버 알림이 동작한다(6-3). */
     val configured: Boolean get() = bundleId.isNotBlank()
+
+    /** Sandbox 허용 회원. 비었거나 표준 소문자 UUID가 아닌 값이 하나라도 있으면 빈 집합(운영 Sandbox 모두 거절)이고 기동은 정상이다. */
+    val sandboxAccountIds: Set<UUID> = parseSandboxAccounts(sandboxAccounts)
+
+    /** 값은 있지만 형식 때문에 목록 전체를 버렸다. */
+    val sandboxAccountsInvalid: Boolean get() = sandboxAccounts.isNotBlank() && sandboxAccountIds.isEmpty()
 
     /**
      * 번들 ID와 인앱 구매 키 셋이 모두 있어야 App Store Server API를 호출하고 알림 이력 대사를 실행한다(4-1-23, 6-4).
@@ -50,6 +59,15 @@ class AppStorePaymentProperties(
             }
         }
     }
+}
+
+private fun parseSandboxAccounts(raw: String): Set<UUID> {
+    if (raw.isBlank()) return emptySet()
+    val ids = raw.split(",").map { token ->
+        val value = token.trim()
+        runCatching { UUID.fromString(value) }.getOrNull()?.takeIf { it.toString() == value } ?: return emptySet()
+    }
+    return ids.toSet()
 }
 
 @Configuration(proxyBeanMethods = false)

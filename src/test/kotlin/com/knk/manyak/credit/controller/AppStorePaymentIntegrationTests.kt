@@ -186,13 +186,79 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(transactions.count()).isZero()
     }
 
-    @Test fun `운영 프로파일은 Sandbox 거래를 거절하고 소문자 production은 허용한다`() {
+    @Test fun `운영 프로파일은 허용 목록 밖 회원의 Sandbox 거래를 거절하고 소문자 production은 허용한다`() {
         val user = user()
 
         reject(user, sign(transaction(user) + ("environment" to "Sandbox")))
         purchase(user, sign(transaction(user) + ("environment" to "production")))
 
         assertThat(orders.count()).isEqualTo(1)
+    }
+
+    // --- 운영의 Sandbox 허용 회원(심사 계정) ---
+
+    @Test fun `허용 목록에 있는 회원 본인의 Sandbox 거래는 Sandbox 표식의 완료 주문과 구매 로트를 만들고 구매 이벤트는 없다`() {
+        val reviewer = sandboxReviewer()
+
+        val body = purchase(reviewer, sign(sandbox(reviewer)))
+
+        val order = orders.findAll().single()
+        assertThat(body["orderId"]).isEqualTo(order.publicId.toString())
+        assertThat(body["balance"]).isEqualTo(5000)
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(order.sandbox).isTrue()
+        assertThat(lots.findAll().single().remaining).isEqualTo(5000)
+        assertThat(analytics.ofType("payment_purchase")).isEmpty()
+    }
+
+    @Test fun `허용 목록 밖 회원, 다른 회원 값의 계정 토큰, 허용 회원 거래를 다른 회원이 보낸 Sandbox 거래는 400이다`() {
+        val reviewer = sandboxReviewer()
+        val other = user()
+
+        reject(other, sign(sandbox(other)))
+        reject(reviewer, sign(sandbox(other)))
+        reject(other, sign(sandbox(reviewer)))
+
+        assertThat(orders.count()).isZero()
+        assertThat(transactions.count()).isZero()
+    }
+
+    @Test fun `허용 회원의 Sandbox 거래도 서명 변조, 다른 번들, 설정에 없는 상품, 수량 2, 취소 시각이 있으면 400이다`() {
+        val reviewer = sandboxReviewer()
+        val tx = sandbox(reviewer)
+        val (header, _, signature) = sign(tx).split(".")
+        reject(reviewer, "$header.${sign(tx + ("productId" to "if_100000")).split(".")[1]}.$signature")
+        for (field in listOf(
+            "bundleId" to "app.other.ios",
+            "productId" to "if_unknown",
+            "quantity" to 2,
+            "revocationDate" to Instant.now().toEpochMilli(),
+        )) reject(reviewer, sign(sandbox(reviewer) + field))
+
+        assertThat(orders.count()).isZero()
+        assertThat(transactions.count()).isZero()
+    }
+
+    @Test fun `허용 회원이 같은 Sandbox 거래를 다시 보내면 같은 주문으로 응답하고 한 번만 적립한다`() {
+        val reviewer = sandboxReviewer()
+        val signed = sign(sandbox(reviewer))
+
+        val first = purchase(reviewer, signed)
+        val second = purchase(reviewer, signed)
+
+        assertThat(second["orderId"]).isEqualTo(first["orderId"])
+        assertThat(second["balance"]).isEqualTo(5000)
+        assertThat(transactions.count()).isEqualTo(1)
+    }
+
+    @Test fun `허용 목록이 설정된 운영 프로파일에서 다른 회원의 Production 거래는 Sandbox 표식 없이 적립하고 구매 이벤트를 한 번 발행한다`() {
+        sandboxReviewer()
+        val user = user()
+
+        purchase(user, sign(transaction(user)))
+
+        assertThat(orders.findAll().single().sandbox).isFalse()
+        assertThat(analytics.ofType("payment_purchase")).hasSize(1)
     }
 
     @Test fun `정지 회원은 403이고 정지가 풀린 뒤 같은 거래는 적립한다`() {
@@ -729,6 +795,12 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
     // --- 도우미 ---
 
     private fun user(status: UserStatus = UserStatus.ACTIVE) = users.save(User(nickname = "구매 회원", status = status))
+
+    /** 테스트 공용 설정의 Sandbox 허용 목록에 있는 회원([IntegrationTest.APP_STORE_SANDBOX_ACCOUNT]). */
+    private fun sandboxReviewer() =
+        users.save(User(nickname = "심사 회원", publicId = UUID.fromString(IntegrationTest.APP_STORE_SANDBOX_ACCOUNT)))
+
+    private fun sandbox(user: User) = transaction(user) + ("environment" to "Sandbox")
 
     private fun bearer(user: User) = "Bearer ${jwt.issueAccessToken(user.publicId)}"
 

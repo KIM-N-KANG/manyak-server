@@ -25,20 +25,27 @@ class AppStoreOrderTransactions(
     private val analytics: ServerAnalytics,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** 완료 주문과 구매 적립. 주문보다 먼저 온 환불 번복은 [eventAt]에 번복의 서명 시각을 남겨 그 전의 환불 알림을 무시하게 한다. */
+    /**
+     * 완료 주문과 구매 적립. 주문보다 먼저 온 환불 번복은 [eventAt]에 번복의 서명 시각을 남겨 그 전의 환불 알림을 무시하게 한다.
+     * [sandbox] 거래의 주문은 표식을 남기고 구매 이벤트를 발행하지 않는다(4-1-19, 5-4-9).
+     */
     @Transactional
-    fun complete(userId: Long, product: CreditProduct, transactionId: String, eventAt: Instant? = null): Pair<CreditOrder, Long> {
+    fun complete(
+        userId: Long, product: CreditProduct, transactionId: String, eventAt: Instant? = null, sandbox: Boolean = false,
+    ): Pair<CreditOrder, Long> {
         val now = clock.instant()
         val order = orders.saveAndFlush(CreditOrder(
             userId = userId, productId = product.id, provider = CreditOrderProvider.APP_STORE,
             status = CreditOrderStatus.COMPLETED, priceKrw = product.appPriceKrw, creditAmount = product.totalCredits,
-            providerRef = transactionId, createdAt = now, completedAt = now, providerEventAt = eventAt,
+            providerRef = transactionId, createdAt = now, completedAt = now, providerEventAt = eventAt, sandbox = sandbox,
         ))
         val key = "app-store:$transactionId"
         val reward = wallets.reward(userId, order.creditAmount, CreditReason.PURCHASE, key, "CREDIT_ORDER", order.id)
         check(reward.rewarded) { "App Store 구매 적립 원장이 이미 있습니다: orderId=${order.id}" }
         order.creditTransactionId = checkNotNull(transactions.findByIdempotencyKey(key)).id
-        analytics.paymentPurchaseSucceeded(order.id, userId, order.provider.name, order.productId, order.priceKrw, order.creditAmount)
+        if (!sandbox) {
+            analytics.paymentPurchaseSucceeded(order.id, userId, order.provider.name, order.productId, order.priceKrw, order.creditAmount)
+        }
         return order to reward.balance
     }
 
