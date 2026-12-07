@@ -89,9 +89,8 @@ class AppStorePurchaseService(
         }
         existing(userId, transaction.transactionId)?.let { return it }
         val product = products.products.single { it.id == transaction.productId }
-        val sandbox = transaction.environment.equals("Sandbox", ignoreCase = true)
         return try {
-            orderTransactions.complete(userId, product, transaction.transactionId, sandbox = sandbox).also { count("completed") }
+            orderTransactions.complete(userId, product, transaction.transactionId, sandbox = transaction.sandbox).also { count("completed") }
         } catch (exception: DataIntegrityViolationException) {
             // 같은 거래의 동시 요청이나 구매 알림에서 진 쪽이다. 롤백된 뒤 이긴 쪽 주문을 재요청처럼 응답한다.
             existing(userId, transaction.transactionId) ?: throw exception

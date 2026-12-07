@@ -91,7 +91,7 @@ class AppStoreNotificationService(
         return when (type) {
             CONSUMPTION_REQUEST -> recordConsumptionRequest(notification, order)
             ONE_TIME_CHARGE -> if (order != null) "duplicate" else create(type, transaction, checkRevocation = true) { userId, product ->
-                orderTransactions.complete(userId, product, transaction.transactionId)
+                orderTransactions.complete(userId, product, transaction.transactionId, sandbox = transaction.sandbox)
                 "completed"
             }
             REFUND -> {
@@ -112,7 +112,7 @@ class AppStoreNotificationService(
                 } else {
                     // 결제가 유효한 거래다. 기준 시각을 남겨 그 전의 환불 알림이 뒤에 와도 회수하지 않는다.
                     create(type, transaction, checkRevocation = false) { userId, product ->
-                        orderTransactions.complete(userId, product, transaction.transactionId, eventAt = signedAt)
+                        orderTransactions.complete(userId, product, transaction.transactionId, eventAt = signedAt, sandbox = transaction.sandbox)
                         "completed"
                     }
                 }
