@@ -47,15 +47,29 @@ class PaymentSlackNotifierTests {
             "💳 결제\n열두글자를넘는긴닉네임입 | 10,000 이프 +1,000 보너스 | ₩13,000\niOS | KR | ko | 1.2.0 | $link",
         )
         // 웹 주문 생성 요청이 KR이었던 그로블은 스토어 국가가 없어 요청 국가가 결제 국가다.
-        assertThat(text(alert(provider = CreditOrderProvider.GROBLE, productId = "if_5000", price = 4800, storeCountry = null,
+        assertThat(text(alert(provider = CreditOrderProvider.GROBLE, productId = "if_5000", price = 4800, amount = 5000, storeCountry = null,
             request = OpsRequestContext("web", "KR", "ko", "2026.12.1"))))
             .isEqualTo("💳 결제\n열두글자를넘는긴닉네임입 | 5,000 이프 | ₩4,800\nWeb | KR | ko | 2026.12.1 | $link")
+    }
+
+    @Test fun `적립 수량은 주문에 고정한 총량이 기준이고 현재 설정과 다르거나 상품이 없으면 총량만 쓴다`() {
+        // 주문 뒤 설정이 바뀌어 if_10000의 기본과 보너스 합(11,000)이 주문 총량과 다르다.
+        assertThat(text(alert(amount = 10500)).lines()[1]).isEqualTo("열두글자를넘는긴닉네임입 | 10,500 이프 | ₩13,000")
+        assertThat(text(alert(productId = "if_removed", amount = 7000)).lines()[1]).isEqualTo("열두글자를넘는긴닉네임입 | 7,000 이프 | ₩13,000")
+        for (provider in CreditOrderProvider.entries) {
+            assertThat(text(alert(provider = provider, amount = 10500)).lines()[1]).contains("| 10,500 이프 |")
+        }
     }
 
     @Test fun `요청 값이 없는 주문은 채널로 정한 플랫폼과 스토어 국가를 쓰고 나머지 칸은 -로 채운다`() {
         assertThat(text(alert(provider = CreditOrderProvider.GOOGLE_PLAY, productId = "if_5000", price = 6700, storeCountry = "JP",
             request = OpsRequestContext.NONE)).lines().last()).isEqualTo("Android | JP | - | - | $link")
         assertThat(text(alert(storeCountry = null, request = OpsRequestContext.NONE)).lines().last()).isEqualTo("iOS | - | - | - | $link")
+        // 환불과 환불 번복도 저장 플랫폼이 없으면 채널로 정한 플랫폼이다(h-alert 4f4942cf).
+        assertThat(text(alert(PaymentAlert.Kind.REFUND, provider = CreditOrderProvider.GOOGLE_PLAY, storeCountry = null,
+            request = OpsRequestContext.NONE)).lines().last()).isEqualTo("Android | - | - | - | $link")
+        assertThat(text(alert(PaymentAlert.Kind.REINSTATE, storeCountry = null, request = OpsRequestContext.NONE)).lines().last())
+            .isEqualTo("iOS | - | - | - | $link")
     }
 
     @Test fun `Sandbox 주문은 1줄을 테스트 결제로 표시한다`() {

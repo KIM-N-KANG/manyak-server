@@ -87,12 +87,19 @@ object SlackText {
     fun escape(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     /** 닉네임 앞 12자(UTF-16 코드 유닛). */
-    fun nickname(nickname: String?): String? = nickname?.take(12)?.let(::escape)
+    fun nickname(nickname: String?): String? = nickname?.let { escape(cut(it, 12)) }
 
     /** 줄바꿈을 공백으로 바꾸고 [length]자를 넘으면 자른 뒤 `…`를 붙인다. 자른 뒤에 이스케이프한다. */
     fun excerpt(text: String, length: Int): String {
         val flat = text.replace(Regex("\\r\\n|\\r|\\n"), " ")
-        return escape(if (flat.length > length) flat.take(length) + "…" else flat)
+        return escape(if (flat.length > length) cut(flat, length) + "…" else flat)
+    }
+
+    /** 앞 [length] UTF-16 코드 유닛. 끝이 서로게이트 쌍(이모지 등) 사이에 걸리면 그 쌍을 통째로 뺀다. */
+    private fun cut(text: String, length: Int): String {
+        if (text.length <= length) return text
+        val end = if (Character.isHighSurrogate(text[length - 1])) length - 1 else length
+        return text.substring(0, end)
     }
 
     fun won(amount: Long): String = "₩%,d".format(amount)

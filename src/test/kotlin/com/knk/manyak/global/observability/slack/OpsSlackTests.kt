@@ -41,6 +41,19 @@ class OpsSlackTests {
         assertThat(SlackText.won(1000000)).isEqualTo("₩1,000,000")
     }
 
+    @Test fun `자르는 끝이 서로게이트 쌍 사이에 걸리면 그 쌍을 통째로 빼고 UTF-16 상한은 지킨다`() {
+        // 11자 뒤 이모지(2 유닛): 12 유닛에서 자르면 쌍 사이라 이모지를 뺀다.
+        assertThat(SlackText.nickname("가나다라마바사아자차카😀끝")).isEqualTo("가나다라마바사아자차카")
+        assertThat(SlackText.nickname("가나다라마바사아자차😀끝")).isEqualTo("가나다라마바사아자차😀")
+        assertThat(SlackText.excerpt("일이😀삼", 3)).isEqualTo("일이…")
+        assertThat(SlackText.excerpt("일😀삼사", 3)).isEqualTo("일😀…")
+        assertThat(SlackText.excerpt("😀😀", 3)).isEqualTo("😀…")
+        for (text in listOf(SlackText.nickname("가나다라마바사아자차카😀끝")!!, SlackText.excerpt("일이😀삼", 3))) {
+            // 짝 없는 서로게이트는 코드 포인트로 읽으면 D800~DFFF로 남는다.
+            assertThat(text.codePoints().noneMatch { it in 0xD800..0xDFFF }).isTrue()
+        }
+    }
+
     @Test fun `플랫폼 판정값을 iOS, Android, Web으로 표시하고 모르면 뺀다`() {
         assertThat(listOf("ios", "android", "web", "unknown", null).map(SlackText::platform)).containsExactly("iOS", "Android", "Web", null, null)
     }

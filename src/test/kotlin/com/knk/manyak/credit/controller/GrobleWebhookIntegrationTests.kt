@@ -74,6 +74,16 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
         assertThat(texts[1]).isEqualTo("↩️ 환불\n웹훅 회원 | 5,000 이프 회수 | ₩4,800\nWeb | KR | ko | 2026.12.1 | $link")
     }
 
+    @Test fun `대기 주문 뒤 상품 설정이 바뀌어도 알림 수량은 주문에 고정한 총량이다`() {
+        // 주문을 만들 때 if_5000의 총량이 4,500이었다고 둔다. 지금 설정은 4,800 + 200이다.
+        val order = order(creditAmount = 4500)
+
+        send(completed(order))
+
+        assertThat(walletService.balanceOf(order.userId)).isEqualTo(4500)
+        assertThat(slack.await("payment").single().lines()[1]).isEqualTo("웹훅 회원 | 4,500 이프 | ₩4,800")
+    }
+
     @Test fun `요청 값이 없는 그로블 주문은 Web과 나머지 칸 -로 알리고 선도착 환불은 회수가 없어 알리지 않는다`() {
         val order = order()
         send(completed(order))
@@ -447,10 +457,10 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
     }
 
     private fun count(result: String) = meters.find("manyak.payment.groble.webhook").tag("result", result).counter()?.count() ?: 0.0
-    private fun order(request: OpsRequestContext = OpsRequestContext.NONE): CreditOrder {
+    private fun order(request: OpsRequestContext = OpsRequestContext.NONE, creditAmount: Long = 5000): CreditOrder {
         val user = users.save(User(nickname = "웹훅 회원"))
         return orders.save(CreditOrder(userId = user.id, productId = "if_5000", provider = CreditOrderProvider.GROBLE,
-            priceKrw = 4800, creditAmount = 5000, requestPlatform = request.platform, requestCountry = request.country,
+            priceKrw = 4800, creditAmount = creditAmount, requestPlatform = request.platform, requestCountry = request.country,
             requestLanguage = request.language, requestAppVersion = request.appVersion))
     }
     private fun completed(order: CreditOrder, extra: String = "") = """{"id":"event-${order.id}","type":"payment.completed","data":{"object":{"sellerReference":"${order.publicId}","merchantUid":"merchant-${order.id}","pricing":{"finalAmount":4800}$extra}}}"""

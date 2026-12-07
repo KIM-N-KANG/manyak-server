@@ -71,7 +71,25 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var jwt: JwtTokenProvider
     @LocalServerPort private var port: Int = 0
 
-    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
+    @Autowired private lateinit var slack: com.knk.manyak.support.SlackCapture
+
+    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear(); slack.reset() }
+
+    @Test fun `구매 알림으로 만든 주문은 regionCode를 국가로, 플랫폼 Android, 나머지 칸 -로 결제 알림을 한 번 보낸다`() {
+        val user = user()
+        stubPurchase("token-slack", purchased(googlePlayAccountId(user.publicId), regionCode = "JP"))
+
+        send(purchasedNotification("token-slack")).expectStatus().isOk
+        send(purchasedNotification("token-slack")).expectStatus().isOk
+
+        val order = orders.findAll().single()
+        assertThat(order.requestPlatform).isNull()
+        assertThat(slack.await("payment").single()).isEqualTo(
+            "💳 결제\n구매 회원 | 4,800 이프 +200 보너스 | ₩6,700\n" +
+                "Android | JP | - | - | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
+        )
+        assertThat(slack.quietly("payment")).hasSize(1)
+    }
 
     @Test fun `일회성 상품 전체 환불 알림은 완료 주문을 회수하고 환불 이벤트를 한 번 발행한다`() {
         val user = user()
@@ -348,9 +366,9 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
         `when`(google.getProductPurchase(PACKAGE, "if_5000", token)).thenReturn(purchase)
     }
 
-    private fun purchased(account: String?, state: Int = 0) = GooglePlayProductPurchase(
+    private fun purchased(account: String?, state: Int = 0, regionCode: String? = null) = GooglePlayProductPurchase(
         purchaseState = state, consumptionState = 0, productId = "if_5000", quantity = 1, purchaseType = null,
-        obfuscatedExternalAccountId = account,
+        obfuscatedExternalAccountId = account, regionCode = regionCode,
     )
 
     private fun appPurchase(user: User, token: String): Map<String, Any?> =

@@ -101,9 +101,7 @@ class PaymentSlackNotifier(
             PaymentAlert.Kind.REINSTATE -> "🔁 환불 번복"
         }
         val amount = when (alert.kind) {
-            PaymentAlert.Kind.PURCHASE -> products.products.firstOrNull { it.id == alert.productId }
-                ?.let { "${count(it.base)} 이프" + if (it.bonus > 0) " +${count(it.bonus)} 보너스" else "" }
-                ?: "${count(alert.amount)} 이프"
+            PaymentAlert.Kind.PURCHASE -> purchaseAmount(alert)
             PaymentAlert.Kind.REFUND -> "${count(alert.amount)} 이프 회수" +
                 (alert.shortfall?.takeIf { it > 0 }?.let { " (부족 ${count(it)})" } ?: "")
             PaymentAlert.Kind.REINSTATE -> "${count(alert.amount)} 이프 재적립"
@@ -117,6 +115,16 @@ class PaymentSlackNotifier(
                 request.appVersion, slack.adminLink("/payments/${alert.orderPublicId}"),
             ),
         )
+    }
+
+    /**
+     * 적립 수량은 주문에 고정한 총량이 기준이다(설정은 주문 뒤 바뀔 수 있다). 현재 설정의 그 상품 기본과 보너스의 합이
+     * 총량과 같을 때만 둘로 나눠 보이고, 다르거나 상품이 없으면 총량만 쓴다. 세 결제 채널이 같은 규칙을 쓴다.
+     */
+    private fun purchaseAmount(alert: PaymentAlert): String {
+        val product = products.products.firstOrNull { it.id == alert.productId }?.takeIf { it.base + it.bonus == alert.amount }
+            ?: return "${count(alert.amount)} 이프"
+        return "${count(product.base)} 이프" + if (product.bonus > 0) " +${count(product.bonus)} 보너스" else ""
     }
 
     private fun count(value: Long) = "%,d".format(value)
