@@ -239,6 +239,17 @@ manyak:
   # 마냑 공식 계정(오리지널 스토리 소유자)의 user public_id(UUID). 운영은 env로 주입하며,
   # 미설정(빈 값)이면 GET /stories?filter=original은 빈 페이지(items: [], nextCursor: null)를 반환한다.
   official-user-public-id: ${MANYAK_OFFICIAL_USER_PUBLIC_ID:}
+  # 강제 업데이트 정책(ACCOUNT 4-2-29, 6-3). 최소 버전이 비면 그 플랫폼은 아무도 막지 않는다. 버전은 마케팅 버전이다.
+  # 최소 버전은 업데이트 화면이 들어간 앱이 충분히 퍼진 뒤에 정한다. 버전을 정하면 스토어 링크가 있어야 기동한다.
+  app-version:
+    ios:
+      minimum-version: ${MANYAK_APP_VERSION_IOS_MINIMUM:}
+      recommended-version: ${MANYAK_APP_VERSION_IOS_RECOMMENDED:}
+      store-url: ${MANYAK_APP_VERSION_IOS_STORE_URL:}
+    android:
+      minimum-version: ${MANYAK_APP_VERSION_ANDROID_MINIMUM:}
+      recommended-version: ${MANYAK_APP_VERSION_ANDROID_RECOMMENDED:}
+      store-url: ${MANYAK_APP_VERSION_ANDROID_STORE_URL:https://play.google.com/store/apps/details?id=app.manyak}
   auth:
     consent-token:
       ttl: ${MANYAK_AUTH_CONSENT_TOKEN_TTL:PT10M}
