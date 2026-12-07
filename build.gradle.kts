@@ -80,6 +80,8 @@ dependencies {
     implementation("com.apple.itunes.storekit:app-store-server-library:5.2.0")
     // 위 라이브러리의 HTTP 구현. API 클라이언트에 시간 한도를 주려고 요청 실행부를 덮으므로 컴파일에도 둔다. 라이브러리와 같은 버전이다.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 운영 Slack 알림의 앱 요청 국가(platform 2-2). DB-IP Lite Country mmdb를 서버 안에서 읽는다. Apache 2.0.
+    implementation("com.maxmind.geoip2:geoip2:5.3.0")
     developmentOnly("org.springframework.boot:spring-boot-devtools")
     runtimeOnly("org.postgresql:postgresql")
     testRuntimeOnly("com.h2database:h2")
