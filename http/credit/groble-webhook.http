@@ -1,4 +1,7 @@
 # KNK-1157 그로블 웹훅 적립·환불 검증 (로컬 전용 합성 이벤트)
+# KNK-2393 Slack 알림: MANYAK_SLACK_PAYMENT_WEBHOOK_URL이 있으면 완료 통지는 `💳 결제`, 회수한 환불 통지는 `↩️ 환불`을 커밋 뒤 한 번 보낸다.
+# 3줄은 주문 생성 요청 때 저장한 `{플랫폼} | {국가} | {언어} | {버전} | 관리자 링크`. 주문 생성 요청에 X-Manyak-Platform: web,
+# x-vercel-ip-country, Accept-Language, X-Manyak-App-Version을 실으면 그 값이 나온다. 재전송과 선도착 환불은 보내지 않는다.
 # 준비: PostgreSQL·Redis 기동 → MANYAK_GROBLE_WEBHOOK_SECRET 설정 → ./gradlew bootRun.
 # application.yml if_5000 상품에는 새 가격 4800원의 결제창 링크가 설정돼 있다. 결제창을 열지 않고 로컬 합성 이벤트만 사용한다.
 # IntelliJ HTTP Client 환경 private 파일에 grobleWebhookSecret을 서버와 같은 값으로 설정한다.

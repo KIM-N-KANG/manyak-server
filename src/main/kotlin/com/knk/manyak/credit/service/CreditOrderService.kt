@@ -1,5 +1,6 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import com.knk.manyak.credit.config.GroblePaymentProperties
 import com.knk.manyak.credit.dto.CreateCreditOrderResponse
 import com.knk.manyak.credit.dto.CreditOrderResponse
@@ -22,6 +23,7 @@ class CreditOrderService(
     private val orders: CreditOrderRepository,
     private val suspensionGuard: SuspensionGuard,
     private val analytics: ServerAnalytics,
+    private val requestContexts: OpsRequestContextResolver,
 ) {
     fun products(): CreditProductsResponse = CreditProductsResponse(
         items = properties.products.map {
@@ -38,6 +40,8 @@ class CreditOrderService(
             throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "이프 결제가 설정되지 않았습니다.")
         }
         // ponytail: 결제를 마치지 않은 PENDING 주문 누적은 수용한다. 만료·정리 배치는 이번 범위에 없다.
+        // 요청 값은 완료와 환불 웹훅의 Slack 알림 3줄에 쓴다(PAYMENT 3-2). 그로블은 스토어 결제 국가가 없어 요청 국가가 결제 국가다.
+        val request = requestContexts.current()
         val order = orders.save(
             CreditOrder(
                 userId = userId,
@@ -45,6 +49,10 @@ class CreditOrderService(
                 provider = CreditOrderProvider.GROBLE,
                 priceKrw = product.webPriceKrw,
                 creditAmount = product.totalCredits,
+                requestPlatform = request.platform,
+                requestCountry = request.country,
+                requestLanguage = request.language,
+                requestAppVersion = request.appVersion,
             ),
         )
         analytics.paymentOrderSucceeded(userId, order.productId)

@@ -41,6 +41,7 @@ class SocialConsentIntegrationTests : ConsentGateIntegrationTest() {
     @Autowired private lateinit var consentService: com.knk.manyak.auth.consent.UserConsentService
     @Autowired private lateinit var trials: GuestTrialLimitService
     private val mapper = ObjectMapper()
+    @Autowired private lateinit var slack: com.knk.manyak.support.SlackCapture
 
     @BeforeEach fun clean() {
         cleaner.cleanAll()
@@ -57,6 +58,18 @@ class SocialConsentIntegrationTests : ConsentGateIntegrationTest() {
     private fun count(table: String) = jdbc.queryForObject("SELECT COUNT(*) FROM $table", Long::class.java)!!
     private fun token(sub: String): JsonNode = json(client.post().uri("/api/v1/auth/login/google")
         .contentType(MediaType.APPLICATION_JSON).body("""{"idToken":"$sub"}""").exchange().expectStatus().isOk)
+
+    @Test fun `가입 알림은 동의 완료로 계정을 만들 때 한 번이고 동의 대기와 이후 로그인에는 보내지 않는다`() {
+        slack.reset()
+        val pending = start("slack-sub")
+        assertThat(slack.quietly("signup")).isEmpty()
+
+        complete(pending["consentToken"].asText()).expectStatus().isOk
+        token("slack-sub")
+
+        assertThat(slack.await("signup").single()).startsWith("🎉 가입 | Google\n")
+        assertThat(slack.quietly("signup")).hasSize(1)
+    }
 
     @Test fun `신규는 동의 전 어떤 회원 데이터도 만들지 않고 완료 후 가입한다`() {
         val pending = start()

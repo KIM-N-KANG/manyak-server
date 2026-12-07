@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.global.observability.slack.OpsRequestContext
+import com.knk.manyak.credit.alert.PaymentAlerts
 import com.knk.manyak.credit.config.CreditProduct
 import com.knk.manyak.credit.dto.CreditOrderProvider
 import com.knk.manyak.credit.dto.CreditOrderStatus
@@ -19,22 +21,31 @@ class GooglePlayOrderTransactions(
     private val transactions: CreditTransactionRepository,
     private val wallets: CreditWalletService,
     private val analytics: ServerAnalytics,
+    private val alerts: PaymentAlerts,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** 같은 토큰의 동시 요청은 제공자 참조 유니크 위반으로 한쪽만 주문을 만든다. 적립이 실패하면 주문도 남지 않는다. */
+    /**
+     * 같은 토큰의 동시 요청은 제공자 참조 유니크 위반으로 한쪽만 주문을 만든다. 적립이 실패하면 주문도 남지 않는다.
+     * [country]는 구매 조회의 `regionCode`이고 Slack 알림에만 쓴다(5-4-7). [request]는 구매 적립 요청의 값으로 주문에 저장한다.
+     */
     @Transactional
-    fun complete(userId: Long, product: CreditProduct, reference: String, token: String): Pair<CreditOrder, Long> {
+    fun complete(
+        userId: Long, product: CreditProduct, reference: String, token: String, country: String? = null, request: OpsRequestContext = OpsRequestContext.NONE,
+    ): Pair<CreditOrder, Long> {
         val now = clock.instant()
         val order = orders.saveAndFlush(CreditOrder(
             userId = userId, productId = product.id, provider = CreditOrderProvider.GOOGLE_PLAY,
             status = CreditOrderStatus.COMPLETED, priceKrw = product.appPriceKrw, creditAmount = product.totalCredits,
             providerRef = reference, createdAt = now, completedAt = now, consumeToken = token,
+            requestPlatform = request.platform, requestCountry = request.country, requestLanguage = request.language,
+            requestAppVersion = request.appVersion,
         ))
         val key = "google-play:$reference"
         val reward = wallets.reward(userId, order.creditAmount, CreditReason.PURCHASE, key, "CREDIT_ORDER", order.id)
         check(reward.rewarded) { "Google Play 구매 적립 원장이 이미 있습니다: orderId=${order.id}" }
         order.creditTransactionId = checkNotNull(transactions.findByIdempotencyKey(key)).id
         analytics.paymentPurchaseSucceeded(order.id, userId, order.provider.name, order.productId, order.priceKrw, order.creditAmount)
+        alerts.purchased(order, country)
         return order to reward.balance
     }
 
@@ -52,6 +63,8 @@ class GooglePlayOrderTransactions(
             order.id, order.userId, order.provider.name, order.productId, order.reversalShortfall,
             insertIdPrefix = "voided:${order.publicId}",
         )
+        // 무효 구매 목록과 실시간 알림에는 구매 국가가 없다.
+        alerts.refunded(order, null)
         return true
     }
 }

@@ -43,6 +43,8 @@ class SocialAccountRegistrarTest {
     private val registrar = SocialAccountRegistrar(
         userRepository, socialAccountRepository, uniqueNicknameIssuer, profileImagePresetService,
         mock(com.knk.manyak.auth.consent.UserConsentService::class.java),
+        org.springframework.context.ApplicationEventPublisher {},
+        com.knk.manyak.global.observability.slack.OpsRequestContextResolver { null },
     )
 
     @Test

@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.alert.PaymentAlerts
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import com.knk.manyak.auth.security.SuspensionGuard
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
@@ -34,6 +36,7 @@ class AppStorePurchaseService(
     private val accounts: AccountQueryService,
     private val suspensionGuard: SuspensionGuard,
     private val meters: MeterRegistry,
+    private val requestContexts: OpsRequestContextResolver,
     environment: Environment,
 ) {
     private val devSandbox = allowsAppStoreSandbox(environment)
@@ -90,7 +93,10 @@ class AppStorePurchaseService(
         existing(userId, transaction)?.let { return it }
         val product = products.products.single { it.id == transaction.productId }
         return try {
-            orderTransactions.complete(userId, product, transaction.transactionId, sandbox = transaction.sandbox).also { count("completed") }
+            orderTransactions.complete(
+                userId, product, transaction.transactionId, sandbox = transaction.sandbox,
+                country = PaymentAlerts.appStoreCountry(transaction.storefront), request = requestContexts.current(),
+            ).also { count("completed") }
         } catch (exception: DataIntegrityViolationException) {
             // 같은 거래의 동시 요청이나 구매 알림에서 진 쪽이다. 롤백된 뒤 이긴 쪽 주문을 재요청처럼 응답한다.
             existing(userId, transaction) ?: throw exception

@@ -6,6 +6,7 @@ import com.knk.manyak.feedback.dto.Platform
 import com.knk.manyak.feedback.event.FeedbackCreatedEvent
 import com.knk.manyak.feedback.repository.FeedbackRepository
 import com.knk.manyak.global.observability.StructuredLogger
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import com.knk.manyak.global.observability.analytics.AnalyticsErrorType
 import com.knk.manyak.global.observability.analytics.ServerAnalytics
 import org.springframework.context.ApplicationEventPublisher
@@ -20,6 +21,7 @@ class FeedbackService(
     private val eventPublisher: ApplicationEventPublisher,
     private val structuredLogger: StructuredLogger,
     private val serverAnalytics: ServerAnalytics,
+    private val requestContexts: OpsRequestContextResolver,
 ) {
     @Transactional
     fun createFeedback(request: CreateFeedbackRequest, userId: Long? = null, userAgent: String? = null) {
@@ -57,6 +59,8 @@ class FeedbackService(
                 platform = feedback.platform,
                 appVersion = feedback.appVersion,
                 createdAt = feedback.createdAt,
+                userId = userId,
+                request = requestContexts.current(),
             ),
         )
         structuredLogger.event(

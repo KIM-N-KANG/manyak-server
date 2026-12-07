@@ -2,6 +2,7 @@ package com.knk.manyak.credit.entity
 
 import com.knk.manyak.credit.dto.CreditOrderProvider
 import com.knk.manyak.credit.dto.CreditOrderStatus
+import com.knk.manyak.global.observability.slack.OpsRequestContext
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -74,4 +75,19 @@ class CreditOrder(
     /** App Store Sandbox 거래로 만든 주문. 그 밖은 false다. */
     @Column(nullable = false, updatable = false)
     val sandbox: Boolean = false,
-)
+
+    /**
+     * 주문을 만든 요청(그로블 주문 생성, 앱 구매 적립)의 플랫폼, 국가 코드, 언어 코드, 버전. 요청 없이 만든 주문은 NULL이다.
+     * 웹훅과 스토어 알림의 결제, 환불, 환불 번복 Slack 알림이 3줄에 쓴다(PAYMENT 3-2, platform 2-2). IP 주소는 저장하지 않는다.
+     */
+    @Column(name = "request_platform", length = 16, updatable = false)
+    val requestPlatform: String? = null,
+    @Column(name = "request_country", length = 2, updatable = false)
+    val requestCountry: String? = null,
+    @Column(name = "request_language", length = 8, updatable = false)
+    val requestLanguage: String? = null,
+    @Column(name = "request_app_version", length = 50, updatable = false)
+    val requestAppVersion: String? = null,
+) {
+    fun requestContext() = OpsRequestContext(requestPlatform, requestCountry, requestLanguage, requestAppVersion)
+}

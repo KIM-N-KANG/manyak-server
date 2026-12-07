@@ -1,40 +1,43 @@
 package com.knk.manyak.story.submission
 
+import com.knk.manyak.global.observability.slack.OpsRequestContext
+import com.knk.manyak.global.observability.slack.OpsSlack
+import com.knk.manyak.global.observability.slack.SlackText
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.MediaType
-import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionalEventListener
-import org.springframework.web.client.RestClient
-import java.time.Duration
 import java.util.UUID
 
-data class SubmissionHeld(val submissionId: UUID, val kind: SubmissionKind, val reason: String, val attempts: Int)
+/** [request]는 제출본에 저장한 접수 요청의 값이다. 보류는 요청 밖(검수 실행기)에서 일어나 저장 값을 쓴다. */
+data class SubmissionHeld(
+    val submissionId: UUID, val kind: SubmissionKind, val reason: String, val attempts: Int,
+    val request: OpsRequestContext = OpsRequestContext.NONE,
+)
 
-/** 보류 전환 커밋 뒤 한 번 발송한다. 호출자는 이미 전용 검수 실행기이며 기본 @Async를 사용하지 않는다. */
+/**
+ * 보류 전환 커밋 뒤 한 번 발송한다(MODERATION 5-4-7, platform 2-2 형식). 호출자는 이미 전용 검수 실행기이며 기본 @Async를 쓰지 않는다.
+ * 전용 웹훅이 비면 신고 웹훅을 쓰고(설정), 둘 다 없으면 경고 로그만 남긴다. 3줄은 제출본에 저장한 접수 요청의 값이다.
+ */
 @Component
-class SlackSubmissionHeldNotifier(@Value("\${manyak.slack.moderation-webhook-url:}") webhookUrl: String) {
+class SlackSubmissionHeldNotifier(
+    private val slack: OpsSlack,
+    @Value("\${manyak.slack.moderation-webhook-url:}") private val webhookUrl: String,
+) {
     private val log = LoggerFactory.getLogger(javaClass)
-    private val webhookUrl = webhookUrl.trim()
-    private val client = RestClient.builder().requestFactory(SimpleClientHttpRequestFactory().apply {
-        setConnectTimeout(Duration.ofSeconds(2))
-        setReadTimeout(Duration.ofSeconds(3))
-    }).build()
 
     @TransactionalEventListener
     fun onHeld(event: SubmissionHeld) {
-        if (webhookUrl.isEmpty()) {
+        if (webhookUrl.isBlank()) {
             log.warn("moderation_held submission={} kind={} reason={} attempts={}", event.submissionId, event.kind, event.reason, event.attempts)
             return
         }
-        try {
-            client.post().uri(webhookUrl).contentType(MediaType.APPLICATION_JSON)
-                .body(mapOf("text" to "submissionId=${event.submissionId}\nkind=${event.kind}\nreason=${event.reason}\nattempts=${event.attempts}"))
-                .retrieve().toBodilessEntity()
-        } catch (ex: RuntimeException) {
-            // 웹훅 secret·응답·사용자 원문이 예외 메시지에 포함될 수 있다.
-            log.warn("moderation_hold_notification_failed submission={} error={}", event.submissionId, ex.javaClass.simpleName)
-        }
+        slack.send(webhookUrl, "검수 보류", text(event))
     }
+
+    internal fun text(event: SubmissionHeld): String = SlackText.alert(
+        listOf("⏸️ 검수 보류", if (event.kind == SubmissionKind.CREATE) "생성" else "수정"),
+        listOf("사유 ${SlackText.escape(event.reason)}", "시도 ${event.attempts}회"),
+        SlackText.requestLine(event.request, slack.adminLink("/moderation/submissions/${event.submissionId}")),
+    )
 }
