@@ -18,12 +18,15 @@
 | completed_at | timestamp with time zone |  | true |  |  |  |
 | refunded_at | timestamp with time zone |  | true |  |  |  |
 | reversal_shortfall | bigint |  | true |  |  |  |
+| consume_token | varchar(4096) |  | true |  |  |  |
+| provider_event_at | timestamp with time zone |  | true |  |  |  |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
-| ck_credit_orders_provider | CHECK | CHECK (((provider)::text = 'GROBLE'::text)) |
+| ck_credit_orders_app_provider_ref | CHECK | CHECK ((((provider)::text = 'GROBLE'::text) OR (provider_ref IS NOT NULL))) |
+| ck_credit_orders_provider | CHECK | CHECK (((provider)::text = ANY ((ARRAY['GROBLE'::character varying, 'GOOGLE_PLAY'::character varying, 'APP_STORE'::character varying])::text[]))) |
 | ck_credit_orders_status | CHECK | CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'COMPLETED'::character varying, 'REFUNDED'::character varying])::text[]))) |
 | credit_orders_user_id_fkey | FOREIGN KEY | FOREIGN KEY (user_id) REFERENCES users(id) |
 | credit_orders_credit_transaction_id_fkey | FOREIGN KEY | FOREIGN KEY (credit_transaction_id) REFERENCES credit_transactions(id) |
@@ -65,6 +68,8 @@ erDiagram
   timestamp_with_time_zone completed_at
   timestamp_with_time_zone refunded_at
   bigint reversal_shortfall
+  varchar_4096_ consume_token
+  timestamp_with_time_zone provider_event_at
 }
 "public.users" {
   bigint id

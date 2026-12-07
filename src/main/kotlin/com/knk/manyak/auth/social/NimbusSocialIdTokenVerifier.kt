@@ -14,11 +14,14 @@ import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.web.server.ResponseStatusException
+import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * 소셜 ID 토큰을 [NimbusJwtDecoder]로 검증하는 [SocialIdTokenVerifier] 구현.
  *
- * Google·Kakao 모두 OIDC ID 토큰(RS256)이라 검증 절차가 같고 파라미터만 다르다(스펙 §4-5).
+ * Google·Kakao·Apple 모두 OIDC ID 토큰(RS256)이라 검증 절차가 같고 파라미터만 다르다(스펙 §4-5).
+ * Apple만 `nonce` 대조를 더한다(ACCOUNT 4-1-1).
  * 그래서 provider별 값(JWK Set URI·허용 issuer·client-id 목록)을 주입받는 한 벌의 구현으로 둔다.
  *
  * 검증 항목:
@@ -65,11 +68,23 @@ class NimbusSocialIdTokenVerifier(
         clientIds: List<String>,
     ) : this(provider, allowedIssuers, clientIds, NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build())
 
-    override fun verify(idToken: String): SocialUserInfo {
+    override fun verify(idToken: String): SocialUserInfo = verify(idToken, null)
+
+    override fun verify(idToken: String, nonce: String?): SocialUserInfo {
         val jwt: Jwt = try {
             decoder.decode(idToken)
         } catch (ex: JwtException) {
             throw unauthorized(ex)
+        }
+        // Apple만 요청 원문 nonce의 SHA-256 소문자 16진과 증명의 nonce를 대조한다(ACCOUNT 4-1-1). 다른 요청에서 가로챈 증명의 재제출을 막는다.
+        if (provider == SocialProvider.APPLE) {
+            val expected = nonce?.let { sha256Hex(it) }
+            val actual = jwt.getClaimAsString(CLAIM_NONCE)
+            if (expected == null || actual == null ||
+                !MessageDigest.isEqual(expected.toByteArray(), actual.toByteArray())
+            ) {
+                throw unauthorized(null)
+            }
         }
         return SocialUserInfo(
             providerUserId = jwt.subject
@@ -81,6 +96,9 @@ class NimbusSocialIdTokenVerifier(
             issuedAt = jwt.issuedAt,
         )
     }
+
+    private fun sha256Hex(raw: String): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)))
 
     private fun unauthorized(cause: Throwable?): ResponseStatusException {
         val label = provider.name.lowercase().replaceFirstChar(Char::uppercase)
@@ -135,5 +153,9 @@ class NimbusSocialIdTokenVerifier(
         private companion object {
             const val CLAIM_AZP = "azp"
         }
+    }
+
+    private companion object {
+        const val CLAIM_NONCE = "nonce"
     }
 }

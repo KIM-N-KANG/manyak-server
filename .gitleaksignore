@@ -6,3 +6,10 @@ f2e622fda4d0bd6830327ac05d60f3d59accf868:src/test/kotlin/com/knk/manyak/push/con
 5c9a25e246d4369551e0df47a1c7c6fbc3f33a10:src/main/kotlin/com/knk/manyak/image/service/GeneratedImageObjectKeys.kt:generic-api-key:23
 # 수동 검증 파일의 만료 토큰 예시(2017년 만료, 서명 길이도 HS256 형식이 아님). 파일은 지금 없다.
 1c972954c21017a334c4a85b96eedb2d65fb2f41:http/auth.http:jwt:57
+# KNK-2363 테스트 전용 값: Apple 토큰 암호화 키(평문 "test-only-apple-token-key-32byte"의 base64)와 실행 중에 만든 EC 키를 감싸는 PEM 머리줄.
+9d3f2638ceae12f87ae837575fc02f0b76227774:src/test/resources/application-test.yml:generic-api-key:81
+6f4d437ae807db4de33ad13ed4034480389296e6:src/test/kotlin/com/knk/manyak/auth/social/AppleTokenRevokerTests.kt:private-key:29
+# Apple 토큰 철회 테스트가 실행 중에 KeyPairGenerator로 만든 EC 키를 PEM 머리말로 감싸는 코드. 키 값은 소스에 없다.
+045e55a8775b3826cd174e63f37c59279ffd8f1c:src/test/kotlin/com/knk/manyak/auth/social/AppleTokenRevokerTests.kt:private-key:34
+# 테스트 프로파일의 Apple 토큰 암호화 키. 평문 "test-only-apple-token-key-32byte"의 base64로 주석에 적힌 테스트 전용 값이다.
+045e55a8775b3826cd174e63f37c59279ffd8f1c:src/test/resources/application-test.yml:generic-api-key:81

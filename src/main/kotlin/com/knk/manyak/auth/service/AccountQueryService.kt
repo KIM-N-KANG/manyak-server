@@ -10,6 +10,8 @@ import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.global.observability.analytics.UserPublicIdPort
 import org.springframework.stereotype.Service
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.UUID
 
 /**
@@ -40,6 +42,19 @@ class AccountQueryService(private val users: UserRepository) : UserPublicIdPort 
 
     /** 공개 식별자의 내부 id. 회원이 없으면 null이며 계정 상태는 보지 않는다. */
     fun userIdOf(publicId: UUID): Long? = users.findByPublicId(publicId)?.id
+
+    /**
+     * Google Play 계정 식별값(공개 식별자 문자열의 SHA-256 소문자 16진수)이 가리키는 회원의 내부 id(PAYMENT 4-1-22).
+     * 탈퇴 회원과 모르는 값은 null이고 정지 회원은 찾는다. 식별값은 해시라 색인이 없어 PostgreSQL과 H2 공통 쿼리로 읽어 여기서 비교한다.
+     */
+    // ponytail: 회원 전체를 훑는다. 주문 없는 구매 알림에서만 불려 드물다. 느려지면 해시 색인 컬럼을 둔다(PAYMENT 5-1-8).
+    fun userIdOfGooglePlayAccount(accountId: String): Long? {
+        if (!GOOGLE_PLAY_ACCOUNT_ID.matches(accountId)) return null
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        return users.findPublicIdsOfUndeleted().firstOrNull { row ->
+            HexFormat.of().formatHex(sha256.digest(row.publicId.toString().toByteArray(Charsets.UTF_8))) == accountId
+        }?.id
+    }
 
     fun profileOf(userId: Long): AccountProfile? = users.findById(userId).map { it.toProfile() }.orElse(null)
 
@@ -83,6 +98,7 @@ class AccountQueryService(private val users: UserRepository) : UserPublicIdPort 
     companion object {
         /** 묶음 조회의 IN 목록 상한. 검색 색인과 푸시 도달 조회의 묶음 크기(500)와 같다. */
         const val PUBLIC_ID_BATCH_SIZE = 500
+        private val GOOGLE_PLAY_ACCOUNT_ID = Regex("[0-9a-f]{64}")
     }
 
     private fun User.toProfile() = AccountProfile(publicId, nickname, profileImageUrl)

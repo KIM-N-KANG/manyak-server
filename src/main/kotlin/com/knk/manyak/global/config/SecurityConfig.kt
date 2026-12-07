@@ -217,8 +217,14 @@ class SecurityConfig {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/guests/consents"),
             // 그로블은 raw body HMAC으로 인증하며 사용자 Bearer 토큰을 사용하지 않는다.
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/webhooks/groble"),
+            // App Store 서버 알림은 서명된 본문(JWS)으로 인증한다.
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/webhooks/app-store"),
+            // Google Play 실시간 알림은 Authorization의 Google OIDC 토큰으로 인증하며 서비스가 직접 검증한다.
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/webhooks/google-play"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login/google"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login/kakao"),
+            // Apple 호환 로그인은 컨트롤러가 400으로 거절한다(ACCOUNT 4-2-4). 토큰 유무와 무관하게 같은 응답을 준다.
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login/apple"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/token/refresh"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/logout"),
         )

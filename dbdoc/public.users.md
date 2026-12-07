@@ -105,6 +105,7 @@ erDiagram
   timestamp_with_time_zone created_at
   timestamp_with_time_zone updated_at
   timestamp_with_time_zone deleted_at
+  text apple_refresh_token
 }
 "public.credit_wallets" {
   bigint id
@@ -177,6 +178,8 @@ erDiagram
   timestamp_with_time_zone completed_at
   timestamp_with_time_zone refunded_at
   bigint reversal_shortfall
+  varchar_4096_ consume_token
+  timestamp_with_time_zone provider_event_at
 }
 "public.user_consents" {
   bigint user_id FK

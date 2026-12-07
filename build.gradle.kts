@@ -75,6 +75,11 @@ dependencies {
     }
     // firebase-admin 초기화가 JacksonFactory를 참조하는데, 그 아티팩트는 위에서 뺀 Storage를 통해서만 들어왔다. 직접 든다.
     implementation("com.google.http-client:google-http-client-jackson2:2.1.0")
+    // App Store 서명 검증과 App Store Server API 호출(KNK-2369, PAYMENT 결정 29). Apple 공식 라이브러리이며
+    // Jackson 2, OkHttp, java-jwt, Bouncy Castle을 끌어온다. Jackson 2는 라이브러리 내부용이고 우리 코드는 Jackson 3만 쓴다.
+    implementation("com.apple.itunes.storekit:app-store-server-library:5.2.0")
+    // 위 라이브러리의 HTTP 구현. API 클라이언트에 시간 한도를 주려고 요청 실행부를 덮으므로 컴파일에도 둔다. 라이브러리와 같은 버전이다.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     developmentOnly("org.springframework.boot:spring-boot-devtools")
     runtimeOnly("org.postgresql:postgresql")
     testRuntimeOnly("com.h2database:h2")

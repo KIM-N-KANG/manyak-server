@@ -170,10 +170,14 @@ POST /api/v1/stories/{storyId}/reports reportStory
 POST /api/v1/users/me/consents recordConsents
 POST /api/v1/users/me/credits/attendance claimAttendance
 POST /api/v1/users/me/credits/orders create_1
+POST /api/v1/users/me/credits/purchases/app-store purchaseAppStore
+POST /api/v1/users/me/credits/purchases/google-play purchaseGooglePlay
 POST /api/v1/users/me/invite/redeem redeemInviteCode
 POST /api/v1/users/me/notifications/read-all readAll
 POST /api/v1/users/me/notifications/{notificationId}/read read
 POST /api/v1/users/me/personas create
+POST /api/v1/webhooks/app-store receiveAppStore
+POST /api/v1/webhooks/google-play receiveGooglePlay
 POST /api/v1/webhooks/groble receive
 PUT /api/v1/admin/chat-models/{code}/promotion upsert_2
 PUT /api/v1/admin/credits/policies/{policyKey} upsert_1

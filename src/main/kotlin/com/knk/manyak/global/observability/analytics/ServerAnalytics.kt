@@ -95,7 +95,7 @@ class ServerAnalytics(
     fun feedbackSubmissionFailed(userId: Long?, errorType: AnalyticsErrorType) =
         emitForUser(EVENT_FEEDBACK_FAILED, userId, mapOf("error_type" to errorType.wireValue))
 
-    // --- 로그인(googleLogin·kakaoLogin) ---
+    // --- 로그인(googleLogin·kakaoLogin·appleLogin) ---
 
     /** 성공 시엔 이미 해석된 회원 public_id가 있으므로 조회 없이 회원 식별로 발행한다. [provider]는 소문자 표기(`google`, `kakao`)다. */
     fun socialLoginSucceeded(provider: String, userPublicId: String, isNewUser: Boolean, isRejoined: Boolean = false) =
@@ -112,11 +112,12 @@ class ServerAnalytics(
     /**
      * provider별 로그인 이벤트명 (성공, 실패). 이벤트명은 provider마다 갈리며, 기존 googleLogin 이벤트명은
      * 운영에서 발행 중이라 그대로 유지한다(개명하면 대시보드·퍼널이 끊긴다).
-     * 로그인 경로가 없는 예약 provider(APPLE·NAVER)는 null이라 발행을 건너뛴다 — 관측이 로그인을 깨지 않아야 한다.
+     * 로그인 경로가 없는 예약 provider(NAVER)는 null이라 발행을 건너뛴다 — 관측이 로그인을 깨지 않아야 한다.
      */
     private fun loginEvents(provider: String): Pair<String, String>? = when (provider) {
         "google" -> EVENT_GOOGLE_LOGIN_SUCCEEDED to EVENT_GOOGLE_LOGIN_FAILED
         "kakao" -> EVENT_KAKAO_LOGIN_SUCCEEDED to EVENT_KAKAO_LOGIN_FAILED
+        "apple" -> EVENT_APPLE_LOGIN_SUCCEEDED to EVENT_APPLE_LOGIN_FAILED
         else -> null
     }
 
@@ -189,28 +190,36 @@ class ServerAnalytics(
         publishAfterCommit("server_payment_order_processed_succeeded", publicId, mapOf("product_id" to productId))
     }
 
-    fun paymentPurchaseSucceeded(orderId: Long, userId: Long, productId: String, priceKrw: Long, creditAmount: Long) =
+    /** [provider]는 주문의 결제 제공자 이름(`GROBLE`, `GOOGLE_PLAY`, `APP_STORE`)이다. */
+    fun paymentPurchaseSucceeded(orderId: Long, userId: Long, provider: String, productId: String, priceKrw: Long, creditAmount: Long) =
         publishPaymentAfterCommit(
             "server_payment_purchase_processed_succeeded", orderId, userId,
-            mapOf("product_id" to productId, "price_krw" to priceKrw, "credit_amount" to creditAmount),
+            mapOf("provider" to provider, "product_id" to productId, "price_krw" to priceKrw, "credit_amount" to creditAmount),
         )
 
-    fun paymentRefundSucceeded(orderId: Long, userId: Long, productId: String, reversalShortfall: Long?) =
+    /** 요청이 없는 무효 구매 대사는 [insertIdPrefix]로 주문마다 다른 `insert_id`를 만든다(`voided:{주문 공개 식별자}`). */
+    fun paymentRefundSucceeded(
+        orderId: Long, userId: Long, provider: String, productId: String, reversalShortfall: Long?, insertIdPrefix: String? = null,
+    ) =
         publishPaymentAfterCommit(
             "server_payment_refund_processed_succeeded", orderId, userId,
             buildMap {
+                put("provider", provider)
                 put("product_id", productId)
                 reversalShortfall?.let { put("reversal_shortfall", it) }
             },
+            insertIdPrefix,
         )
 
-    private fun publishPaymentAfterCommit(eventType: String, orderId: Long, userId: Long, properties: Map<String, Any?>) {
+    private fun publishPaymentAfterCommit(
+        eventType: String, orderId: Long, userId: Long, properties: Map<String, Any?>, insertIdPrefix: String? = null,
+    ) {
         afterCommit {
             val publicId = resolvePublicId(userId)
             if (publicId == null) {
                 log.warn("분석 이벤트 주문 소유자 식별 실패로 발행 생략: orderId={}", orderId)
             } else {
-                publishSafely(eventType, publicId, properties, webhook = true)
+                publishSafely(eventType, publicId, properties, webhook = true, insertIdPrefix = insertIdPrefix)
             }
         }
     }
@@ -247,7 +256,9 @@ class ServerAnalytics(
             null
         }
 
-    private fun publishSafely(eventType: String, userPublicId: String?, properties: Map<String, Any?>, webhook: Boolean = false) {
+    private fun publishSafely(
+        eventType: String, userPublicId: String?, properties: Map<String, Any?>, webhook: Boolean = false, insertIdPrefix: String? = null,
+    ) {
         try {
             val rawDeviceHash = if (webhook) null else MDC.get(MdcKeys.DEVICE_ID_HASH)
             val realDeviceHash = rawDeviceHash?.takeIf { it.isNotBlank() && it != UNKNOWN }
@@ -256,8 +267,9 @@ class ServerAnalytics(
             // 웹훅은 기기 식별자를 싣지 않는다. 그 외에는 원본 헤더를 사용하고, 게스트만 unknown으로 폴백한다.
             val rawDeviceId = if (webhook) null else AnalyticsDeviceContext.currentDeviceId()
             val deviceId = rawDeviceId ?: if (userPublicId == null) UNKNOWN else null
-            // 앱 요청은 헤더 유무로 Android를 싣고 버전은 1~50자일 때만 싣는다. 웹훅은 헤더가 없어 생략한다.
-            val appVersion = if (webhook) null else AnalyticsDeviceContext.currentAppVersion()
+            // 플랫폼과 앱 버전은 상관관계 필터가 판정한 MDC 값이다. unknown이면 생략하고 웹훅은 헤더가 없어 생략한다.
+            val platform = if (webhook) null else AMPLITUDE_PLATFORMS[MDC.get(MdcKeys.PLATFORM)]
+            val appVersion = if (webhook) null else MDC.get(MdcKeys.APP_VERSION)?.takeIf { it != UNKNOWN }
             val eventProperties = buildMap {
                 put("is_logged_in", userPublicId != null)
                 requestId?.let { put("request_id", it) }
@@ -270,10 +282,10 @@ class ServerAnalytics(
                     userId = userPublicId,
                     deviceId = deviceId,
                     sessionId = sessionId,
-                    insertId = "${requestId ?: NO_REQUEST}:$eventType",
+                    insertId = "${insertIdPrefix ?: requestId ?: NO_REQUEST}:$eventType",
                     eventProperties = eventProperties,
-                    platform = appVersion?.let { "Android" },
-                    appVersion = appVersion?.takeIf { it.length in 1..50 },
+                    platform = platform,
+                    appVersion = appVersion,
                 ),
             )
         } catch (e: Exception) {
@@ -284,6 +296,7 @@ class ServerAnalytics(
     private companion object {
         const val UNKNOWN = "unknown"
         const val NO_REQUEST = "noreq"
+        val AMPLITUDE_PLATFORMS = mapOf("ios" to "iOS", "android" to "Android", "web" to "Web")
 
         const val EVENT_STORYLINE_SUCCEEDED = "server_storyCreate_storyGeneration_processed_succeeded"
         const val EVENT_STORYLINE_FAILED = "server_storyCreate_storyGeneration_processed_failed"
@@ -295,6 +308,8 @@ class ServerAnalytics(
         const val EVENT_GOOGLE_LOGIN_FAILED = "server_login_googleLogin_processed_failed"
         const val EVENT_KAKAO_LOGIN_SUCCEEDED = "server_login_kakaoLogin_processed_succeeded"
         const val EVENT_KAKAO_LOGIN_FAILED = "server_login_kakaoLogin_processed_failed"
+        const val EVENT_APPLE_LOGIN_SUCCEEDED = "server_login_appleLogin_processed_succeeded"
+        const val EVENT_APPLE_LOGIN_FAILED = "server_login_appleLogin_processed_failed"
         const val EVENT_LINK_SUCCEEDED = "server_link_socialLink_processed_succeeded"
         const val EVENT_LINK_FAILED = "server_link_socialLink_processed_failed"
         const val EVENT_WITHDRAWAL_SUCCEEDED = "server_account_withdrawal_processed_succeeded"

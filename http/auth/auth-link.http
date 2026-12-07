@@ -4,7 +4,10 @@
 ### [KNK-739] 계정 연동(2단계 프로토콜):
 ###   1단계 재인증  POST /auth/links/reauth        {provider, idToken}            → 201 {linkCode, expiresAt}
 ###   2단계 연동    POST /auth/links/{provider}    {idToken} + X-Manyak-Link-Code → 201 (본문 없음)
-###   상태 조회     GET  /auth/me                  → linkedProviders: ["google", ...]
+###   상태 조회     GET  /auth/me                  → linkedProviders: ["google", "kakao", "apple"] 순
+###
+### [KNK-2363] Apple: 재인증 provider APPLE, 연동 경로 apple. 두 요청 모두 본문에 원문 nonce가 필수입니다
+###   (없거나 비면 400). Google, Kakao 요청의 nonce는 무시합니다.
 ###
 ###   - 연동하면 그 provider로 로그인해도 같은 계정(같은 크레딧·서재)으로 들어옵니다.
 ###   - **이미 연동된 provider로의 재인증이 선행돼야 합니다.** 연동은 계정에 로그인 수단을 영구히 추가하는
@@ -157,18 +160,63 @@ Accept: application/json
 %}
 
 ### 7. (에러) 지원하지 않는 provider 면 400
-# apple·naver 는 enum 예약분이라 로그인·연동 경로가 없습니다.
+# naver 는 enum 예약분이라 로그인·연동 경로가 없습니다.
+POST {{baseUrl}}/api/v1/auth/links/naver
+Authorization: Bearer {{accessToken}}
+X-Manyak-Link-Code: {{linkCode}}
+Content-Type: application/json
+Accept: application/json
+
+{ "idToken": "some-naver-id-token" }
+
+> {%
+    client.test("지원하지 않는 provider는 400이다", () => {
+        client.assert(response.status === 400, `400이 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 7-A. [KNK-2363] (에러) nonce 없는 Apple 연동은 400이고 링크 코드를 소비하지 않는다
 POST {{baseUrl}}/api/v1/auth/links/apple
 Authorization: Bearer {{accessToken}}
 X-Manyak-Link-Code: {{linkCode}}
 Content-Type: application/json
 Accept: application/json
 
-{ "idToken": "some-apple-id-token" }
+{ "idToken": "some-apple-identity-token" }
 
 > {%
-    client.test("지원하지 않는 provider는 400이다", () => {
+    client.test("Apple 연동에 nonce가 없으면 400이다", () => {
         client.assert(response.status === 400, `400이 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 7-B. [KNK-2363] Google 계정에 Apple 연동 → 201, 이어서 /auth/me 의 linkedProviders 가 google, apple
+# 2번으로 새 linkCode 를 받은 뒤 실행합니다. 실제 Apple identityToken 은 private 환경 변수 appleIdToken,
+# 앱이 그 요청에 해시로 넣은 원문 nonce 는 appleNonce 에, 같은 응답의 authorizationCode 는 appleAuthorizationCode 에 넣습니다.
+# 연동 커밋 뒤 서버가 갱신 토큰을 받아 저장합니다(로그 event_name=apple_token_exchange, result=stored).
+POST {{baseUrl}}/api/v1/auth/links/apple
+Authorization: Bearer {{accessToken}}
+X-Manyak-Link-Code: {{linkCode}}
+Content-Type: application/json
+Accept: application/json
+
+{ "idToken": "{{appleIdToken}}", "nonce": "{{appleNonce}}", "authorizationCode": "{{appleAuthorizationCode}}" }
+
+> {%
+    client.test("Apple 연동은 201이다", () => {
+        client.assert(response.status === 201, `201이 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 7-C. [KNK-2363] 연동 상태 — linkedProviders 는 google, kakao, apple 순서로 고정
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+> {%
+    client.test("apple 이 연동 목록의 마지막에 온다", () => {
+        const p = response.body.linkedProviders;
+        client.assert(p[p.length - 1] === "apple", `apple 이 마지막이 아닙니다. actual=${JSON.stringify(p)}`);
     });
 %}
 

@@ -115,6 +115,274 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
 
     private fun tokenFor(user: User): String = jwtTokenProvider.issueAccessToken(user.publicId)
 
+    // ---- Apple 토큰 철회(KNK-2363, ACCOUNT 4-1-14, 5-5-7) ----
+    // 교환과 철회의 HTTP 동작, 실패 3종, 로그 내용은 AppleTokenRevokerTests가 본다. 여기서는 탈퇴와의 연결만 본다.
+
+    @Autowired private lateinit var appleTokenRevoker: com.knk.manyak.auth.social.AppleTokenRevoker
+    @Autowired private lateinit var structuredLogger: com.knk.manyak.global.observability.StructuredLogger
+
+    private fun saveAppleMember(): User = saveMember().also {
+        socialAccountRepository.save(SocialAccount(userId = it.id, provider = SocialProvider.APPLE, providerUserId = "apple-sub-${it.id}", email = null))
+    }
+
+    private fun withdraw(user: User, body: String?) = restTestClient.method(org.springframework.http.HttpMethod.DELETE).uri("/api/v1/users/me")
+        .header("Authorization", "Bearer ${tokenFor(user)}")
+        .apply { if (body != null) contentType(org.springframework.http.MediaType.APPLICATION_JSON).body(body) }
+        .exchange()
+
+    private fun assertWithdrawn(user: User) =
+        assertEquals(UserStatus.DELETED, userRepository.findById(user.id).orElseThrow().status)
+
+    @Test
+    fun `Apple 연동 회원이 코드를 보내면 커밋 뒤 그 코드로 철회를 요청한다`() {
+        val user = saveAppleMember()
+        // 테스트 프로파일은 서명 키가 비어 있어 실제 Apple을 호출하지 않는다. 여기서는 요청 전달만 본다.
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker).revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}")
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000)).revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}")
+    }
+
+    @Test
+    fun `Apple 연동 회원이 코드 없이 탈퇴하면 Apple 호출 없이 WARN을 남기고 204다`() {
+        val user = saveAppleMember()
+
+        withdraw(user, null).expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(structuredLogger, org.mockito.Mockito.timeout(3000)).warn(
+            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "source" to "code", "result" to "code_missing"),
+        )
+    }
+
+    @Test
+    fun `서명 설정이 없으면 Apple 호출 없이 WARN을 남기고 204다`() {
+        val user = saveAppleMember()
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(structuredLogger, org.mockito.Mockito.timeout(3000)).warn(
+            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "source" to "code", "result" to "config_missing"),
+        )
+    }
+
+    @Test
+    fun `Apple 연동이 없는 회원의 코드는 무시한다`() {
+        val user = saveMember()
+        socialAccountRepository.save(SocialAccount(userId = user.id, provider = SocialProvider.GOOGLE, providerUserId = "google-only", email = null))
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.after(300).never())
+            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+    }
+
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier(com.knk.manyak.auth.config.AuthConfig.APPLE_REVOCATION_EXECUTOR)
+    private lateinit var appleRevocationExecutor: java.util.concurrent.Executor
+
+    @Test
+    fun `철회 실행기 대기열이 차면 철회 없이 queue_full WARN을 남기고 탈퇴는 204다`() {
+        val user = saveAppleMember()
+        org.mockito.Mockito.doThrow(org.springframework.core.task.TaskRejectedException("full"))
+            .`when`(appleRevocationExecutor).execute(org.mockito.ArgumentMatchers.any())
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(structuredLogger).warn(
+            "apple_token_revocation", mapOf("user_public_id" to user.publicId.toString(), "source" to "code", "result" to "queue_full"),
+        )
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.never())
+            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+    }
+
+    @Test
+    fun `Apple 연동 회원의 탈퇴가 구독자 실패로 롤백되면 Apple을 호출하지 않는다`() {
+        val user = saveAppleMember()
+        org.mockito.Mockito.doThrow(org.springframework.dao.TransientDataAccessResourceException("inbox unavailable"))
+            .`when`(org.springframework.test.util.AopTestUtils.getUltimateTargetObject<com.knk.manyak.push.inbox.UserNotificationStore>(notifications))
+            .deleteForUser(user.id)
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().is5xxServerError
+
+        assertEquals(UserStatus.ACTIVE, userRepository.findById(user.id).orElseThrow().status)
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.after(300).never())
+            .revoke(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())
+        assertTrue(org.mockito.Mockito.mockingDetails(structuredLogger).invocations.none { it.arguments.firstOrNull() == "apple_token_revocation" })
+    }
+
+    @Test
+    fun `탈퇴 본문 파싱 실패 로그에는 경로 종류 요청 ID만 남고 인가 코드가 없다`() {
+        val user = saveMember()
+        val logger = org.slf4j.LoggerFactory.getLogger(com.knk.manyak.global.error.GlobalExceptionHandler::class.java) as ch.qos.logback.classic.Logger
+        val original = logger.level
+        val appender = object : ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            override fun append(event: ch.qos.logback.classic.spi.ILoggingEvent) {
+                event.prepareForDeferredProcessing()
+                super.append(event)
+            }
+        }.apply { start() }
+        logger.level = ch.qos.logback.classic.Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            val secret = "AppleSyntheticAuthorizationCode"
+            restTestClient.method(org.springframework.http.HttpMethod.DELETE).uri("/api/v1/users/me")
+                .header("Authorization", "Bearer ${tokenFor(user)}").header("X-Manyak-Request-Id", "req-withdraw-json")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).body("""{"appleAuthorizationCode":$secret}""")
+                .exchange().expectStatus().isBadRequest
+            val event = appender.list.single()
+            assertEquals(ch.qos.logback.classic.Level.DEBUG, event.level)
+            assertEquals(
+                "Malformed request body: path=/api/v1/users/me, error_type=HttpMessageNotReadableException, request_id=req-withdraw-json",
+                event.formattedMessage,
+            )
+            assertTrue(event.argumentArray.orEmpty().none { it is Throwable || it.toString().contains(secret) })
+            assertNull(event.throwableProxy)
+            // 같은 경로의 프로필 수정은 기존처럼 파서 메시지를 남긴다.
+            appender.list.clear()
+            restTestClient.patch().uri("/api/v1/users/me").header("Authorization", "Bearer ${tokenFor(user)}")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).body("""{"nickname":$secret}""")
+                .exchange().expectStatus().isBadRequest
+            assertTrue(appender.list.single().formattedMessage.contains("message="))
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = original
+            appender.stop()
+        }
+        assertEquals(UserStatus.ACTIVE, userRepository.findById(user.id).orElseThrow().status)
+    }
+
+    // ---- 저장된 토큰 철회(ACCOUNT 4-1-14 "철회할 토큰", 5-5-7) ----
+
+    @Autowired private lateinit var appleTokenCipher: com.knk.manyak.auth.social.AppleTokenCipher
+
+    private fun saveAppleMemberWithToken(stored: String): User = saveMember().also {
+        socialAccountRepository.save(SocialAccount(userId = it.id, provider = SocialProvider.APPLE, providerUserId = "apple-sub-${it.id}",
+            email = null, appleRefreshToken = stored))
+    }
+
+    // ---- 저장과 탈퇴 경쟁(ACCOUNT 5-2 "Apple 갱신 토큰 저장", 5-5-7) ----
+
+    @Autowired private lateinit var appleTokenStorer: com.knk.manyak.auth.social.AppleRefreshTokenStorer
+    @Autowired private lateinit var userWithdrawalService: com.knk.manyak.auth.service.UserWithdrawalService
+    @Autowired private lateinit var transactionManager: org.springframework.transaction.PlatformTransactionManager
+
+    private fun appleRow(user: User) = socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${user.id}")!!
+
+    private fun assertExchangeLog(user: User, result: String) = org.mockito.Mockito.verify(structuredLogger, org.mockito.Mockito.timeout(3000))
+        .warn("apple_token_exchange", mapOf("user_public_id" to user.publicId.toString(), "result" to result))
+
+    @Test
+    fun `탈퇴 커밋 뒤에 온 저장은 0행이라 받은 토큰을 바로 철회하고 unlinked다`() {
+        val user = saveAppleMember()
+        withdraw(user, null).expectStatus().isNoContent
+
+        appleTokenStorer.storeCiphertext(user.publicId.toString(), "apple-sub-${user.id}", appleTokenCipher.encrypt("late-token"))
+
+        org.mockito.Mockito.verify(appleTokenRevoker).revokeRefreshToken("late-token")
+        assertExchangeLog(user, "unlinked")
+        assertNull(appleRow(user).appleRefreshToken)
+    }
+
+    @Test
+    fun `탈퇴가 사용자 행을 잡은 동안 온 저장은 탈퇴 커밋을 기다렸다가 0행이라 바로 철회한다`() {
+        val user = saveAppleMember()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            lateinit var future: java.util.concurrent.Future<*>
+            org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult {
+                // 탈퇴 트랜잭션이 사용자 행만 잡은 상태(Apple 행은 아직 읽지도 쓰지도 않음)에서 저장이 들어온다.
+                org.junit.jupiter.api.Assertions.assertNotNull(userRepository.findByIdForUpdate(user.id))
+                future = executor.submit {
+                    appleTokenStorer.storeCiphertext(user.publicId.toString(), "apple-sub-${user.id}", appleTokenCipher.encrypt("race-token"))
+                }
+                // 저장이 사용자 행 잠금에서 기다리지 않고 끝나면 직렬화가 빠진 것이다. 그러면 아래 탈퇴가 읽기 전에 저장이 커밋된다.
+                org.assertj.core.api.Assertions.assertThatThrownBy { future.get(300, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    .isInstanceOf(java.util.concurrent.TimeoutException::class.java)
+                // 이어서 같은 트랜잭션에서 탈퇴를 마친다(바깥 트랜잭션에 합류해 커밋을 여기서 미룬다).
+                userWithdrawalService.withdraw(user.id)
+            }
+            future.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally { executor.shutdownNow() }
+
+        org.mockito.Mockito.verify(appleTokenRevoker).revokeRefreshToken("race-token")
+        assertExchangeLog(user, "unlinked")
+        assertNull(appleRow(user).appleRefreshToken)
+        assertWithdrawn(user)
+    }
+
+    @Test
+    fun `저장이 탈퇴보다 앞서면 탈퇴가 그 토큰을 읽어 철회하고 컬럼을 지운다`() {
+        val user = saveAppleMember()
+        appleTokenStorer.storeCiphertext(user.publicId.toString(), "apple-sub-${user.id}", appleTokenCipher.encrypt("first-token"))
+        org.mockito.Mockito.verify(structuredLogger).event(
+            "apple_token_exchange", mapOf("user_public_id" to user.publicId.toString(), "result" to "stored"),
+        )
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker).revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "first-token")
+
+        withdraw(user, null).expectStatus().isNoContent
+
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000))
+            .revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "first-token")
+        assertNull(appleRow(user).appleRefreshToken)
+    }
+
+    @Test
+    fun `갱신 토큰 저장은 활성 Apple 행에만 되고 탈퇴로 끊긴 행은 0행이다`() {
+        val active = saveAppleMember()
+        val withdrawn = saveAppleMember()
+        withdraw(withdrawn, null).expectStatus().isNoContent
+
+        val now = java.time.Instant.now()
+        assertEquals(1, socialAccountRepository.storeAppleRefreshToken(SocialProvider.APPLE, "apple-sub-${active.id}", "v1:a", now))
+        assertEquals(0, socialAccountRepository.storeAppleRefreshToken(SocialProvider.APPLE, "apple-sub-${withdrawn.id}", "v1:b", now))
+        assertEquals("v1:a", socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${active.id}")!!.appleRefreshToken)
+        assertNull(socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${withdrawn.id}")!!.appleRefreshToken)
+    }
+
+    @Test
+    fun `저장된 토큰이 있는 회원의 탈퇴는 그 토큰을 복호화해 철회를 요청하고 컬럼을 지운다`() {
+        val user = saveAppleMemberWithToken(appleTokenCipher.encrypt("stored-apple-refresh"))
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker)
+            .revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "stored-apple-refresh")
+
+        withdraw(user, null).expectStatus().isNoContent
+
+        assertWithdrawn(user)
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000))
+            .revoke(user.publicId.toString(), null, "apple-sub-${user.id}", "stored-apple-refresh")
+        assertNull(socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${user.id}")!!.appleRefreshToken)
+    }
+
+    @Test
+    fun `저장된 토큰을 복호화하지 못하면 요청의 코드로 철회를 요청하고 컬럼을 지운다`() {
+        val user = saveAppleMemberWithToken("v1:" + java.util.Base64.getEncoder().encodeToString(ByteArray(40)))
+        org.mockito.Mockito.doNothing().`when`(appleTokenRevoker).revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}", null)
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000))
+            .revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}", null)
+        assertNull(socialAccountRepository.findByProviderAndProviderUserId(SocialProvider.APPLE, "apple-sub-${user.id}")!!.appleRefreshToken)
+    }
+
+    @Test
+    fun `철회가 실패해도 탈퇴는 204로 완료된다`() {
+        val user = saveAppleMember()
+        org.mockito.Mockito.doThrow(IllegalStateException("apple down")).`when`(appleTokenRevoker)
+            .revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}")
+
+        withdraw(user, """{"appleAuthorizationCode":"apple-code"}""").expectStatus().isNoContent
+
+        org.mockito.Mockito.verify(appleTokenRevoker, org.mockito.Mockito.timeout(3000)).revoke(user.publicId.toString(), "apple-code", "apple-sub-${user.id}")
+        assertWithdrawn(user)
+    }
+
     @Test
     fun `두 회원이 연속 탈퇴하면 모두 204이고 같은 익명화 닉네임을 갖는다`() {
         val users = listOf(saveMember("첫번째회원"), saveMember("두번째회원"))

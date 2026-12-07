@@ -65,6 +65,7 @@ class AccountLinkServiceTest {
         mock(org.springframework.transaction.PlatformTransactionManager::class.java) { invocation ->
             if (invocation.method.name == "getTransaction") org.springframework.transaction.support.SimpleTransactionStatus() else null
         },
+        mock(org.springframework.context.ApplicationEventPublisher::class.java),
     )
 
     private fun freshInfo(sub: String) = SocialUserInfo(providerUserId = sub, issuedAt = Instant.now())

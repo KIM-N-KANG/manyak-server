@@ -44,6 +44,7 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var jwt: JwtTokenProvider
     @Autowired private lateinit var meters: MeterRegistry
     @Autowired private lateinit var jdbc: JdbcTemplate
+    @org.springframework.boot.test.web.server.LocalServerPort private var port = 0
 
     @Autowired private lateinit var analytics: PaymentAnalyticsCapture
 
@@ -78,7 +79,7 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
         assertThat(event.deviceId).isNull()
         assertThat(event.sessionId).isNull()
         assertThat(event.eventProperties).containsEntry("is_logged_in", true)
-            .containsEntry("product_id", "if_5000").containsEntry("price_krw", 4800L).containsEntry("credit_amount", 5000L)
+            .containsEntry("provider", "GROBLE").containsEntry("product_id", "if_5000").containsEntry("price_krw", 4800L).containsEntry("credit_amount", 5000L)
             .doesNotContainKey("device_id_hash")
         assertThat(event.insertId).isEqualTo("${event.eventProperties["request_id"]}:${event.eventType}")
     }
@@ -112,6 +113,30 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
         val body = completed(order())
         send(body + " ", signature = sign(body, Instant.now().epochSecond.toString()), status = 401)
         assertThat(count("invalid") - before).isEqualTo(8.0)
+        assertThat(transactions.count()).isZero()
+    }
+
+    @Test fun `64 KiB를 넘는 본문은 길이 헤더가 있으면 서명 검증 전에 400이고 처리하지 않는다`() {
+        val order = order()
+        val body = completed(order) + " ".repeat(WEBHOOK_BODY_LIMIT)
+        val ts = Instant.now().epochSecond.toString()
+
+        send(body, ts, status = 400)
+        send(body, ts, signature = "0".repeat(64), status = 400)
+
+        assertThat(orders.findById(order.id).get().status).isEqualTo(CreditOrderStatus.PENDING)
+        assertThat(transactions.count()).isZero()
+    }
+
+    @Test fun `64 KiB를 넘는 본문은 길이 헤더 없는 청크 전송이어도 400이고 처리하지 않는다`() {
+        val order = order()
+        val body = completed(order) + " ".repeat(WEBHOOK_BODY_LIMIT)
+        val ts = Instant.now().epochSecond.toString()
+
+        val status = postChunked(port, "/api/v1/webhooks/groble", body, mapOf("X-Groble-Timestamp" to ts, "X-Groble-Signature" to sign(body, ts)))
+
+        assertThat(status).isEqualTo(400)
+        assertThat(orders.findById(order.id).get().status).isEqualTo(CreditOrderStatus.PENDING)
         assertThat(transactions.count()).isZero()
     }
 

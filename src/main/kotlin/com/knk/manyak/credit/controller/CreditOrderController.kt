@@ -1,10 +1,16 @@
 package com.knk.manyak.credit.controller
 
+import com.knk.manyak.credit.dto.AppStorePurchaseRequest
+import com.knk.manyak.credit.dto.AppStorePurchaseResponse
 import com.knk.manyak.credit.dto.CreateCreditOrderRequest
 import com.knk.manyak.credit.dto.CreateCreditOrderResponse
 import com.knk.manyak.credit.dto.CreditOrderResponse
 import com.knk.manyak.credit.dto.CreditProductsResponse
+import com.knk.manyak.credit.dto.GooglePlayPurchaseRequest
+import com.knk.manyak.credit.dto.GooglePlayPurchaseResponse
+import com.knk.manyak.credit.service.AppStorePurchaseService
 import com.knk.manyak.credit.service.CreditOrderService
+import com.knk.manyak.credit.service.GooglePlayPurchaseService
 import com.knk.manyak.global.error.ApiErrorResponse
 import com.knk.manyak.global.security.CurrentUserId
 import com.knk.manyak.global.security.requireUser
@@ -27,7 +33,11 @@ import java.util.UUID
 
 @Tag(name = "Credits", description = "이프 API")
 @RestController
-class CreditOrderController(private val service: CreditOrderService) {
+class CreditOrderController(
+    private val service: CreditOrderService,
+    private val googlePlay: GooglePlayPurchaseService,
+    private val appStore: AppStorePurchaseService,
+) {
     @Operation(summary = "이프 충전 상품 목록", description = "인증 없이 설정 순서대로 상품 6종의 총량과 웹 가격을 조회합니다.")
     @GetMapping("/api/v1/credits/products")
     fun products(): CreditProductsResponse = service.products()
@@ -56,4 +66,40 @@ class CreditOrderController(private val service: CreditOrderService) {
     @GetMapping("/api/v1/users/me/credits/orders/{orderId}")
     fun get(@CurrentUserId userId: Long?, @PathVariable orderId: UUID): CreditOrderResponse =
         service.get(requireUser(userId), orderId)
+
+    @Operation(
+        summary = "Google Play 이프 구매 적립",
+        description = "구매 토큰으로 Google Play에 구매 상태를 조회해 완료 주문을 만들고 적립한 뒤 서버가 구매를 소비합니다. " +
+            "같은 토큰의 본인 재요청은 적립 없이 같은 주문으로 응답합니다.",
+    )
+    @SecurityRequirement(name = "bearerAuth")
+    @ApiResponses(value = [
+        ApiResponse(responseCode = "200", description = "적립 또는 같은 토큰의 본인 재요청"),
+        ApiResponse(responseCode = "400", description = "필드 검증 실패, 없는 상품, 구매 검증 실패, 다른 주문에 쓰인 토큰", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "인증 필요", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "403", description = "정지 계정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "502", description = "Google Play 조회 실패", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "Google Play 결제 미설정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+    ])
+    @PostMapping("/api/v1/users/me/credits/purchases/google-play")
+    fun purchaseGooglePlay(@CurrentUserId userId: Long?, @Valid @RequestBody request: GooglePlayPurchaseRequest): GooglePlayPurchaseResponse =
+        googlePlay.purchase(requireUser(userId), request.productId, request.purchaseToken)
+
+    @Operation(
+        summary = "App Store 이프 구매 적립",
+        description = "StoreKit의 서명된 거래를 Apple 루트 인증서로 검증해 완료 주문을 만들고 적립합니다. App Store를 호출하지 않습니다. " +
+            "같은 거래의 본인 재요청과 구매 알림이 먼저 만든 주문, 환불된 주문은 적립 없이 같은 주문으로 응답합니다.",
+    )
+    @SecurityRequirement(name = "bearerAuth")
+    @ApiResponses(value = [
+        ApiResponse(responseCode = "200", description = "적립 또는 같은 거래의 본인 재요청"),
+        ApiResponse(responseCode = "400", description = "필드 검증 실패, 서명 검증 실패, 거래 판정 불일치, 다른 회원의 주문에 쓰인 거래", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "401", description = "인증 필요", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "403", description = "정지 계정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "502", description = "Apple OCSP에 닿지 못해 인증서 폐기 여부를 확인하지 못함. 주문 없음, 같은 거래로 다시 보냄", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+        ApiResponse(responseCode = "503", description = "App Store 결제 미설정", content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiErrorResponse::class))]),
+    ])
+    @PostMapping("/api/v1/users/me/credits/purchases/app-store")
+    fun purchaseAppStore(@CurrentUserId userId: Long?, @Valid @RequestBody request: AppStorePurchaseRequest): AppStorePurchaseResponse =
+        appStore.purchase(requireUser(userId), request.signedTransaction)
 }

@@ -20,7 +20,7 @@
 | [public.feedbacks](public.feedbacks.md) | 8 |  | BASE TABLE |
 | [public.ai_call_logs](public.ai_call_logs.md) | 22 |  | BASE TABLE |
 | [public.users](public.users.md) | 20 |  | BASE TABLE |
-| [public.social_accounts](public.social_accounts.md) | 10 |  | BASE TABLE |
+| [public.social_accounts](public.social_accounts.md) | 11 |  | BASE TABLE |
 | [public.lorebooks](public.lorebooks.md) | 8 |  | BASE TABLE |
 | [public.story_lorebooks](public.story_lorebooks.md) | 5 |  | BASE TABLE |
 | [public.story_endings](public.story_endings.md) | 13 |  | BASE TABLE |
@@ -45,7 +45,7 @@
 | [public.push_message_templates](public.push_message_templates.md) | 7 |  | BASE TABLE |
 | [public.story_character_images](public.story_character_images.md) | 8 |  | BASE TABLE |
 | [public.push_campaigns](public.push_campaigns.md) | 18 |  | BASE TABLE |
-| [public.credit_orders](public.credit_orders.md) | 14 |  | BASE TABLE |
+| [public.credit_orders](public.credit_orders.md) | 16 |  | BASE TABLE |
 | [public.groble_refund_marks](public.groble_refund_marks.md) | 3 |  | BASE TABLE |
 | [public.user_consents](public.user_consents.md) | 4 |  | BASE TABLE |
 | [public.guest_consents](public.guest_consents.md) | 4 |  | BASE TABLE |
@@ -373,6 +373,7 @@ erDiagram
   timestamp_with_time_zone created_at
   timestamp_with_time_zone updated_at
   timestamp_with_time_zone deleted_at
+  text apple_refresh_token
 }
 "public.lorebooks" {
   bigint id
@@ -613,6 +614,8 @@ erDiagram
   timestamp_with_time_zone completed_at
   timestamp_with_time_zone refunded_at
   bigint reversal_shortfall
+  varchar_4096_ consume_token
+  timestamp_with_time_zone provider_event_at
 }
 "public.groble_refund_marks" {
   varchar_255_ merchant_uid

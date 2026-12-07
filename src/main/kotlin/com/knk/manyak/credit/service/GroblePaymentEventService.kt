@@ -68,7 +68,7 @@ class GroblePaymentEventService(
                 order.completedAt = now
                 order.refundedAt = now
                 order.providerRef = merchantUid
-                analytics.paymentRefundSucceeded(order.id, order.userId, order.productId, null)
+                analytics.paymentRefundSucceeded(order.id, order.userId, order.provider.name, order.productId, null)
                 return "refunded"
             }
             if (mark.refundAmount != null) logger.warn("역순 환불 금액 불일치: orderId={}", order.id)
@@ -83,7 +83,7 @@ class GroblePaymentEventService(
             order.completedAt = clock.instant()
             order.providerRef = merchantUid
             order.creditTransactionId = transaction.id
-            analytics.paymentPurchaseSucceeded(order.id, order.userId, order.productId, order.priceKrw, order.creditAmount)
+            analytics.paymentPurchaseSucceeded(order.id, order.userId, order.provider.name, order.productId, order.priceKrw, order.creditAmount)
             return "completed"
         } finally {
             if (consumed) refundMarks.delete(mark)
@@ -111,7 +111,7 @@ class GroblePaymentEventService(
             order.reversalShortfall = order.creditAmount - reversed
             order.status = CreditOrderStatus.REFUNDED
             order.refundedAt = clock.instant()
-            analytics.paymentRefundSucceeded(order.id, order.userId, order.productId, order.reversalShortfall)
+            analytics.paymentRefundSucceeded(order.id, order.userId, order.provider.name, order.productId, order.reversalShortfall)
             return "refunded"
         } finally {
             refundMarks.delete(mark)

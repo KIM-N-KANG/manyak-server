@@ -62,4 +62,12 @@ class CreditOrder(
 
     @Column(name = "refunded_at")
     var refundedAt: Instant? = null,
+
+    /** Google Play 구매 토큰 원문. 소비가 끝나거나 환불 상태가 되면 지운다. 로그와 응답에 넣지 않는다. */
+    @Column(name = "consume_token", length = 4096)
+    var consumeToken: String? = null,
+
+    /** 마지막으로 본 App Store 환불(거래의 취소 시각)이나 환불 번복(알림의 서명 시각)의 기준 시각. 이하인 알림은 무시한다. */
+    @Column(name = "provider_event_at")
+    var providerEventAt: Instant? = null,
 )

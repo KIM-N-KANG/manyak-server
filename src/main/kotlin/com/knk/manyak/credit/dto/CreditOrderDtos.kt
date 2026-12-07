@@ -38,3 +38,40 @@ data class CreditOrderResponse(
     val createdAt: Instant,
     val completedAt: Instant?,
 )
+
+data class GooglePlayPurchaseRequest(
+    @field:NotBlank
+    @field:Size(max = 32)
+    val productId: String,
+    @field:NotBlank
+    @field:Size(max = 4096)
+    @Schema(description = "Google Play가 구매에 발급한 구매 토큰")
+    val purchaseToken: String,
+) {
+    // 구매 토큰을 로그에 남기지 않는다.
+    override fun toString() = "GooglePlayPurchaseRequest(productId=$productId)"
+}
+
+data class GooglePlayPurchaseResponse(
+    @Schema(description = "주문 공개 식별자(UUID)")
+    val orderId: UUID,
+    @Schema(description = "응답 시점의 잔액. 처음 적립한 요청은 적립 뒤 잔액")
+    val balance: Long,
+)
+
+data class AppStorePurchaseRequest(
+    @field:NotBlank
+    @field:Size(max = 16384)
+    @Schema(description = "StoreKit이 돌려준 서명된 거래(JWS 문자열)")
+    val signedTransaction: String,
+) {
+    // 서명된 거래를 로그에 남기지 않는다.
+    override fun toString() = "AppStorePurchaseRequest"
+}
+
+data class AppStorePurchaseResponse(
+    @Schema(description = "주문 공개 식별자(UUID)")
+    val orderId: UUID,
+    @Schema(description = "응답 시점의 잔액. 처음 적립한 요청은 적립 뒤 잔액")
+    val balance: Long,
+)

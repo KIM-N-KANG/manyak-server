@@ -20,7 +20,8 @@ import java.time.Instant
  * - provider 검증기 맵을 통째로 대체해 외부 IO(JWK Set 조회) 없이 로그인 경로만 검증한다.
  *   "invalid" 토큰은 401, 그 외에는 토큰 문자열을 그대로 sub로 삼는다(테스트가 sub를 직접 지정할 수 있다).
  * - 발급 시각(`issuedAt`)은 기본이 "방금"이다. 계정 연동의 재인증 신선도 검사를 red로 만들려면
- *   `stale:{sub}` 접두를 쓰면 오래전에 발급된 토큰이 된다(KNK-739).
+ *   `stale:{sub}` 접두를 쓰면 오래전에 발급된 토큰이 된다(KNK-739). `noemail:{sub}`는 이메일 없는 증명이다.
+ * - Apple의 `nonce` 대조는 하지 않는다(검증기 단위 테스트가 본다).
  * - refresh 저장은 Redis 인프라 없이 돌도록 [InMemoryRefreshTokenStore]로 대체한다.
  */
 @TestConfiguration
@@ -34,9 +35,10 @@ class FakeSocialLoginConfig {
                 throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 ID 토큰입니다.")
             }
             val stale = idToken.startsWith(STALE_PREFIX)
+            val noEmail = idToken.startsWith(NO_EMAIL_PREFIX)
             SocialUserInfo(
-                providerUserId = idToken.removePrefix(STALE_PREFIX),
-                email = "user@example.com",
+                providerUserId = idToken.removePrefix(STALE_PREFIX).removePrefix(NO_EMAIL_PREFIX),
+                email = if (noEmail) null else "user@example.com",
                 name = SOCIAL_DISPLAY_NAME,
                 picture = "https://example.com/p.png",
                 issuedAt = if (stale) Instant.now().minus(Duration.ofHours(1)) else Instant.now(),
@@ -45,6 +47,7 @@ class FakeSocialLoginConfig {
         return mapOf(
             SocialProvider.GOOGLE to verifier,
             SocialProvider.KAKAO to verifier,
+            SocialProvider.APPLE to verifier,
         )
     }
 
@@ -58,5 +61,8 @@ class FakeSocialLoginConfig {
 
         /** 이 접두가 붙은 토큰은 오래전에 발급된 것으로 취급한다(재인증 신선도 검사용). */
         const val STALE_PREFIX = "stale:"
+
+        /** 이 접두가 붙은 토큰은 이메일 없이 온다(Apple 재로그인처럼). */
+        const val NO_EMAIL_PREFIX = "noemail:"
     }
 }

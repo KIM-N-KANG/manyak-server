@@ -35,6 +35,7 @@ class ServerAnalyticsLoginContractTest {
         val expected = mapOf(
             SocialProvider.GOOGLE to ("server_login_googleLogin_processed_succeeded" to "server_login_googleLogin_processed_failed"),
             SocialProvider.KAKAO to ("server_login_kakaoLogin_processed_succeeded" to "server_login_kakaoLogin_processed_failed"),
+            SocialProvider.APPLE to ("server_login_appleLogin_processed_succeeded" to "server_login_appleLogin_processed_failed"),
         )
         for (provider in SocialProvider.entries) {
             publisher.events.clear()

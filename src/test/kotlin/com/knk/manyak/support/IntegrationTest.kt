@@ -15,8 +15,15 @@ import com.knk.manyak.chat.service.ChatGenerationEvents
 import com.knk.manyak.chat.service.ChatGenerationReceivers
 import com.knk.manyak.chat.service.ChatGenerationStore
 import com.knk.manyak.chat.service.ChatRealtimeImageService
+import com.knk.manyak.credit.appstore.AppStoreServerApiClient
+import com.knk.manyak.credit.appstore.AppStoreTestRootConfig
+import com.knk.manyak.credit.google.GooglePlayClient
+import com.knk.manyak.credit.google.GooglePlayRtdnTestKeyConfig
+import com.knk.manyak.credit.google.GooglePlayRtdnTestKeys
+import com.knk.manyak.credit.repository.CreditOrderRepository
 import com.knk.manyak.credit.repository.CreditPolicyRepository
 import com.knk.manyak.credit.repository.CreditWalletRepository
+import com.knk.manyak.credit.service.CreditWalletService
 import com.knk.manyak.credit.support.H2CreditAdminLocksConfig
 import com.knk.manyak.global.observability.StructuredLogger
 import com.knk.manyak.global.observability.aicall.AiCallRecorder
@@ -38,6 +45,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import java.util.concurrent.Executor
 
@@ -70,6 +78,19 @@ import java.util.concurrent.Executor
         "manyak.official-user-public-id=${IntegrationTest.OFFICIAL_USER_PUBLIC_ID}",
         "manyak.internal.shared-secret=${IntegrationTest.INTERNAL_SHARED_SECRET}",
         "manyak.payment.groble.webhook-secret=${IntegrationTest.GROBLE_WEBHOOK_SECRET}",
+        // Google Play 결제를 켠다. 실제 호출은 아래 GooglePlayClient 목이 막으므로 키는 형식 없는 더미 값이다.
+        "manyak.payment.google-play.service-account-json=test-only-service-account",
+        "manyak.payment.google-play.package-name=${IntegrationTest.GOOGLE_PLAY_PACKAGE_NAME}",
+        // 실시간 알림을 켠다. 검증기는 GooglePlayRtdnTestKeyConfig가 테스트 키를 신뢰하는 것으로 바꾼다.
+        "manyak.payment.google-play.rtdn.audience=${GooglePlayRtdnTestKeys.AUDIENCE}",
+        "manyak.payment.google-play.rtdn.service-account-email=${GooglePlayRtdnTestKeys.SERVICE_ACCOUNT}",
+        // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
+        "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
+        "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
+        // 알림 이력 대사를 켠다. 실제 호출은 아래 AppStoreServerApiClient 목이 막으므로 키는 형식 없는 더미 값이다.
+        "manyak.payment.app-store.api.key-id=TESTKEY123",
+        "manyak.payment.app-store.api.issuer-id=test-only-issuer",
+        "manyak.payment.app-store.api.private-key=test-only-private-key",
         // 환경변수(MANYAK_SLACK_FEEDBACK_WEBHOOK_URL·MANYAK_GOOGLE_FORM_FEEDBACK_ID)가 export돼 있어도 외부 발송을 막는다.
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
@@ -85,6 +106,8 @@ import java.util.concurrent.Executor
     MigrationIndexEventTestConfig::class,
     SubmissionApprovalTestSupport::class,
     NoResponseRetryRestTestClientConfig::class,
+    AppStoreTestRootConfig::class,
+    GooglePlayRtdnTestKeyConfig::class,
 )
 @MockitoSpyBean(
     types = [
@@ -96,6 +119,8 @@ import java.util.concurrent.Executor
         AdminAuditLogRepository::class,
         CreditPolicyRepository::class,
         CreditWalletRepository::class,
+        CreditWalletService::class,
+        CreditOrderRepository::class,
         PushCampaignRepository::class,
         PushTargetRepository::class,
         UserNotificationStore::class,
@@ -117,16 +142,27 @@ import java.util.concurrent.Executor
         ChatGenerationDeadlines::class,
         ChatCompactSettings::class,
         AiCallRecorder::class,
+        com.knk.manyak.auth.social.AppleTokenRevoker::class,
+        com.knk.manyak.auth.social.AppleRefreshTokenStorer::class,
+        com.knk.manyak.credit.appstore.AppStoreSignatureVerifier::class,
     ],
 )
+// Google Play Developer API는 테스트에서 절대 호출하지 않는다. 목이 실제 빈 정의를 대체해 서비스 계정 키도 읽지 않는다.
+@MockitoBean(types = [GooglePlayClient::class])
+// App Store Server API도 호출하지 않는다. 목이 실제 빈 정의를 대체해 인앱 구매 키도 읽지 않는다.
+@MockitoBean(types = [AppStoreServerApiClient::class])
 @MockitoSpyBean(name = "capturingAnalyticsEventPublisher", types = [AnalyticsEventPublisher::class])
 @MockitoSpyBean(name = "storyModerationExecutor", types = [Executor::class])
 @MockitoSpyBean(name = "pushExecutor", types = [Executor::class])
+@MockitoSpyBean(name = "appleRevocationExecutor", types = [Executor::class])
 @MockitoSpyBean(name = "chatSseExecutor", types = [Executor::class])
 abstract class IntegrationTest {
     companion object {
         const val OFFICIAL_USER_PUBLIC_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         const val INTERNAL_SHARED_SECRET = "internal-push-test-secret"
         const val GROBLE_WEBHOOK_SECRET = "test-only-groble-secret"
+        const val GOOGLE_PLAY_PACKAGE_NAME = "app.manyak.test"
+        const val APP_STORE_BUNDLE_ID = "app.manyak.test.ios"
+        const val APP_STORE_APP_APPLE_ID = "1234567890"
     }
 }

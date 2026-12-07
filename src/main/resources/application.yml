@@ -265,6 +265,18 @@ manyak:
       # 운영에는 단일 카카오 앱의 키 1개만 넣는다: 카카오 sub는 앱별(pairwise)이라 여러 앱 키를 함께 허용하면
       # 앱 안에서만 유일한 sub가 앱 간에 충돌해 다른 사람이 같은 계정으로 오귀속될 수 있다(스펙 §4-5).
       client-ids: ${MANYAK_KAKAO_CLIENT_IDS:}
+    apple:
+      # 허용할 Apple client ID 목록(지금은 앱 번들 ID 하나, KNK-2363). 미주입 시 빈 목록이라 Apple 토큰을 전부 거부한다.
+      # 첫 값을 탈퇴 때 Apple 토큰 교환과 철회의 client ID로 쓴다.
+      client-ids: ${MANYAK_APPLE_CLIENT_IDS:}
+      # 클라이언트 비밀 JWT 서명용 팀 ID, 키 ID, .p8 개인 키. 하나라도 비면 탈퇴 때 철회를 건너뛰고 WARN을 남긴다(로그인은 무관).
+      # 개인 키는 머리줄과 꼬리줄, 줄바꿈, \n 표기가 있어도 없어도 된다. 값은 호스트 비밀값 파일에만 둔다.
+      team-id: ${MANYAK_APPLE_TEAM_ID:}
+      key-id: ${MANYAK_APPLE_KEY_ID:}
+      private-key: ${MANYAK_APPLE_PRIVATE_KEY:}
+      # Apple 갱신 토큰 암호화 키(base64 32바이트, AES-256-GCM, KNK-2363). 비면 로그인 때 토큰을 저장하지 않고
+      # 탈퇴 때는 요청의 코드로만 철회한다. 형식이 틀리면 기동 실패. 바꾸면 기존 암호문을 읽지 못해 탈퇴 때 코드 경로로 넘어간다.
+      token-encryption-key: ${MANYAK_APPLE_TOKEN_ENCRYPTION_KEY:}
     link:
       # 계정 연동(KNK-739) 재인증 ID 토큰의 발급 시각(iat) 허용 범위. 이보다 오래된 토큰은 거부한다.
       # 최초 로그인 때 받아 보관해 둔 ID 토큰 재제출을 막는 장치라, 늘릴수록 공용 기기 보호가 약해진다.
@@ -311,42 +323,79 @@ manyak:
   cors:
     allowed-origins: ${MANYAK_CORS_ALLOWED_ORIGINS}
   payment:
+    app-store:
+      # 번들 ID가 비면 App Store 구매 적립과 서버 알림이 503이다. 앱 Apple ID는 운영 환경 서버 알림의 appAppleId와 대조하며
+      # dev 외 프로파일에서 비면 서버 알림만 503이다(KNK-2362). Sandbox 허용은 설정이 아니라 dev 프로파일로만 정한다.
+      bundle-id: ${MANYAK_APP_STORE_BUNDLE_ID:}
+      app-apple-id: ${MANYAK_APP_STORE_APP_APPLE_ID:}
+      # 인앱 구매 키(KNK-2368). 셋과 번들 ID가 모두 있어야 알림 이력 대사가 실행된다. 개인 키는 PEM 원문이고 형식이 잘못되면 기동에 실패한다.
+      # App Store Server API 주소는 설정이 아니라 프로파일로 정한다(dev는 Sandbox).
+      api:
+        key-id: ${MANYAK_APP_STORE_API_KEY_ID:}
+        issuer-id: ${MANYAK_APP_STORE_API_ISSUER_ID:}
+        private-key: ${MANYAK_APP_STORE_API_PRIVATE_KEY:}
+      # 알림 이력 대사의 주기와 조회 구간은 설정 파일 고정값이다. Sandbox 알림 제공 기간(30일)에 맞춰 Google Play와 같은 29일이다.
+      notification-history:
+        fixed-delay: 1h
+        lookback: 29d
+    google-play:
+      # 둘 중 하나라도 비면 Google Play 구매 적립은 503이고 무효 구매 대사는 실행하지 않는다(KNK-2351).
+      service-account-json: ${MANYAK_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:}
+      package-name: ${MANYAK_GOOGLE_PLAY_PACKAGE_NAME:}
+      # 무효 구매 대사의 주기와 조회 구간은 설정 파일 고정값이다. Google Play는 무효 구매를 30일 동안 제공하지만
+      # 시작 시각이 정확히 30일 전인 조회를 400으로 거절하므로 29일로 둔다(30일 미만만 허용, KNK-2365).
+      # 라이선스 테스트 구매 허용은 설정이 아니라 dev 프로파일로만 정한다.
+      voided-reconcile:
+        fixed-delay: 1h
+        lookback: 29d
+      # 실시간 개발자 알림의 Pub/Sub 푸시 구독. 결제 설정과 둘 다 있어야 /webhooks/google-play가 처리하고, 하나라도 비면 503이다.
+      # 대상은 환경의 푸시 주소, 서비스 계정은 구독이 OIDC 토큰을 서명하는 계정이다(KNK-2367).
+      rtdn:
+        audience: ${MANYAK_GOOGLE_PLAY_RTDN_AUDIENCE:}
+        service-account-email: ${MANYAK_GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT_EMAIL:}
     groble:
       # 미설정 기동은 허용하되 주문 생성은 링크·시크릿 중 하나라도 비어 있으면 503이다.
       webhook-secret: ${MANYAK_GROBLE_WEBHOOK_SECRET:}
       # 상품별 그로블 결제창(단일 판매자 계정이라 환경 공통). 주문 생성은 웹훅 시크릿 설정도 필요하다.
-      # 표기는 크랙 방식(기본 수량 = 가격, 보너스는 덤).
+      # 표기는 크랙 방식(기본 수량 = 가격, 보너스는 덤). 앱 가격은 Google Play와 App Store 공통이며 웹 가격의 1.4배를 100원 단위로 반올림한다(결정 24).
+      # 다만 if_100000은 App Store 원화 가격 단계에 123,200원이 없어 123,000원이다.
       # 2026-09-11 최종안(KNK-1270). 결제창은 그로블 MCP로 관리한다(가격은 판매 이력 없을 때만 제자리 수정 가능).
       products:
         - id: if_2000
           base: 2000
           bonus: 0
           web-price-krw: 2000
+          app-price-krw: 2800
           payment-url: "https://www.groble.im/payment/iwhU85"
         - id: if_5000
           base: 4800
           bonus: 200
           web-price-krw: 4800
+          app-price-krw: 6700
           payment-url: "https://www.groble.im/payment/nSGNPJ"
         - id: if_10000
           base: 9400
           bonus: 600
           web-price-krw: 9400
+          app-price-krw: 13200
           payment-url: "https://www.groble.im/payment/pt2z39"
         - id: if_30000
           base: 27500
           bonus: 2500
           web-price-krw: 27500
+          app-price-krw: 38500
           payment-url: "https://www.groble.im/payment/AvtY6y"
         - id: if_50000
           base: 45000
           bonus: 5000
           web-price-krw: 45000
+          app-price-krw: 63000
           payment-url: "https://www.groble.im/payment/dRw9sY"
         - id: if_100000
           base: 88000
           bonus: 12000
           web-price-krw: 88000
+          app-price-krw: 123000
           payment-url: "https://www.groble.im/payment/mBWhrA"
   credit:
     # 적립·소모 정책값의 **기본값**(스펙 §4-3-7, 2026-09-11 재확정 · KNK-1270). 여기 값은 CreditPolicyService가

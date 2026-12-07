@@ -15,6 +15,9 @@ data class SocialReauthRequest(
         description = "재인증용 ID 토큰. 방금 발급받은 토큰이어야 한다(오래된 토큰은 거부 — 공용 기기 보호).",
     )
     val idToken: String,
+
+    @field:Schema(description = "원문 nonce. APPLE만 필수이며 소셜 인증의 nonce와 같은 규칙이다.", nullable = true)
+    val nonce: String? = null,
 )
 
 @Schema(description = "재인증 결과로 발급된 일회용 링크 코드")
@@ -33,4 +36,14 @@ data class AccountLinkRequest(
     @field:NotBlank
     @field:Schema(description = "연동할 provider가 발급한 OIDC ID 토큰(JWT).")
     val idToken: String,
-)
+
+    @field:Schema(description = "원문 nonce. apple만 필수이며 소셜 인증의 nonce와 같은 규칙이다.", nullable = true)
+    val nonce: String? = null,
+
+    @field:Schema(description = "Apple 로그인 응답의 authorizationCode(선택). 소셜 인증의 authorizationCode와 같은 규칙이다.", nullable = true)
+    val authorizationCode: String? = null,
+) {
+    // 증명과 코드가 로그나 예외 메시지에 찍히지 않게 data class 기본 toString을 덮는다.
+    override fun toString(): String = "AccountLinkRequest(idToken=***, nonce=${nonce?.let { "***" }}, " +
+        "authorizationCode=${authorizationCode?.let { "***" }})"
+}
