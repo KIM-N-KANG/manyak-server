@@ -243,6 +243,26 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(transactions.count()).isZero()
     }
 
+    @Test fun `Sandbox 주문과 같은 거래 ID의 Production 환불과 환불 번복 알림은 무시하고 주문, 원장, 잔액을 그대로 둔다`(output: CapturedOutput) {
+        val reviewer = sandboxReviewer()
+        val tx = sandbox(reviewer)
+        purchase(reviewer, sign(tx))
+        val production = tx + ("environment" to "Production")
+        val refundedAt = Instant.now()
+
+        notify(notification("REFUND", production + ("revocationDate" to refundedAt.toEpochMilli())))
+        notify(notification("REFUND_REVERSED", production, signedAt = refundedAt.plusSeconds(60)))
+
+        val order = orders.findAll().single()
+        assertThat(order.sandbox).isTrue()
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(order.providerEventAt).isNull()
+        assertThat(transactions.count()).isEqualTo(1)
+        assertThat(walletService.balanceOf(reviewer.id)).isEqualTo(5000)
+        assertThat(output).contains("App Store 서버 알림 무시: 주문과 거래의 환경이 다릅니다.")
+        assertThat(output).doesNotContain(tx["transactionId"] as String)
+    }
+
     @Test fun `허용 회원이 같은 Sandbox 거래를 다시 보내면 같은 주문으로 응답하고 한 번만 적립한다`() {
         val reviewer = sandboxReviewer()
         val signed = sign(sandbox(reviewer))
