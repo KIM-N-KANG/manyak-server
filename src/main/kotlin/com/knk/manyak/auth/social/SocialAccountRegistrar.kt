@@ -8,6 +8,9 @@ import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.repository.SocialAccountRepository
 import com.knk.manyak.auth.repository.UserRepository
+import com.knk.manyak.auth.alert.AccountCreated
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
@@ -31,6 +34,8 @@ class SocialAccountRegistrar(
     private val uniqueNicknameIssuer: UniqueNicknameIssuer,
     private val profileImagePresetService: ProfileImagePresetService,
     private val consentService: UserConsentService,
+    private val events: ApplicationEventPublisher,
+    private val requestContexts: OpsRequestContextResolver,
 ) {
 
     /**
@@ -216,6 +221,8 @@ class SocialAccountRegistrar(
                 social.deletedAt = null
             }
         }
+        // 가입 Slack 알림(ACCOUNT 5-4-7). 이 트랜잭션이 커밋된 뒤 보낸다. 요청 값은 비동기 리스너가 읽지 못해 여기서 담는다.
+        events.publishEvent(AccountCreated(user.publicId, user.nickname, provider, tombstone != null, requestContexts.current()))
         return user
     }
 

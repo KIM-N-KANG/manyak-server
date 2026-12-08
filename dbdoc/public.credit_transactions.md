@@ -107,6 +107,10 @@ erDiagram
   varchar_4096_ consume_token
   timestamp_with_time_zone provider_event_at
   boolean sandbox
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.credit_admin_adjustments" {
   bigint id

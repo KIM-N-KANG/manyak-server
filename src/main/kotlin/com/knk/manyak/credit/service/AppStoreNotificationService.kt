@@ -1,5 +1,6 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.alert.PaymentAlerts
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.credit.appstore.AppStoreSignatureVerifier
@@ -96,16 +97,17 @@ class AppStoreNotificationService(
             logger.info("App Store 서버 알림 무시: 주문과 거래의 환경이 다릅니다. type={}, orderId={}, orderSandbox={}", type, order.publicId, order.sandbox)
             return "ignored"
         }
+        val country = PaymentAlerts.appStoreCountry(transaction.storefront)
         return when (type) {
             CONSUMPTION_REQUEST -> recordConsumptionRequest(notification, order)
             ONE_TIME_CHARGE -> if (order != null) "duplicate" else create(type, transaction, checkRevocation = true) { userId, product ->
-                orderTransactions.complete(userId, product, transaction.transactionId, sandbox = transaction.sandbox)
+                orderTransactions.complete(userId, product, transaction.transactionId, sandbox = transaction.sandbox, country = country)
                 "completed"
             }
             REFUND -> {
                 val revokedAt = transaction.revocationDate ?: return ignored(type, "취소 시각 없음")
                 if (order != null) {
-                    outcome(type, orderTransactions.refund(order, revokedAt))
+                    outcome(type, orderTransactions.refund(order, revokedAt, country))
                 } else {
                     create(type, transaction, checkRevocation = false) { userId, product ->
                         orderTransactions.markRefunded(userId, product, transaction.transactionId, revokedAt, sandbox = transaction.sandbox)
@@ -116,11 +118,13 @@ class AppStoreNotificationService(
             else -> { // REFUND_REVERSED
                 val signedAt = Instant.ofEpochMilli(notification.path("signedDate").longValue())
                 if (order != null) {
-                    outcome(type, orderTransactions.reinstate(order, signedAt))
+                    outcome(type, orderTransactions.reinstate(order, signedAt, country))
                 } else {
                     // 결제가 유효한 거래다. 기준 시각을 남겨 그 전의 환불 알림이 뒤에 와도 회수하지 않는다.
                     create(type, transaction, checkRevocation = false) { userId, product ->
-                        orderTransactions.complete(userId, product, transaction.transactionId, eventAt = signedAt, sandbox = transaction.sandbox)
+                        orderTransactions.complete(
+                            userId, product, transaction.transactionId, eventAt = signedAt, sandbox = transaction.sandbox, country = country,
+                        )
                         "completed"
                     }
                 }

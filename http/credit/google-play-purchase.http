@@ -1,4 +1,6 @@
 # KNK-2351 Google Play 구매 적립 수동 검증 (PAYMENT 4-2-11)
+# KNK-2393 Slack 알림: 결제 웹훅이 있으면 적립은 `💳 결제`를 한 번 보내고 3줄 국가는 구매 조회의 regionCode다.
+# 이 요청의 플랫폼, 국가, 언어, 버전은 주문에 저장되고 무효 구매 회수의 `↩️ 환불` 알림도 그 값을 쓴다.
 # 준비: PostgreSQL·Redis 기동 후 ./gradlew bootRun. accessToken은 로그인 응답에서 직접 입력한다.
 # MANYAK_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON과 MANYAK_GOOGLE_PLAY_PACKAGE_NAME이 모두 있어야 한다. 하나라도 비면 503이다.
 # 비어 있지 않은 서비스 계정 JSON이 잘못되면 기동에 실패한다. 실제 키와 구매 토큰은 커밋하지 않는다.

@@ -1,5 +1,6 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.alert.PaymentAlerts
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.credit.config.GooglePlayPaymentProperties
 import com.knk.manyak.credit.config.GroblePaymentProperties
@@ -106,7 +107,7 @@ class GooglePlayNotificationService(
         if (googlePlayRejection(purchase, product.id, account, allowTestPurchases) != null) return ignored("구매 판정 불일치", messageId)
         val userId = accounts.userIdOfGooglePlayAccount(account) ?: return ignored("회원을 정할 수 없는 구매", messageId)
         val order = try {
-            orderTransactions.complete(userId, product, reference, token).first
+            orderTransactions.complete(userId, product, reference, token, country = PaymentAlerts.googlePlayCountry(purchase.regionCode)).first
         } catch (exception: DataIntegrityViolationException) {
             // 같은 토큰의 앱 요청이 먼저 주문을 만들었으면 롤백됐고 적립은 그쪽이 했다. 그 주문이 없으면 다른 제약 위반이라
             // 다시 던져 500으로 Pub/Sub의 재전송을 받는다(GooglePlayPurchaseService.credit과 같다).

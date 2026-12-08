@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.controller
 
+import com.knk.manyak.support.OpsSlackCaptureConfig
+import com.knk.manyak.support.SlackCapture
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.jwt.JwtTokenProvider
@@ -82,7 +84,69 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var reconciler: GooglePlayVoidedPurchaseReconciler
     @Autowired private lateinit var structuredLogger: StructuredLogger
 
-    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
+    @Autowired private lateinit var slack: SlackCapture
+
+    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear(); slack.reset() }
+
+    // --- Slack 알림(PAYMENT 5-5-11) ---
+
+    @Test fun `구매 적립은 요청 값을 주문에 저장하고 커밋 뒤 regionCode를 결제 국가로 한 결제 알림을 한 번 보낸다`() {
+        val user = user()
+        stub(user, "token-slack", purchased(googlePlayAccountId(user.publicId), regionCode = "JP"))
+
+        purchase(user, "token-slack", headers = APP_HEADERS)
+        purchase(user, "token-slack", headers = APP_HEADERS)
+
+        val order = orders.findAll().single()
+        assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
+            .containsExactly("android", OpsSlackCaptureConfig.TEST_COUNTRY, "ko", "1.9.2")
+        assertThat(slack.await("payment").single()).isEqualTo(
+            "💳 결제\n구매 회원 | 4,800 이프 +200 보너스 | ₩6,700\n" +
+                "Android | JP | ko | 1.9.2 | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
+        )
+        assertThat(slack.quietly("payment")).hasSize(1)
+    }
+
+    @Test fun `무효 구매 대사의 회수는 저장한 요청 값으로 환불 알림을 한 번 보내고 재조회는 보내지 않는다`() {
+        val user = user()
+        stub(user, "token-slack-voided")
+        purchase(user, "token-slack-voided", headers = APP_HEADERS)
+        slack.await("payment")
+        voided("token-slack-voided")
+
+        reconciler.run()
+        reconciler.run()
+
+        val order = orders.findAll().single()
+        val texts = slack.await("payment", 2)
+        assertThat(slack.quietly("payment")).hasSize(2)
+        assertThat(texts.last()).isEqualTo(
+            "↩️ 환불\n구매 회원 | 5,000 이프 회수 | ₩6,700\n" +
+                "Android | ${OpsSlackCaptureConfig.TEST_COUNTRY} | ko | 1.9.2 | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
+        )
+    }
+
+    @Test fun `Slack 전송이 실패해도 적립은 커밋된 그대로이고 WARN을 남긴다`(output: CapturedOutput) {
+        val user = user()
+        stub(user, "token-slack-fail")
+        slack.failure = IllegalStateException("Slack 5xx")
+
+        assertThat(purchase(user, "token-slack-fail")["balance"]).isEqualTo(5000)
+
+        slack.await("payment")
+        assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.COMPLETED)
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5))
+            .until { output.out.contains("결제 Slack 알림 발송에 실패했습니다.") }
+    }
+
+    @Test fun `본문에 이메일, 회원 공개 식별자, IP 주소가 없다`() {
+        val user = user()
+        stub(user, "token-slack-privacy")
+        purchase(user, "token-slack-privacy", headers = APP_HEADERS)
+
+        assertThat(slack.await("payment").single()).doesNotContain(user.publicId.toString()).doesNotContain(OpsSlackCaptureConfig.TEST_ADDRESS)
+            .doesNotContain("@")
+    }
 
     // --- 구매 적립 ---
 
@@ -573,10 +637,10 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
 
     private fun purchased(
         account: String?, state: Int = 0, productId: String? = "if_5000", quantity: Int? = 1,
-        purchaseType: Int? = null, consumptionState: Int? = 0,
+        purchaseType: Int? = null, consumptionState: Int? = 0, regionCode: String? = null,
     ) = GooglePlayProductPurchase(
         purchaseState = state, consumptionState = consumptionState, productId = productId, quantity = quantity,
-        purchaseType = purchaseType, obfuscatedExternalAccountId = account,
+        purchaseType = purchaseType, obfuscatedExternalAccountId = account, regionCode = regionCode,
     )
 
     private fun stub(user: User, token: String, result: GooglePlayProductPurchase = purchased(googlePlayAccountId(user.publicId))) {
@@ -587,8 +651,9 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         `when`(google.listVoidedPurchases(eqv(PACKAGE), anyLong())).thenReturn(listOf(GooglePlayVoidedPurchase(token, null)))
     }
 
-    private fun purchase(user: User, token: String, productId: String = "if_5000"): Map<String, Any?> =
-        client.post().uri(PATH).header("Authorization", bearer(user)).contentType(MediaType.APPLICATION_JSON)
+    private fun purchase(user: User, token: String, productId: String = "if_5000", headers: Map<String, String> = emptyMap()): Map<String, Any?> =
+        client.post().uri(PATH).header("Authorization", bearer(user)).headers { h -> headers.forEach(h::add) }
+            .contentType(MediaType.APPLICATION_JSON)
             .body(mapOf("productId" to productId, "purchaseToken" to token))
             .exchange().expectStatus().isOk.expectBody(Map::class.java).returnResult().responseBody!!
             .let { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) }
@@ -662,3 +727,9 @@ internal fun sentryEvents(block: () -> Unit): List<SentryEvent> {
     try { block() } finally { Sentry.close() }
     return captured
 }
+
+/** 앱 구매 적립 요청의 헤더. 국가는 국가 DB의 테스트 주소로 정한다. */
+private val APP_HEADERS = mapOf(
+    "X-Manyak-Platform" to "android", "X-Manyak-App-Version" to "1.9.2", "Accept-Language" to "ko-KR,en;q=0.8",
+    "X-Forwarded-For" to OpsSlackCaptureConfig.TEST_ADDRESS,
+)

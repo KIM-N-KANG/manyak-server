@@ -1,0 +1,8 @@
+IP Geolocation by DB-IP (https://db-ip.com)
+
+이 폴더의 dbip-country-lite.mmdb는 DB-IP의 IP to Country Lite 데이터베이스이며
+Creative Commons Attribution 4.0 International License(CC BY 4.0)를 따릅니다.
+https://creativecommons.org/licenses/by/4.0/
+
+마냑 서버는 이 파일을 운영 Slack 알림에 표시할 요청 국가를 정하는 데에만 씁니다.
+이미지 빌드 때 그 달의 파일을 받으며 내용은 바꾸지 않습니다.

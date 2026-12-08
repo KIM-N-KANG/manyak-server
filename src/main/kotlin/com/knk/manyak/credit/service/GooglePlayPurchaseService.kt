@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.alert.PaymentAlerts
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import com.knk.manyak.auth.security.SuspensionGuard
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.credit.config.GooglePlayPaymentProperties
@@ -36,6 +38,7 @@ class GooglePlayPurchaseService(
     private val accounts: AccountQueryService,
     private val suspensionGuard: SuspensionGuard,
     private val meters: MeterRegistry,
+    private val requestContexts: OpsRequestContextResolver,
     environment: Environment,
 ) {
     private val allowTestPurchases = allowsGooglePlayTestPurchases(environment)
@@ -101,7 +104,10 @@ class GooglePlayPurchaseService(
         val account = googlePlayAccountId(accounts.requirePublicIdOf(userId))
         googlePlayRejection(purchase, productId, account, allowTestPurchases)?.let { throw GooglePlayRejectedException(it) }
         return try {
-            orderTransactions.complete(userId, product, reference, token).also { count("completed") }
+            orderTransactions.complete(
+                userId, product, reference, token,
+                country = PaymentAlerts.googlePlayCountry(purchase.regionCode), request = requestContexts.current(),
+            ).also { count("completed") }
         } catch (exception: DataIntegrityViolationException) {
             // 같은 토큰의 동시 요청에서 진 쪽이다. 롤백된 뒤 이긴 쪽 주문을 재요청처럼 응답한다.
             existing(userId, productId, reference) ?: throw exception

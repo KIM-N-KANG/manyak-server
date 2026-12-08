@@ -103,6 +103,12 @@ import java.util.concurrent.Executor
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
         "manyak.slack.feedback-webhook-url=",
+        // 운영 Slack 알림을 켠다. 본문은 OpsSlackCaptureConfig의 가짜가 모으고 실제로 보내지 않는다.
+        "manyak.slack.payment-webhook-url=${SlackCapture.HOOK_BASE}payment",
+        "manyak.slack.signup-webhook-url=${SlackCapture.HOOK_BASE}signup",
+        "manyak.slack.report-webhook-url=${SlackCapture.HOOK_BASE}report",
+        "manyak.slack.moderation-webhook-url=${SlackCapture.HOOK_BASE}moderation",
+        "manyak.admin.web-base-url=https://admin.test",
         "manyak.google-form.feedback.form-id=",
     ],
 )
@@ -116,6 +122,7 @@ import java.util.concurrent.Executor
     NoResponseRetryRestTestClientConfig::class,
     AppStoreTestRootConfig::class,
     GooglePlayRtdnTestKeyConfig::class,
+    OpsSlackCaptureConfig::class,
 )
 @MockitoSpyBean(
     types = [

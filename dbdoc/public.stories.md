@@ -244,6 +244,10 @@ erDiagram
   timestamp_with_time_zone next_attempt_at
   timestamp_with_time_zone held_at
   text hold_reason
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.home_section_stories" {
   bigint section_id FK

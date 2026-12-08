@@ -101,6 +101,8 @@ springdoc:
 
 manyak:
   admin:
+    # 운영 Slack 알림의 관리자 링크 기준 주소(platform 2-2).
+    web-base-url: ${MANYAK_ADMIN_WEB_BASE_URL:https://admin.manyak.app}
     push-opens:
       measured-from: ${MANYAK_ADMIN_PUSH_OPENS_MEASURED_FROM:}
       app-measured-from: ${MANYAK_ADMIN_PUSH_OPENS_APP_MEASURED_FROM:}
@@ -503,6 +505,9 @@ manyak:
     feedback-webhook-url: ${MANYAK_SLACK_FEEDBACK_WEBHOOK_URL:}
     # 스토리 신고 알림용 Incoming Webhook URL(피드백과 채널 분리 — 조치가 필요한 운영 이벤트). 미설정이면 건너뛴다.
     report-webhook-url: ${MANYAK_SLACK_REPORT_WEBHOOK_URL:}
+    # 결제, 환불, 환불 번복과 가입 알림(platform 2-2, PAYMENT 5-4-7, ACCOUNT 5-4-7). 비어 있으면 생략한다.
+    payment-webhook-url: ${MANYAK_SLACK_PAYMENT_WEBHOOK_URL:}
+    signup-webhook-url: ${MANYAK_SLACK_SIGNUP_WEBHOOK_URL:}
   google-form:
     # 구글 폼 formResponse 베이스 URL(교체 불필요, 테스트에서만 mock 으로 override).
     base-url: ${MANYAK_GOOGLE_FORM_BASE_URL:https://docs.google.com}

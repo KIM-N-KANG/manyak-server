@@ -1,5 +1,6 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.alert.PaymentAlerts
 import com.knk.manyak.credit.dto.CreditOrderProvider
 import com.knk.manyak.credit.dto.CreditOrderStatus
 import com.knk.manyak.credit.dto.CreditReason
@@ -22,6 +23,7 @@ class GroblePaymentEventService(
     private val wallets: CreditWalletService,
     private val refundMarks: GrobleRefundMarkRepository,
     private val analytics: ServerAnalytics,
+    private val alerts: PaymentAlerts,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     /** 모든 결제 경로에서 표식(merchantUid) → 주문 → 지갑 → 로트 순으로 잠근다. 주문 전이와 원장·잔액 갱신은 함께 커밋한다. */
@@ -84,6 +86,7 @@ class GroblePaymentEventService(
             order.providerRef = merchantUid
             order.creditTransactionId = transaction.id
             analytics.paymentPurchaseSucceeded(order.id, order.userId, order.provider.name, order.productId, order.priceKrw, order.creditAmount)
+            alerts.purchased(order, storeCountry = null)
             return "completed"
         } finally {
             if (consumed) refundMarks.delete(mark)
@@ -112,6 +115,7 @@ class GroblePaymentEventService(
             order.status = CreditOrderStatus.REFUNDED
             order.refundedAt = clock.instant()
             analytics.paymentRefundSucceeded(order.id, order.userId, order.provider.name, order.productId, order.reversalShortfall)
+            alerts.refunded(order, storeCountry = null)
             return "refunded"
         } finally {
             refundMarks.delete(mark)
