@@ -150,6 +150,19 @@ jobs:
         id: image-tags
         run: echo "tags=${GHCR_IMAGE}:${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
+      # 운영 updater가 배포 알림에 쓰는 버전(KNK-2377). main 머지 커밋 메시지의 PR 제목 "Release: vX.Y.Z" 또는
+      # "Hotfix: vX.Y.Z"에서 읽고, 없으면 빈 값이다(updater가 "버전 정보 없음"으로 다룬다). 메시지는 env로만 받는다.
+      - name: Resolve image version
+        id: image-version
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          VERSION=""
+          if [[ "$COMMIT_MESSAGE" =~ (Release|Hotfix):\ (v[0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            VERSION=${BASH_REMATCH[2]}
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build Docker image
         uses: docker/build-push-action@v6
         with:
@@ -158,6 +171,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
           tags: ${{ steps.image-tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.image-version.outputs.version }}
 
   # dev 푸시(GHCR 갱신) 후 → :dev 승격 + 헬스 스모크. dev 환경이 :dev를 자동으로 받아 교체한다 (KNK-829, KNK-2125)
   deploy-dev:

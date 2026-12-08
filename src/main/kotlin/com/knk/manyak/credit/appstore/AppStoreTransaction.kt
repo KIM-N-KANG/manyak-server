@@ -14,6 +14,9 @@ class AppStoreTransaction(
     val revocationDate: Instant?,
     val environment: String?,
 ) {
+    /** App Store Sandbox 거래. 이 거래로 만든 주문은 표식을 남기고 구매 이벤트를 보내지 않는다(3-2, 5-4-9). */
+    val sandbox: Boolean get() = environment.equals("Sandbox", ignoreCase = true)
+
     companion object {
         /** 거래 ID가 없거나 주문의 제공자 참조(255자)에 들지 않으면 null. */
         fun from(payload: JsonNode): AppStoreTransaction? {

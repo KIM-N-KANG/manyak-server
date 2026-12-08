@@ -79,6 +79,7 @@ GET /api/v1/admin/users/retention retention
 GET /api/v1/admin/users/session-lengths sessionLengths
 GET /api/v1/admin/users/sessions sessions
 GET /api/v1/admin/users/signups signups
+GET /api/v1/app-version-policies/{platform} getAppVersionPolicy
 GET /api/v1/auth/me me
 GET /api/v1/chats/models getModels
 GET /api/v1/chats/{chatId} getChatDetail

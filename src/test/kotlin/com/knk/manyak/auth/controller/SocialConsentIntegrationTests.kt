@@ -98,6 +98,33 @@ class SocialConsentIntegrationTests : ConsentGateIntegrationTest() {
         assertThat(count("user_consents")).isEqualTo(3)
     }
 
+    @Test fun `기존 회원 로그인은 연동의 빈 이메일만 채우고 기존 값과 끊긴 연동은 두지 않는다`() {
+        fun email(sub: String) = jdbc.queryForObject("SELECT email FROM social_accounts WHERE provider_user_id = ?", String::class.java, sub)
+        // 호환 로그인
+        token("noemail:compat")
+        assertThat(email("compat")).isNull()
+        token("compat")
+        assertThat(email("compat")).isEqualTo("user@example.com")
+        // 이미 있는 값은 덮지 않는다
+        jdbc.update("UPDATE social_accounts SET email = 'old@example.com' WHERE provider_user_id = 'compat'")
+        token("compat")
+        assertThat(email("compat")).isEqualTo("old@example.com")
+        // 동의 완료는 대기에 보관한 이메일을 쓴다(호환 로그인 가입은 동의가 없어 대기로 간다)
+        token("noemail:pending")
+        complete(start("pending")["consentToken"].asText()).expectStatus().isOk
+        assertThat(email("pending")).isEqualTo("user@example.com")
+        // 동의가 끝난 회원의 소셜 인증 완료
+        complete(start("noemail:done")["consentToken"].asText()).expectStatus().isOk
+        assertThat(email("done")).isNull()
+        assertThat(start("done")["status"].asText()).isEqualTo("COMPLETED")
+        assertThat(email("done")).isEqualTo("user@example.com")
+        // 끊긴 연동은 채우지 않는다
+        jdbc.update("UPDATE social_accounts SET email = NULL, deleted_at = CURRENT_TIMESTAMP WHERE provider_user_id = 'done'")
+        val tombstone = socials.findByProviderAndProviderUserId(SocialProvider.GOOGLE, "done")!!
+        assertThat(socials.fillEmailIfAbsent(tombstone.id, "user@example.com", java.time.Instant.now())).isZero()
+        assertThat(email("done")).isNull()
+    }
+
     @Test fun `버전 검증이 누락 검사보다 먼저이며 오류는 코드를 소비하지 않는다`() {
         val code = start()["consentToken"].asText()
         complete(code, """{"terms":"old"}""").expectStatus().isBadRequest.expectBody().jsonPath("$.code").isEqualTo("CONSENT_VERSION_MISMATCH")

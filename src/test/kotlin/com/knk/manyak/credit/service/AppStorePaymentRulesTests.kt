@@ -20,7 +20,7 @@ class AppStorePaymentRulesTests {
         appAccountToken = UUID.randomUUID().toString(), revocationDate = if (revoked) Instant.now() else null, environment = environment,
     )
 
-    @Test fun `Sandbox 거래는 개발 프로파일에서만 허용하고 환경은 대소문자를 구분하지 않는다`() {
+    @Test fun `Sandbox 거래는 허용 판정이 참일 때만 통과하고 개발 프로파일 판정은 속성으로 열 수 없으며 환경은 대소문자를 구분하지 않는다`() {
         assertThat(appStoreRejection(transaction("Sandbox"), "app.manyak.ios", products, allowSandbox = true, checkRevocation = true)).isNull()
         assertThat(appStoreRejection(transaction("Sandbox"), "app.manyak.ios", products, allowSandbox = false, checkRevocation = true))
             .isEqualTo(AppStoreRejection.ENVIRONMENT)
@@ -33,6 +33,20 @@ class AppStorePaymentRulesTests {
         // 환경 변수나 속성으로 열 수 없다(5-1-4).
         val prodWithOverride = MockEnvironment().withProperty("manyak.payment.app-store.allow-sandbox", "true").apply { setActiveProfiles("prod") }
         assertThat(allowsAppStoreSandbox(prodWithOverride)).isFalse()
+    }
+
+    @Test fun `Sandbox는 개발 프로파일이면 모두, 그 밖은 계정 토큰이 요청 회원이고 허용 목록에 있을 때만 연다`() {
+        val member = UUID.randomUUID()
+        val other = UUID.randomUUID()
+
+        assertThat(appStoreSandboxAllowed(devProfile = true, account = other, requester = member, sandboxAccounts = emptySet())).isTrue()
+        assertThat(appStoreSandboxAllowed(devProfile = false, account = member, requester = member, sandboxAccounts = setOf(member))).isTrue()
+        assertThat(appStoreSandboxAllowed(devProfile = false, account = member, requester = member, sandboxAccounts = emptySet())).isFalse()
+        assertThat(appStoreSandboxAllowed(devProfile = false, account = other, requester = other, sandboxAccounts = setOf(member))).isFalse()
+        // 허용 회원이 다른 회원 값을 넣었거나, 허용 회원의 거래를 다른 회원이 보냈다.
+        assertThat(appStoreSandboxAllowed(devProfile = false, account = other, requester = member, sandboxAccounts = setOf(member))).isFalse()
+        assertThat(appStoreSandboxAllowed(devProfile = false, account = member, requester = other, sandboxAccounts = setOf(member))).isFalse()
+        assertThat(appStoreSandboxAllowed(devProfile = false, account = null, requester = member, sandboxAccounts = setOf(member))).isFalse()
     }
 
     @Test fun `주문 없는 환불과 환불 번복은 취소 시각을 보지 않는다`() {

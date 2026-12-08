@@ -115,6 +115,9 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             "sentryTracingFilter",
             "webMvcObservationFilter",
             "apiRequestLoggingFilter",
+            // 강제 업데이트 판정(ACCOUNT 4-1-18, KNK-2391). 인증하지 않는 서블릿 필터이며 상관관계 필터 다음, 보안 체인보다
+            // 먼저 돌아 인증 판정 전에 426을 낸다. 보안 필터가 아니라 보안 체인 밖 등록이 의도다.
+            "appUpdateRequiredFilter",
             "formContentFilter",
             "requestContextFilter",
             "springSecurityFilterChain",

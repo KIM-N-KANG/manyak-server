@@ -20,6 +20,7 @@
 | reversal_shortfall | bigint |  | true |  |  |  |
 | consume_token | varchar(4096) |  | true |  |  |  |
 | provider_event_at | timestamp with time zone |  | true |  |  |  |
+| sandbox | boolean | false | false |  |  |  |
 
 ## Constraints
 
@@ -70,6 +71,7 @@ erDiagram
   bigint reversal_shortfall
   varchar_4096_ consume_token
   timestamp_with_time_zone provider_event_at
+  boolean sandbox
 }
 "public.users" {
   bigint id

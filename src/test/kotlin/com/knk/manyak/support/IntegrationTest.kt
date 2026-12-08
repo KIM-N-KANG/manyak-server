@@ -87,10 +87,18 @@ import java.util.concurrent.Executor
         // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
         "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
         "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
+        // 운영(dev 외) 프로파일의 Sandbox 허용 회원 하나를 켠다. 이 공개 식별자의 회원을 만든 테스트에만 영향이 있다.
+        "manyak.payment.app-store.sandbox-accounts=${IntegrationTest.APP_STORE_SANDBOX_ACCOUNT}",
         // 알림 이력 대사를 켠다. 실제 호출은 아래 AppStoreServerApiClient 목이 막으므로 키는 형식 없는 더미 값이다.
         "manyak.payment.app-store.api.key-id=TESTKEY123",
         "manyak.payment.app-store.api.issuer-id=test-only-issuer",
         "manyak.payment.app-store.api.private-key=test-only-private-key",
+        // 강제 업데이트를 켠다. 다른 테스트가 싣는 앱 버전(1.0.0 이상)은 막지 않는다. 미설정 동작은 필터 단위 테스트가 본다.
+        "manyak.app-version.ios.minimum-version=1.0.0",
+        "manyak.app-version.ios.recommended-version=1.2.0",
+        "manyak.app-version.ios.store-url=https://apps.apple.com/app/id0000000000",
+        "manyak.app-version.android.minimum-version=1.0.0",
+        "manyak.app-version.android.recommended-version=1.2.0",
         // 환경변수(MANYAK_SLACK_FEEDBACK_WEBHOOK_URL·MANYAK_GOOGLE_FORM_FEEDBACK_ID)가 export돼 있어도 외부 발송을 막는다.
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
@@ -164,5 +172,7 @@ abstract class IntegrationTest {
         const val GOOGLE_PLAY_PACKAGE_NAME = "app.manyak.test"
         const val APP_STORE_BUNDLE_ID = "app.manyak.test.ios"
         const val APP_STORE_APP_APPLE_ID = "1234567890"
+        /** 테스트용으로 지어낸 Sandbox 허용 회원 공개 식별자. 실제 계정과 무관하다. */
+        const val APP_STORE_SANDBOX_ACCOUNT = "3f6c2a9e-8b1d-4e57-a0c4-7d92e1b56f08"
     }
 }
