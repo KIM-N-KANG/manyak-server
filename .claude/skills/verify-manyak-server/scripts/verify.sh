@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # manyak-server 로컬 검증 인스턴스 제어. 사용법은 같은 스킬의 SKILL.md를 본다.
-#   verify.sh up [run]          PostgreSQL, Redis 컨테이너와 server를 격리 포트로 띄운다
-#   verify.sh doctor [run]      이 실행이 띄운 인스턴스가 쓸 만한지 읽기 전용으로 확인한다
-#   verify.sh token [run] [--admin] [닉네임]   회원(또는 관리자)을 만들고 access 토큰을 출력한다
-#   verify.sh http [run] <http/ 기준 파일>... [VAR=값]...   http/*.http를 IntelliJ HTTP Client CLI로 실행한다
-#   verify.sh sql [run] "<SQL>"  검증 DB에 psql을 실행한다(부수 효과 확인용)
-#   verify.sh down [run]        이 실행이 만든 프로세스와 컨테이너만 지운다. 증거는 남긴다
+#   verify.sh up <run>          PostgreSQL, Redis 컨테이너와 server를 격리 포트로 띄운다
+#   verify.sh doctor <run>      이 실행이 띄운 인스턴스가 쓸 만한지 읽기 전용으로 확인한다
+#   verify.sh token <run> [--admin] [닉네임]   회원(또는 관리자)을 만들고 access 토큰을 출력한다
+#   verify.sh http <run> <http/ 기준 파일>... [VAR=값]...   http/*.http를 IntelliJ HTTP Client CLI로 실행한다
+#   verify.sh sql <run> "<SQL>"  검증 DB에 psql을 실행한다(부수 효과 확인용)
+#   verify.sh down <run>        이 실행이 만든 프로세스와 컨테이너만 지운다. 증거는 남긴다
 set -euo pipefail
 
 REPO="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 ROOT="${MANYAK_VERIFY_ROOT:-/tmp/manyak-verify}"
 IJHTTP_IMAGE="jetbrains/intellij-http-client:latest"
 
-cmd="${1:-}"; shift || true
-run="default"
-if [[ $# -gt 0 && "$1" != --* && "$1" != *.http && "$1" != *=* ]]; then run="$1"; shift; fi
+cmd="${1:-}"; run="${2:-}"
+# run은 필수다. 생략을 허용하면 닉네임, SQL, 파일 이름을 run으로 오인한다.
+[[ -n "$cmd" && -n "$run" && "$run" =~ ^[A-Za-z0-9_.-]+$ ]] || { sed -n '2,8p' "$0"; exit 2; }
+shift 2
 dir="$ROOT/$run"; state="$dir/state.env"; pg="mv-$run-pg"; redis="mv-$run-redis"
 
 die() { echo "verify: $*" >&2; exit 1; }
@@ -25,9 +26,10 @@ psql_q() { docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -U manyak -d manyak -tA 
 up() {
   [[ -f "$state" ]] && die "실행 '$run'이 이미 있습니다. verify.sh down $run 후 다시 올리거나 다른 run 이름을 쓰세요"
   mkdir -p "$dir/evidence"
-  docker run -d --name "$pg" -e POSTGRES_DB=manyak -e POSTGRES_USER=manyak -e POSTGRES_PASSWORD=manyak \
+  # 라벨이 이 실행의 소유 표시다. down은 이름이 아니라 라벨로 지운다.
+  docker run -d --name "$pg" --label "manyak-verify.run=$run" -e POSTGRES_DB=manyak -e POSTGRES_USER=manyak -e POSTGRES_PASSWORD=manyak \
     -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
-  docker run -d --name "$redis" -p 127.0.0.1::6379 redis:7-alpine >/dev/null
+  docker run -d --name "$redis" --label "manyak-verify.run=$run" -p 127.0.0.1::6379 redis:7-alpine >/dev/null
   # initdb 중에는 유닉스 소켓만 열려 있으므로 TCP로 확인해야 초기화가 끝난 뒤의 준비를 잡는다.
   for _ in $(seq 60); do docker exec "$pg" pg_isready -q -h 127.0.0.1 -U manyak -d manyak && break; sleep 1; done
   docker exec "$pg" pg_isready -q -h 127.0.0.1 -U manyak -d manyak || die "PostgreSQL이 60초 안에 준비되지 않았습니다"
@@ -133,7 +135,9 @@ down() {
     # 이 실행이 띄운 pid만 끈다. 프로세스 이름으로 죽이지 않는다.
     if kill -0 "$PID" 2>/dev/null; then kill "$PID"; for _ in $(seq 20); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done; fi
   fi
-  docker rm -f "$pg" "$redis" >/dev/null 2>&1 || true
+  # 같은 이름이라도 이 스크립트가 만들지 않은 컨테이너는 지우지 않는다. 실패한 up이 state 없이 남긴 것도 라벨로 찾는다.
+  local ids; ids="$(docker ps -aq --filter "label=manyak-verify.run=$run")"
+  [[ -n "$ids" ]] && docker rm -f $ids >/dev/null
   rm -rf "$dir/http" "$dir/app.jar" "$state"
   echo "down run=$run (증거와 server.log는 ${dir}에 남김)"
 }

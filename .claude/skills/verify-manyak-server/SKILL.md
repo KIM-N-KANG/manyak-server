@@ -16,7 +16,7 @@ V=.claude/skills/verify-manyak-server/scripts/verify.sh
 | 대상 | 방법 |
 | --- | --- |
 | 기동 | `bootJar`를 `java -jar --spring.profiles.active=local`로 실행. `bootRun`은 쓰지 않는다 |
-| 인프라 | `docker run`으로 띄운 `mv-<run>-pg`(postgres:16-alpine), `mv-<run>-redis`(redis:7-alpine). 호스트 포트는 Docker가 고른다 |
+| 인프라 | `docker run`으로 띄운 `mv-<run>-pg`(postgres:16-alpine), `mv-<run>-redis`(redis:7-alpine). 호스트 포트는 Docker가 고른다. `<run>`은 모든 명령의 두 번째 인자로 필수다 |
 | AI | local 프로파일의 스텁(`manyak.ai.{moderation,chat,story}.stub=true`). 실제 AI 서버는 부르지 않는다 |
 | 요청 | 기존 `http/*.http`를 `jetbrains/intellij-http-client` 이미지로 실행. 한두 요청은 curl |
 | 인증 | 검증 DB에 회원 행을 넣고, 이 실행 전용 JWT 키로 `JwtTokenProvider`와 같은 형식의 토큰을 서명 |
@@ -92,7 +92,7 @@ $V sql <run> "select count(*) from admin_audit_logs"
 $V down <run>
 ```
 
-`state.env`에 적힌 pid만 끄고(프로세스 이름으로 죽이지 않는다) `mv-<run>-*` 컨테이너, jar, `http` 복사본을 지운다. `evidence/`와 `server.log`는 남는다. 실패한 `up` 뒤에도 `down`을 실행해 컨테이너가 남지 않게 한다. 다 본 증거는 `rm -rf /tmp/manyak-verify/<run>`으로 지운다.
+`state.env`에 적힌 pid만 끄고(프로세스 이름으로 죽이지 않는다) 라벨 `manyak-verify.run=<run>`이 붙은 컨테이너(이름이 같아도 라벨이 없으면 지우지 않는다), jar, `http` 복사본을 지운다. `evidence/`와 `server.log`는 남는다. 실패한 `up` 뒤에도 `down`을 실행해 컨테이너가 남지 않게 한다. 다 본 증거는 `rm -rf /tmp/manyak-verify/<run>`으로 지운다.
 
 ## 테스트 실행
 
