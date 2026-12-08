@@ -93,6 +93,12 @@ import java.util.concurrent.Executor
         "manyak.payment.app-store.api.key-id=TESTKEY123",
         "manyak.payment.app-store.api.issuer-id=test-only-issuer",
         "manyak.payment.app-store.api.private-key=test-only-private-key",
+        // 강제 업데이트를 켠다. 다른 테스트가 싣는 앱 버전(1.0.0 이상)은 막지 않는다. 미설정 동작은 필터 단위 테스트가 본다.
+        "manyak.app-version.ios.minimum-version=1.0.0",
+        "manyak.app-version.ios.recommended-version=1.2.0",
+        "manyak.app-version.ios.store-url=https://apps.apple.com/app/id0000000000",
+        "manyak.app-version.android.minimum-version=1.0.0",
+        "manyak.app-version.android.recommended-version=1.2.0",
         // 환경변수(MANYAK_SLACK_FEEDBACK_WEBHOOK_URL·MANYAK_GOOGLE_FORM_FEEDBACK_ID)가 export돼 있어도 외부 발송을 막는다.
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
