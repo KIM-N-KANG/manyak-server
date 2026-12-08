@@ -341,6 +341,9 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(walletService.balanceOf(reviewer.id)).isEqualTo(5000)
         assertThat(output).contains("App Store 서버 알림 무시: 주문과 거래의 환경이 다릅니다.")
         assertThat(output).doesNotContain(tx["transactionId"] as String)
+        // 무시한 알림은 Slack 알림도 내지 않는다. 구매 적립의 테스트 결제 알림 한 건뿐이다(KNK-2393).
+        assertThat(slack.await("payment").single().lines().first()).isEqualTo("🧪 결제(테스트)")
+        assertThat(slack.quietly("payment")).hasSize(1)
     }
 
     @Test fun `허용 회원이 같은 Sandbox 거래를 다시 보내면 같은 주문으로 응답하고 한 번만 적립한다`() {
