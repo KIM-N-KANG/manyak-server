@@ -229,8 +229,8 @@ jobs:
 
   # main 푸시 후 → GHCR :prod 를 main HEAD 로 옮기고, OCI 운영 호스트가 바꿔 띄울 때까지 기다린 뒤 공개 스모크 (KNK-2126).
   # CI 는 호스트에 명령을 보내지 않는다. 호스트의 updater(systemd 타이머, 앞 실행이 끝나고 60초 뒤 다시 돈다)가
-  # :prod 다이제스트가 지금 이미지와 다르면 deploy.sh 로 무중단 배포한다(새 컨테이너 헬스 → kamal-proxy 전환 → 옛 컨테이너 드레인).
-  # 새 컨테이너가 헬스를 못 넘으면 옛 server 가 계속 서비스하고, 그 다이제스트는 실패로 기록돼 다시 시도하지 않는다.
+  # :prod 다이제스트가 지금 이미지와 다르면 deploy.sh 로 k3s 롤링 업데이트를 한다(새 파드 준비 → 옛 파드 종료, namespace manyak).
+  # 새 파드가 준비되지 못하면 직전 판으로 되돌려 옛 server 파드가 계속 서비스하고, 그 다이제스트는 실패로 기록돼 다시 시도하지 않는다.
   # 정본: manyak-terraform oci/prod/scripts/update.sh, oci/prod/deploy.sh
   deploy-prod:
     name: Deploy to app host (prod)
@@ -344,7 +344,7 @@ jobs:
           echo "::error::health 200/UP 확인 실패 — 운영 로그 확인"; exit 1
 
       # 교체 대기나 스모크가 실패하면 :prod 를 직전 다이제스트로 되돌린다. updater 가 다음 주기에 직전 이미지로 다시 배포한다
-      # (새 컨테이너가 처음부터 못 떴다면 지금 이미지와 같아 아무것도 하지 않는다). 완료는 기다리지 않는다 — 잡은 이미 실패다.
+      # (새 파드가 처음부터 못 떴다면 지금 이미지와 같아 아무것도 하지 않는다). 완료는 기다리지 않는다 — 잡은 이미 실패다.
       - name: Roll back GHCR :prod on failure
         if: failure() && steps.promote.outputs.moved == 'true'
         env:
