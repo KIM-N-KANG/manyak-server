@@ -13,6 +13,13 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.never
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.isNull
+import org.assertj.core.api.Assertions.assertThat
+import com.knk.manyak.credit.entity.CreditOrder
+import com.knk.manyak.credit.dto.CreditOrderProvider
+import com.knk.manyak.credit.dto.CreditOrderStatus
 import org.springframework.mock.env.MockEnvironment
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
@@ -20,6 +27,7 @@ import java.util.UUID
 
 /**
  * 3-2 `sandbox`, 5-4-9 구매 이벤트. 개발 프로파일의 Sandbox 구매 알림과 주문 없는 환불, 환불 번복이 만든 주문도 표식을 남긴다.
+ * 5-5 "환경이 다른 주문의 서버 알림"의 Production 주문과 Sandbox 알림 방향도 여기서 본다(운영 프로파일은 Sandbox 알림을 원래 무시).
  * 통합 테스트 프로파일은 운영과 같은 비개발이라 Sandbox 알림을 무시하므로 서비스만 떼어 개발 프로파일로 본다.
  */
 class AppStoreNotificationSandboxTests {
@@ -35,10 +43,43 @@ class AppStoreNotificationSandboxTests {
         doReturn(7L).`when`(it).userIdOf(member)
         doReturn(AccountStatusView(7L, member, UserStatus.ACTIVE)).`when`(it).statusOf(7L)
     }
+    private val orders = mock(CreditOrderRepository::class.java)
+    private val meters = SimpleMeterRegistry()
     private val service = AppStoreNotificationService(
-        AppStorePaymentProperties(bundleId = BUNDLE, appAppleId = APP_APPLE_ID.toString()), products, verifier, mock(CreditOrderRepository::class.java), orderTransactions,
-        accounts, mapper, SimpleMeterRegistry(), MockEnvironment().apply { setActiveProfiles("dev") },
+        AppStorePaymentProperties(bundleId = BUNDLE, appAppleId = APP_APPLE_ID.toString()), products, verifier, orders, orderTransactions,
+        accounts, mapper, meters, MockEnvironment().apply { setActiveProfiles("dev") },
     )
+
+    /** [transactionId]를 제공자 참조로 가진 기존 App Store 주문. [sandbox]는 주문의 표식이다. */
+    private fun existing(transactionId: String, sandbox: Boolean) = CreditOrder(
+        userId = 7L, productId = product.id, provider = CreditOrderProvider.APP_STORE, status = CreditOrderStatus.COMPLETED,
+        priceKrw = 5000, creditAmount = 5000, providerRef = transactionId, sandbox = sandbox,
+    ).also { doReturn(it).`when`(orders).findByProviderRef(transactionId) }
+
+    private fun ignoredCount() = meters.find("manyak.payment.appstore.notification").tag("result", "ignored").counter()?.count() ?: 0.0
+
+    @Test fun `주문과 환경이 다른 환불과 환불 번복, 구매 알림은 무시하고 같은 환경이면 처리한다`() {
+        val production = existing("tx-production-order", sandbox = false)
+        val sandbox = existing("tx-sandbox-order", sandbox = true)
+        val revokedAt = Instant.ofEpochMilli(Instant.now().toEpochMilli())
+        doReturn("refunded").`when`(orderTransactions).refund(any(CreditOrder::class.java) ?: production, any(Instant::class.java) ?: revokedAt, isNull())
+        doReturn("reinstated").`when`(orderTransactions).reinstate(any(CreditOrder::class.java) ?: sandbox, any(Instant::class.java) ?: revokedAt, isNull())
+
+        receive("REFUND", "Sandbox", "tx-production-order", revokedAt)
+        receive("REFUND_REVERSED", "Production", "tx-sandbox-order")
+        receive("ONE_TIME_CHARGE", "Production", "tx-sandbox-order")
+
+        verify(orderTransactions, never()).refund(any(CreditOrder::class.java) ?: production, any(Instant::class.java) ?: revokedAt, isNull())
+        verify(orderTransactions, never()).reinstate(any(CreditOrder::class.java) ?: sandbox, any(Instant::class.java) ?: revokedAt, isNull())
+        assertThat(ignoredCount()).isEqualTo(3.0)
+
+        receive("REFUND", "Production", "tx-production-order", revokedAt)
+        val reversedAt = receive("REFUND_REVERSED", "Sandbox", "tx-sandbox-order")
+
+        verify(orderTransactions).refund(production, revokedAt)
+        verify(orderTransactions).reinstate(sandbox, reversedAt)
+        assertThat(ignoredCount()).isEqualTo(3.0)
+    }
 
     @Test fun `개발 프로파일의 Sandbox 구매 알림은 Sandbox 표식으로 주문을 만들고 운영 거래는 표식이 없다`() {
         receive("ONE_TIME_CHARGE", "Sandbox", "tx-sandbox")
