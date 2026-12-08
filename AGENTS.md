@@ -42,6 +42,11 @@
   - **"지적 없음" 결과는 정식 review가 아니라 PR 이슈 코멘트**("Didn't find any major issues")나 호출 코멘트의 봇 👍로 옵니다. reviews API만 폴링하면 영영 못 잡습니다.
   - **재리뷰는 이미 고친 인라인 지적을 최신 커밋에 재앵커해 되살립니다.** 재앵커가 의심되면 `git show HEAD:<file>`로 실제 코드를 검증하고, 이미 반영됐으면 "이미 반영됨(커밋 해시)"으로 회신만 하고 다시 고치지 않습니다. 재앵커만 남으면 머지 가능으로 판단합니다.
 
+## 리뷰 기준과 반복 실수 교정
+
+- PR 리뷰(사람, Codex 검수 에이전트, Claude)는 [REVIEW.md](REVIEW.md)의 리뷰 패스와 심각도를 따릅니다.
+- 에이전트가 같은 실수를 두 번 하면 그 교정을 이 절 끝에 한 줄로 추가합니다. 날짜와 근거(PR이나 티켓)를 함께 적고, 이 파일에 이미 있는 규칙이면 추가하지 않습니다.
+
 ## 하네스 스킬 심링크와 워크트리
 
 - `.claude/skills/`의 공용 스킬(create-branch, create-commit, create-pr, karpathy-guidelines, technical-writing)은 `../../../knk-harness`로 가는 상대 심링크입니다.
