@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# 이전 PR head 검사를 취소하지 않는다. PR마다 head SHA를 그룹에 넣어 이전 실행 결과를 보존한다.
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
 jobs:
   gitleaks:
     name: gitleaks
@@ -24,6 +29,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install gitleaks
         run: |
@@ -43,13 +49,43 @@ jobs:
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             RANGE="$PR_BASE..$PR_HEAD"
+            CONFIG_COMMIT="$PR_BASE"
+            # force push 뒤 이전 head 커밋을 못 받으면 0개 커밋을 검사하고 통과하지 않게 실패로 끝낸다.
+            git cat-file -e "$PR_HEAD^{commit}" || { echo "::error::head 커밋 ${PR_HEAD}를 찾을 수 없습니다"; exit 1; }
           elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
             && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
             RANGE="$PUSH_BEFORE..$PUSH_AFTER"
+            CONFIG_COMMIT="$PUSH_AFTER"
           else
             # 새 브랜치이거나 이전 커밋을 찾을 수 없으면(강제 push) 함께 push된 커밋을 가릴 수 없어 그 커밋에서 닿는 히스토리 전체를 본다.
             RANGE="$PUSH_AFTER"
+            CONFIG_COMMIT="$PUSH_AFTER"
           fi
           echo "검사 범위: $RANGE"
-          # --redact: 찾은 값은 로그에 남기지 않는다. 찾으면 종료 코드 1로 잡이 실패한다.
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --log-opts="$RANGE" .
+          CONFIG="$RUNNER_TEMP/gitleaks.toml"
+          IGNORE="$RUNNER_TEMP/gitleaksignore"
+          if git cat-file -e "$CONFIG_COMMIT:.gitleaks.toml" 2>/dev/null; then
+            git show "$CONFIG_COMMIT:.gitleaks.toml" > "$CONFIG"
+          else
+            printf '[extend]\nuseDefault = true\n' > "$CONFIG"
+          fi
+          if git cat-file -e "$CONFIG_COMMIT:.gitleaksignore" 2>/dev/null; then
+            git show "$CONFIG_COMMIT:.gitleaksignore" > "$IGNORE"
+          else
+            : > "$IGNORE"
+          fi
+          if [ "$EVENT" = "pull_request" ]; then
+            for f in .gitleaks.toml .gitleaksignore; do
+              if ! git diff --quiet "$PR_BASE" "$PR_HEAD" -- "$f"; then
+                echo "::warning file=$f::이 PR이 ${f}를 바꿨습니다. 이번 검사는 base 커밋 설정으로 돌고, 바뀐 허용 목록은 base에 머지된 뒤에만 적용됩니다."
+              fi
+            done
+            # Gitleaks는 --gitleaks-ignore-path 외에도 <source>/.gitleaksignore를 자동으로 읽는다.
+            # PR의 ignore 파일이 묵시적으로 적용되지 않도록 source 경로도 base 내용으로 복원한다.
+            if git cat-file -e "$PR_BASE:.gitleaksignore" 2>/dev/null || git cat-file -e "$PR_HEAD:.gitleaksignore" 2>/dev/null; then
+              git restore --worktree --source="$PR_BASE" -- .gitleaksignore
+            fi
+          fi
+          # --redact로 찾은 값을 로그에 남기지 않고, 인라인 gitleaks:allow 주석은 허용 목록으로 사용하지 않는다.
+          "$RUNNER_TEMP/gitleaks" git --redact --ignore-gitleaks-allow --no-banner --verbose \
+            --config "$CONFIG" --gitleaks-ignore-path "$IGNORE" --log-opts="$RANGE" .
