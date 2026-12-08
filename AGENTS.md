@@ -64,6 +64,7 @@
 - JPA, Flyway, Security, datasource, API 동작을 변경할 때는 완료 보고 전에 관련 Gradle 검증을 실행합니다.
 - 로컬 환경 제한으로 검증을 실행할 수 없다면 정확한 차단 사유와 실행해야 할 명령을 설명합니다.
 - API 엔드포인트를 추가하거나 동작을 변경하면 통합 테스트와 함께 `http/` 디렉터리에 수동 검증용 `.http` 파일을 항상 작성하거나 갱신합니다. 작성 방법과 IntelliJ 호환 규칙은 `create-http-verification` 스킬을 따릅니다.
+- 그 동작을 실 PostgreSQL과 Flyway가 적용된 서버에서 실제로 돌려 확인할 때는 `verify-manyak-server` 스킬(`.claude/skills/verify-manyak-server/`)을 따릅니다. 격리 인스턴스를 띄우고 토큰을 만들고 `.http` 파일을 CLI로 실행해 증거를 남깁니다.
 
 ### 도메인 불변식과 API 규칙
 

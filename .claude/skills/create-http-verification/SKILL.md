@@ -84,6 +84,6 @@ JSON 응답에서 null 필드는 그대로 `null`로 직렬화되므로, "값이
 
 ## 마무리
 
-- 파일을 만든 뒤, 가능하면 실제 서버에 한 번 실행해 동작을 확인하거나(서버가 떠 있으면), 최소한 통합 테스트로 같은 동작이 검증됨을 보고한다.
+- 파일을 만든 뒤 `verify-manyak-server` 스킬로 격리된 서버를 띄워 이 파일을 실행하고(`verify.sh http <run> <파일>`), 바꾼 요청의 통과 여부와 증거 경로를 보고한다. Docker를 쓸 수 없을 때만 통합 테스트로 같은 동작이 검증됨을 보고한다.
 - 커밋 시 이 `.http` 파일은 작업 산출물의 일부로 함께 커밋한다(팀 컨벤션상 `Test` 태그가 자연스럽다).
 - 좋은 본보기: `http/story-detail.http`, `http/story-list.http`, `http/simple-story-creation.http`.
