@@ -90,12 +90,12 @@ MANYAK_AMPLITUDE_API_KEY=optional-amplitude-project-key
 
 배포 전 알림 서비스의 큐 메시지가 `expiresAt`, `ATTENDANCE_REMINDER`, `PROMOTION`을 지원하는지 확인하고 소비자를 먼저 배포합니다. 서버 안 발송기와 FCM 자격 증명은 로컬 모드 롤백에 사용합니다.
 
-remote 발행 어댑터는 활성 프로파일에 따라 선택합니다.
+remote 발행 어댑터는 프로파일이 아니라 `MANYAK_PUSH_BROKER`(`kafka` 또는 `sqs`, 대소문자 무시)로 선택합니다. 기본값은 local 프로파일의 `kafka`뿐입니다. 그 밖의 프로파일(프로파일 없음 포함)에서 remote인데 값이 없거나 `kafka`, `sqs`가 아니면 `MANYAK_PUSH_BROKER가 필요합니다(kafka 또는 sqs). 현재 값: '...'` 오류로 기동에 실패합니다(KNK-2429). local 모드는 브로커를 쓰지 않아 검사하지 않습니다.
 
-- **local 프로파일은 Kafka**를 사용합니다. 브로커 주소는 `SPRING_KAFKA_BOOTSTRAP_SERVERS`에 넣습니다(호스트 실행 기본 `localhost:9092`). compose에서는 서버가 접근할 수 있는 브로커 listener 주소를 씁니다. 토픽은 `push.requested`, 키는 회원 `publicId`입니다.
-- **dev, prod 프로파일은 SQS 표준 큐**를 사용하며 메시지 키와 그룹 ID를 설정하지 않습니다. `MANYAK_PUSH_QUEUE_URL`은 필수이며 누락되거나 공백이면 기동에 실패합니다. `AWS_REGION`의 기본값은 `ap-northeast-2`입니다. 자격증명은 AWS SDK 기본 체인을 사용하므로 실행 환경에 붙은 IAM 역할로 발행합니다.
+- **`kafka`**: 브로커 주소는 `SPRING_KAFKA_BOOTSTRAP_SERVERS`에 넣습니다(호스트 실행 기본 `localhost:9092`). compose에서는 서버가 접근할 수 있는 브로커 listener 주소를 씁니다. 토픽은 `push.requested`, 키는 회원 `publicId`입니다.
+- **`sqs`**: SQS 표준 큐를 사용하며 메시지 키와 그룹 ID를 설정하지 않습니다. `MANYAK_PUSH_QUEUE_URL`은 필수이며 누락되거나 공백이면 기동에 실패합니다. `AWS_REGION`의 기본값은 `ap-northeast-2`입니다. 자격증명은 AWS SDK 기본 체인을 사용합니다.
 
-코드의 기본 모드는 `local`입니다. dev와 운영 환경에는 `MANYAK_PUSH_MODE=remote`와 큐 URL을 넣어 원격 모드를 씁니다. `local`은 서버 안 발송기로 돌아가는 롤백 경로입니다.
+코드의 기본 모드는 `local`입니다. dev와 운영 환경에는 `MANYAK_PUSH_MODE=remote`와 `MANYAK_PUSH_BROKER=kafka`를 넣어 원격 모드를 씁니다. `local`은 서버 안 발송기로 돌아가는 롤백 경로입니다.
 
 `manyak.push.outbox.*` 설정은 `application.yml`에서 관리합니다. 기본값은 폴링 2초, 배치 100개, 임대 60초, 배치 전송 제한 20초, 실패 백오프 5초~5분, 포기 기준 24시간입니다. 릴레이는 내부 전용 단일 스레드 스케줄러에서 실행하므로 브로커 대기가 다른 정기 작업을 막지 않습니다. 이 스케줄러는 빈으로 노출하지 않습니다. 그래서 기본 스케줄러와 `@Async` 실행기 선택에 영향을 주지 않습니다.
 

@@ -37,7 +37,7 @@ class PushOutboxSchedulingTests {
         val context = AnnotationConfigApplicationContext()
         val shared = ThreadPoolTaskScheduler().apply { poolSize = 1; setThreadNamePrefix("shared-test-") }
         try {
-            context.environment.propertySources.addFirst(MapPropertySource("test", mapOf("manyak.push.mode" to "remote")))
+            context.environment.propertySources.addFirst(MapPropertySource("test", mapOf("manyak.push.mode" to "remote", "manyak.push.broker" to "kafka")))
             context.registerBean("taskScheduler", ThreadPoolTaskScheduler::class.java, Supplier { shared })
             context.registerBean(PushOutboxStore::class.java, Supplier { store })
             context.registerBean(Clock::class.java, Supplier { Clock.fixed(now, ZoneOffset.UTC) })
@@ -68,6 +68,6 @@ class OtherScheduledWork(private val started: CountDownLatch, private val ran: C
 @EnableScheduling
 @ComponentScan(
     basePackageClasses = [PushOutboxRelay::class], useDefaultFilters = false,
-    includeFilters = [ComponentScan.Filter(type = FilterType.REGEX, pattern = [".*PushOutbox(Relay|Scheduler)"])],
+    includeFilters = [ComponentScan.Filter(type = FilterType.REGEX, pattern = [".*(PushOutbox(Relay|Scheduler)|PushBrokerCheck)"])],
 )
 class OutboxSchedulingTestConfig

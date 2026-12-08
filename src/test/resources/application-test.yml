@@ -46,8 +46,9 @@ manyak:
       # 정기 재색인 스케줄러를 끈다. 테스트는 스케줄러를 직접 호출한다.
       enabled: false
   push:
-    # remote 모드 테스트는 브로커 없이 아웃박스까지만 본다(SQS와 Kafka 발행기를 만들지 않는다).
-    broker: none
+    # remote 모드에서는 유효한 브로커가 필요하다(KNK-2429). Kafka 발행기는 보내기 전까지 브로커에 연결하지 않고,
+    # 발행기가 필요 없는 통합 테스트는 PushPublisher를 목으로 바꾼다.
+    broker: kafka
     credit-expiry-reminder:
       enabled: false
     attendance-reminder:
