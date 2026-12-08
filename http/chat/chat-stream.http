@@ -68,6 +68,13 @@ Accept: application/json
     client.global.set("deviceId", "manual-verify-" + Date.now());
 %}
 
+### 제공 장르 조회 (스토리라인 생성에 쓸 장르 태그 ID)
+GET {{baseUrl}}/api/v1/stories/genres
+
+> {%
+    client.global.set("streamGenreId", response.body.genres.find(g => g.name === "판타지").id);
+%}
+
 ### 1. 스토리라인 생성 (이어쓰기용 스토리 준비 1/3)
 POST {{baseUrl}}/api/v1/stories/simple/storylines
 X-Manyak-Device-Id: {{deviceId}}
@@ -75,10 +82,9 @@ Content-Type: application/json
 Accept: application/json
 
 {
-  "customTags": [
-    { "name": "판타지", "category": "GENRE" },
-    { "name": "신중한", "category": "PROTAGONIST" }
-  ]
+  "requestId": "{{$uuid}}",
+  "genreTagIds": [{{streamGenreId}}],
+  "protagonist": {"customTags": ["신중한"]}
 }
 
 > {%
@@ -96,6 +102,7 @@ Content-Type: application/json
 Accept: application/json
 
 {
+  "requestId": "{{$uuid}}",
   "simpleCreationId": {{simpleCreationId}},
   "storylineId": {{storylineId}},
   "additionalInfos": ["주인공은 무속성 판정을 받은 신입생이다"]
