@@ -26,11 +26,11 @@ Preconditions:
 - **회원 차감까지 curl로.** 관리자로 이프를 지급한 회원 토큰 `$tok`로 채팅을 만들고 스트림을 연다.
 
   ```bash
-  cid=$(curl -s -X POST localhost:$PORT/api/v1/chats -H "Authorization: Bearer $tok" \
+  cid=$(curl -s -X POST $B/api/v1/chats -H "Authorization: Bearer $tok" \
     -H 'Content-Type: application/json' -d '{"storyId":"<스토리 UUID>"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-  curl -sN --max-time 30 -X POST localhost:$PORT/api/v1/chats/$cid/turns/stream -H "Authorization: Bearer $tok" \
+  curl -sN --max-time 30 -X POST $B/api/v1/chats/$cid/turns/stream -H "Authorization: Bearer $tok" \
     -H 'Content-Type: application/json' -H 'Accept: text/event-stream' -d '{"userInput":"마법수정에 손을 올린다."}' | grep '^event:' | sort | uniq -c
-  curl -s -H "Authorization: Bearer $tok" localhost:$PORT/api/v1/auth/me
+  curl -s -H "Authorization: Bearer $tok" $B/api/v1/auth/me
   ```
 
   `event:started` 1, `event:token` 여러 개(확인 때 34), `event:completed` 1이 나오고 `/me`의 `creditBalance`가 50 줄어든다(1000 → 950).

@@ -5,6 +5,7 @@
 ## 기본 전제
 
 - `$V up <run>`으로 띄우고 `$V doctor <run>`이 모두 `ok`여야 한다(`V=.claude/skills/verify-manyak-server/scripts/verify.sh`).
+- curl 예제의 `$B`는 `B=$($V url <run>)`로 얻는 서버 주소다. `state.env`를 `source`하지 않는다.
 - DB는 Flyway만 적용한 빈 상태다. 장르 카탈로그, 이프 정책, 화풍 등 마이그레이션이 넣는 데이터만 있고 회원, 스토리, 채팅은 없다.
 - AI는 local 프로파일 스텁이다. 스토리 제목은 `[스텁] ...`, 채팅 턴은 고정 문장이 스트리밍된다.
 - 이 실행이 띄우지 않은 인스턴스는 몰지 않는다.

@@ -21,7 +21,7 @@ Preconditions:
 - `$V doctor <run>`이 모두 `ok`다.
 
 - **토큰 만들기.** `out=$($V token <run> 검증회원)`. `publicId=<UUID>`와 `token=<JWT>` 두 줄이 나온다. `tok=$(echo "$out" | sed -n 's/^token=//p')`.
-- **`/me` 직접 확인.** `curl -s -H "Authorization: Bearer $tok" localhost:$PORT/api/v1/auth/me`. `id`가 위 `publicId`, `nickname`이 `검증회원`, `status`가 `ACTIVE`, `creditBalance`가 `0`이다.
+- **`/me` 직접 확인.** `curl -s -H "Authorization: Bearer $tok" $B/api/v1/auth/me`. `id`가 위 `publicId`, `nickname`이 `검증회원`, `status`가 `ACTIVE`, `creditBalance`가 `0`이다.
 - **파일 실행.** `$V http <run> auth/auth.http accessToken=$tok`. 0~8번(토큰 없음, 위조, 만료 401, `/me` 200과 `sub` 일치, refresh 400과 401), 10번대 재사용 차단, 인증 정합 절(미지원 제공자, Apple nonce), 삭제된 핸드오프 경로 401과 404가 통과한다. 확인한 결과는 42요청 중 12실패이고, 실패는 모두 아래 Gotchas의 유형이다.
 
 ## Gotchas
