@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.annotation.DependsOn
 import org.springframework.stereotype.Component
 import java.time.Clock
 import java.util.concurrent.CompletableFuture
@@ -18,6 +19,8 @@ import java.util.concurrent.TimeUnit
 @Component
 @ConditionalOnProperty(name = ["manyak.push.mode"], havingValue = "remote")
 @EnableConfigurationProperties(PushOutboxProperties::class)
+// 브로커 값이 틀리면 발행기 빈이 없다. 발행기를 찾지 못했다는 오류 대신 브로커 오류가 보이도록 검사를 먼저 만든다(KNK-2429).
+@DependsOn(PushBrokerCheck.BEAN)
 class PushOutboxRelay(
     private val store: PushOutboxStore,
     private val publisher: PushPublisher,
