@@ -84,7 +84,7 @@ class FeedbackSlackNotificationIntegrationTests : IntegrationTest() {
         assertThat(recorded.path).isEqualTo("/hook")
         // 게스트라 닉네임이 없고 링크 칸은 -다. 버전은 앱 버전 헤더, 이메일은 보내지 않는다(CHAT 5-4-9).
         val text = tools.jackson.databind.json.JsonMapper().readTree(recorded.body.readUtf8())["text"].asString()
-        assertThat(text).isEqualTo("💬 피드백\n알림 테스트 본문\nWeb | KR | ko | 2026.12.1 | -")
+        assertThat(text).isEqualTo("💬 피드백\n> 알림 테스트 본문\nWeb | KR | ko | 2026.12.1 | -")
     }
 
     @Test
