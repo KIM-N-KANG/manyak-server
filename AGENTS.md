@@ -116,5 +116,5 @@
 
 - 운영 인프라(Terraform/IaC)는 `manyak-terraform` 레포로 분리됐습니다(KNK-296). 이 레포에는 IaC 코드를 두지 않으며, terraform 작업, 제약, apply는 그 레포의 지침을 따릅니다.
 - 이 레포에서 알아야 할 최소한: **운영 설정 변경은 앱 레포 배포 잡으로 반영되지 않습니다.**
-  - 운영 컨테이너 환경 변수, 헬스체크, 메모리 상한은 manyak-terraform `oci/prod/services/server.env`, `server.healthcmd`, `server.conf`가 정본입니다. 배포 잡은 이미지(`:prod`)만 바꿉니다.
+  - 운영 server 파드의 환경 변수는 manyak-terraform `oci/prod/services/server.env`(매니페스트 `oci/prod/k8s/server.yaml`의 `env` 두 개만 다름), 헬스 체크는 `k8s/server.yaml`의 startup, readiness, liveness probe, 메모리 상한은 `services/server.conf`의 `MEMORY`가 정본입니다. 배포 잡은 이미지(`:prod`)만 바꿉니다.
   - 설정을 바꾸면 manyak-terraform 머지 뒤 호스트에서 `deploy.sh sync`와 `deploy.sh server current`로 반영합니다. 새 코드가 필요한 설정이면 **반드시 해당 코드의 main 릴리스 후에** 반영합니다.
