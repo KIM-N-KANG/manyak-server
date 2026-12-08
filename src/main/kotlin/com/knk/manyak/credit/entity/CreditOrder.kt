@@ -70,4 +70,8 @@ class CreditOrder(
     /** 마지막으로 본 App Store 환불(거래의 취소 시각)이나 환불 번복(알림의 서명 시각)의 기준 시각. 이하인 알림은 무시한다. */
     @Column(name = "provider_event_at")
     var providerEventAt: Instant? = null,
+
+    /** App Store Sandbox 거래로 만든 주문. 그 밖은 false다. */
+    @Column(nullable = false, updatable = false)
+    val sandbox: Boolean = false,
 )

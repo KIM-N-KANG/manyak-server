@@ -9,6 +9,7 @@ import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.time.Duration
 import java.util.Base64
+import java.util.UUID
 
 /** PAYMENT 5-5-10 "인앱 구매 키 형식", "알림 이력 미설정"과 조회 구간 설정(4-1-23). 키는 실행 중에 만든다. */
 class AppStorePaymentPropertiesTests {
@@ -67,5 +68,27 @@ class AppStorePaymentPropertiesTests {
         }
         assertThat(AppStorePaymentProperties.NotificationHistory().lookback).isEqualTo(Duration.ofDays(29))
         assertThat(AppStorePaymentProperties.NotificationHistory().fixedDelay).isEqualTo(Duration.ofHours(1))
+    }
+
+    @Test fun `Sandbox 허용 회원 목록은 표준 소문자 UUID만 읽고 하나라도 아니면 목록 전체를 비활성으로 둔다`() {
+        val first = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        fun accounts(raw: String) = AppStorePaymentProperties(sandboxAccounts = raw).sandboxAccountIds
+
+        assertThat(accounts("$first")).containsExactly(first)
+        assertThat(accounts(" $first , $second ")).containsExactlyInAnyOrder(first, second)
+        assertThat(AppStorePaymentProperties().sandboxAccountIds).isEmpty()
+        for (invalid in listOf(
+            "", "   ", "$first".uppercase(), "$first,not-a-uuid", "$first,,$second", "$first,", "${first}x", "1-1-1-1-1",
+        )) {
+            assertThat(accounts(invalid)).`as`(invalid).isEmpty()
+        }
+    }
+
+    @Test fun `잘못된 Sandbox 허용 회원 목록도 기동은 정상이다`() {
+        runner("manyak.payment.app-store.sandbox-accounts=not-a-uuid").run { context ->
+            assertThat(context).hasNotFailed()
+            assertThat(context.getBean(AppStorePaymentProperties::class.java).sandboxAccountIds).isEmpty()
+        }
     }
 }
