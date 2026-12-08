@@ -16,7 +16,7 @@ IJHTTP_IMAGE="jetbrains/intellij-http-client:latest"
 
 cmd="${1:-}"; run="${2:-}"
 # run은 필수다. 생략을 허용하면 닉네임, SQL, 파일 이름을 run으로 오인한다.
-[[ -n "$cmd" && -n "$run" && "$run" =~ ^[A-Za-z0-9_.-]+$ ]] || { sed -n '2,8p' "$0"; exit 2; }
+[[ -n "$cmd" && -n "$run" && "$run" =~ ^[A-Za-z0-9_-]+$ ]] || { sed -n '2,8p' "$0"; exit 2; }
 shift 2
 dir="$ROOT/$run"; state="$dir/state.env"; pg="mv-$run-pg"; redis="mv-$run-redis"
 
