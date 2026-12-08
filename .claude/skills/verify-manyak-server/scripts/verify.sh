@@ -7,6 +7,8 @@
 #   verify.sh sql <run> "<SQL>"  검증 DB에 psql을 실행한다(부수 효과 확인용)
 #   verify.sh down <run>        이 실행이 만든 프로세스와 컨테이너만 지운다. 증거는 남긴다
 set -euo pipefail
+# state.env에 실행 전용 JWT 키가 들어가므로 상태 디렉터리와 파일은 현재 사용자만 읽는다.
+umask 077
 
 REPO="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 ROOT="${MANYAK_VERIFY_ROOT:-/tmp/manyak-verify}"
