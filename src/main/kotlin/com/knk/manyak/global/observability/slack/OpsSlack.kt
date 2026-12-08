@@ -18,8 +18,18 @@ import java.time.Duration
 class OpsSlack(
     private val transport: SlackWebhookTransport,
     @Value("\${manyak.admin.web-base-url:https://admin.manyak.app}") adminWebBaseUrl: String,
+    @Value("\${manyak.slack.mention-user-ids:}") mentionUserIds: String = "",
 ) {
     private val adminBase = adminWebBaseUrl.trim().trimEnd('/')
+
+    /**
+     * 손이 가야 하는 알림(신고, 검수 보류)의 담당자 멘션 `<@ID> <@ID>`. 설정이 비면 빈 문자열이다.
+     * Slack 사용자 ID 형식만 받아 `<!channel>` 같은 방송 멘션이 설정 오입력으로 섞이지 않게 한다.
+     */
+    val mention: String = mentionUserIds.split(',').map(String::trim).filter(String::isNotEmpty)
+        .partition(USER_ID::matches)
+        .also { (_, rejected) -> if (rejected.isNotEmpty()) logger.warn("Slack 멘션 설정에서 사용자 ID 형식이 아닌 항목 {}개를 버립니다.", rejected.size) }
+        .first.joinToString(" ") { "<@$it>" }
 
     /** [alert]는 로그와 Sentry에 남기는 알림 이름(`결제`, `가입` 등)이다. */
     fun send(webhookUrl: String, alert: String, text: String) {
@@ -42,6 +52,7 @@ class OpsSlack(
 
     private companion object {
         val logger = LoggerFactory.getLogger(OpsSlack::class.java)
+        val USER_ID = Regex("[UW][A-Z0-9]+")
     }
 }
 
@@ -62,27 +73,29 @@ class RestSlackWebhookTransport : SlackWebhookTransport {
     }
 }
 
-/** 운영 알림 본문 규칙(platform 2-2의 1. 형식). */
+/** 운영 알림 본문 규칙(platform 2-2의 1. 형식). 굵은 제목 한 줄, 메타 한 줄, 필요하면 본문 인용 블록. */
 object SlackText {
-    private const val SEPARATOR = " | "
-    private const val UNKNOWN = "-"
     private val LINE_BREAK = Regex("\\r\\n|\\r|\\n")
 
+    /** 굵은 제목 줄. 멘션이 있으면 굵은 제목 뒤 공백 하나 뒤에 붙인다. */
+    fun title(text: String, mention: String = ""): String = if (mention.isEmpty()) "*$text*" else "*$text* $mention"
+
     /**
-     * 3줄 알림. 1줄과 2줄은 빈 값과 구분자를 빼고 값이 하나도 없는 줄은 뺀다. 3줄은 [requestLine]으로 만든 공통 칸이다.
+     * 메타 줄 `{도메인 값}, {닉네임}, {플랫폼}, {국가}, {언어}, {버전}, {관리자 링크}`. 없는 값은 빼고 하나도 없으면 빈 문자열이다.
+     * 버전은 요청 헤더 값이라 여기서 이스케이프한다.
      */
-    fun alert(first: List<String?>, second: List<String?>, third: String): String =
-        listOf(join(first), join(second), third).filter { it.isNotEmpty() }.joinToString("\n")
+    fun meta(
+        nickname: String?, platform: String?, country: String?, language: String?, version: String?,
+        first: String? = null, link: String? = null,
+    ): String = listOf(first, nickname, platform, country, language, version?.let(::escape), link)
+        .filterNot { it.isNullOrBlank() }.joinToString(", ")
 
-    /** 모든 사용자 알림의 3줄 `{플랫폼} | {국가} | {언어} | {버전} | {관리자 링크}`. 모르는 값은 칸을 빼지 않고 `-`로 채운다. */
-    fun requestLine(platform: String?, country: String?, language: String?, version: String?, link: String?): String =
-        listOf(platform, country, language, version?.let(::escape), link).joinToString(SEPARATOR) { it?.takeIf(String::isNotBlank) ?: UNKNOWN }
+    /** 요청 값으로 채운 메타. 플랫폼은 판정값의 표시다. */
+    fun meta(nickname: String?, request: OpsRequestContext, first: String? = null, link: String? = null): String =
+        meta(nickname, platform(request.platform), request.country, request.language, request.appVersion, first, link)
 
-    /** 요청 값으로 채운 3줄. 플랫폼은 판정값의 표시다. */
-    fun requestLine(request: OpsRequestContext, link: String?): String =
-        requestLine(platform(request.platform), request.country, request.language, request.appVersion, link)
-
-    private fun join(values: List<String?>) = values.filterNot { it.isNullOrBlank() }.joinToString(SEPARATOR)
+    /** 줄을 잇는다. 빈 줄(값이 없는 메타)은 뺀다. */
+    fun message(vararg lines: String): String = lines.filter(String::isNotEmpty).joinToString("\n")
 
     /** 사용자 입력에서 온 값의 Slack 특수 문자를 바꾼다. `&`를 먼저 바꿔 이중 치환을 막는다. */
     fun escape(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

@@ -14,12 +14,10 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionPhase
 import org.springframework.transaction.event.TransactionalEventListener
 import java.util.Locale
-import java.util.UUID
 
 /** 결제, 환불, 환불 번복 Slack 알림 한 건(PAYMENT 5-4-7). 주문 상태를 바꾼 트랜잭션 안에서 만들고 커밋 뒤에 보낸다. */
 data class PaymentAlert(
     val kind: Kind,
-    val orderPublicId: UUID,
     val userId: Long,
     val provider: CreditOrderProvider,
     val productId: String,
@@ -56,7 +54,7 @@ class PaymentAlerts(private val events: ApplicationEventPublisher) {
 
     private fun publish(kind: PaymentAlert.Kind, order: CreditOrder, amount: Long, shortfall: Long?, storeCountry: String?) =
         events.publishEvent(PaymentAlert(
-            kind, order.publicId, order.userId, order.provider, order.productId, order.priceKrw, amount, shortfall, order.sandbox,
+            kind, order.userId, order.provider, order.productId, order.priceKrw, amount, shortfall, order.sandbox,
             storeCountry, order.requestContext(),
         ))
 
@@ -88,31 +86,26 @@ class PaymentSlackNotifier(
         slack.send(webhookUrl, "결제", text(alert))
     }
 
-    /** 1줄은 사건만. 채널은 3줄 플랫폼으로 드러난다(저장한 요청 플랫폼, 없으면 채널로 정한 플랫폼). */
+    /** 제목은 사건, 가격, 수량. 채널은 메타의 플랫폼으로 드러난다(저장한 요청 플랫폼, 없으면 채널로 정한 플랫폼). 링크와 멘션은 없다. */
     internal fun text(alert: PaymentAlert): String {
         val channelPlatform = when (alert.provider) {
             CreditOrderProvider.GROBLE -> "Web"
             CreditOrderProvider.GOOGLE_PLAY -> "Android"
             CreditOrderProvider.APP_STORE -> "iOS"
         }
+        val price = SlackText.won(alert.priceKrw)
         val title = when (alert.kind) {
-            PaymentAlert.Kind.PURCHASE -> if (alert.sandbox) "🧪 결제(테스트)" else "💳 결제"
-            PaymentAlert.Kind.REFUND -> "↩️ 환불"
-            PaymentAlert.Kind.REINSTATE -> "🔁 환불 번복"
-        }
-        val amount = when (alert.kind) {
-            PaymentAlert.Kind.PURCHASE -> purchaseAmount(alert)
-            PaymentAlert.Kind.REFUND -> "${count(alert.amount)} 이프 회수" +
+            PaymentAlert.Kind.PURCHASE -> (if (alert.sandbox) "🧪 결제(테스트)" else "💳 결제") + " $price ${purchaseAmount(alert)}"
+            PaymentAlert.Kind.REFUND -> "↩️ 환불 $price 이프 ${count(alert.amount)} 회수" +
                 (alert.shortfall?.takeIf { it > 0 }?.let { " (부족 ${count(it)})" } ?: "")
-            PaymentAlert.Kind.REINSTATE -> "${count(alert.amount)} 이프 재적립"
+            PaymentAlert.Kind.REINSTATE -> "🔁 환불 번복 $price 이프 ${count(alert.amount)} 재적립"
         }
         val request = alert.request
-        return SlackText.alert(
-            listOf(title),
-            listOf(SlackText.nickname(accounts.profileOf(alert.userId)?.nickname), amount, SlackText.won(alert.priceKrw)),
-            SlackText.requestLine(
-                SlackText.platform(request.platform) ?: channelPlatform, alert.storeCountry ?: request.country, request.language,
-                request.appVersion, slack.adminLink("/payments/${alert.orderPublicId}"),
+        return SlackText.message(
+            SlackText.title(title),
+            SlackText.meta(
+                SlackText.nickname(accounts.profileOf(alert.userId)?.nickname), SlackText.platform(request.platform) ?: channelPlatform,
+                alert.storeCountry ?: request.country, request.language, request.appVersion,
             ),
         )
     }
@@ -123,8 +116,8 @@ class PaymentSlackNotifier(
      */
     private fun purchaseAmount(alert: PaymentAlert): String {
         val product = products.products.firstOrNull { it.id == alert.productId }?.takeIf { it.base + it.bonus == alert.amount }
-            ?: return "${count(alert.amount)} 이프"
-        return "${count(product.base)} 이프" + if (product.bonus > 0) " +${count(product.bonus)} 보너스" else ""
+            ?: return "이프 ${count(alert.amount)}"
+        return "이프 ${count(product.base)}" + if (product.bonus > 0) " +${count(product.bonus)} 보너스" else ""
     }
 
     private fun count(value: Long) = "%,d".format(value)

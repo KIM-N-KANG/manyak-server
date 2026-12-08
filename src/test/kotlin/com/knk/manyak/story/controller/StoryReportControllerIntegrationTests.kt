@@ -57,7 +57,8 @@ class StoryReportControllerIntegrationTests : IntegrationTest() {
 
         val text = slack.await("report").single()
         assertEquals(
-            "🚨 신고 | 스팸\n신고자 | 신고 대상 스토리\nWeb | KR | ko | 2026.12.1 | <https://admin.test/stories/${story.publicId}|관리자에서 보기>",
+            "*🚨 신고 스팸 \"신고 대상 스토리\"* <@U000TEST1> <@U000TEST2>\n" +
+                "신고자, Web, KR, ko, 2026.12.1, <https://admin.test/stories/${story.publicId}|관리자에서 보기>",
             text,
         )
         assertEquals(1, slack.quietly("report").size)

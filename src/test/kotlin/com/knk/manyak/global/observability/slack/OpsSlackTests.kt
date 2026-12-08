@@ -21,12 +21,28 @@ class OpsSlackTests {
     @BeforeEach fun start() { server = MockWebServer().apply { start() } }
     @AfterEach fun stop() { server.shutdown() }
 
-    @Test fun `1줄과 2줄은 빈 값과 구분자를 빼고 빈 줄은 없애며 3줄은 다섯 칸을 유지하고 모르는 값은 -로 채운다`() {
-        assertThat(SlackText.alert(listOf("💳 결제"), listOf("닉", null, "", "₩6,700"), SlackText.requestLine("iOS", "KR", "ko", "1.2.0", "<l|x>")))
-            .isEqualTo("💳 결제\n닉 | ₩6,700\niOS | KR | ko | 1.2.0 | <l|x>")
-        assertThat(SlackText.alert(listOf("💬 피드백"), emptyList(), SlackText.requestLine(null, null, "", null, null)))
-            .isEqualTo("💬 피드백\n- | - | - | - | -")
-        assertThat(SlackText.requestLine(OpsRequestContext("web", "JP", null, "<v>"), "link")).isEqualTo("Web | JP | - | &lt;v&gt; | link")
+    @Test fun `제목은 굵게 감싸고 멘션은 뒤에 공백 하나로 붙이며 메타는 빈 값을 빼고 쉼표로 잇고 빈 줄은 뺀다`() {
+        assertThat(SlackText.title("💳 결제 ₩6,700")).isEqualTo("*💳 결제 ₩6,700*")
+        assertThat(SlackText.title("🚨 신고", "<@U000TEST>")).isEqualTo("*🚨 신고* <@U000TEST>")
+        assertThat(SlackText.meta("닉", "iOS", null, "", "<v>", first = "시도 3회", link = "<l|x>"))
+            .isEqualTo("시도 3회, 닉, iOS, &lt;v&gt;, <l|x>")
+        assertThat(SlackText.meta(null, OpsRequestContext("web", "JP", "ja", null))).isEqualTo("Web, JP, ja")
+        assertThat(SlackText.meta(null, OpsRequestContext.NONE)).isEmpty()
+        assertThat(SlackText.message("*💬 피드백*", "", "> 본문")).isEqualTo("*💬 피드백*\n> 본문")
+        assertThat(SlackText.message("*🚀*", "")).isEqualTo("*🚀*")
+    }
+
+    @Test fun `멘션은 설정의 쉼표 구분 ID를 공백과 빈 항목을 빼고 잇고 설정이 비면 빈 문자열이다`() {
+        assertThat(OpsSlack(RestSlackWebhookTransport(), "https://admin.test", " U000TEST1 ,,U000TEST2, ").mention)
+            .isEqualTo("<@U000TEST1> <@U000TEST2>")
+        assertThat(OpsSlack(RestSlackWebhookTransport(), "https://admin.test", " ").mention).isEmpty()
+        assertThat(slack.mention).isEmpty()
+    }
+
+    @Test fun `멘션은 U나 W로 시작하는 대문자와 숫자의 사용자 ID만 받고 방송 멘션과 소문자 등 나머지는 버린다`() {
+        assertThat(OpsSlack(RestSlackWebhookTransport(), "https://admin.test", "U123> <!channel,<!here>,u000test,U000-TEST,W000TEST,U,U000TEST").mention)
+            .isEqualTo("<@W000TEST> <@U000TEST>")
+        assertThat(OpsSlack(RestSlackWebhookTransport(), "https://admin.test", "U123> <!channel,<!here>,@channel").mention).isEmpty()
     }
 
     @Test fun `사용자 값은 Slack 특수 문자를 바꾸고 닉네임은 앞 12자, 긴 글은 자르고 말줄임표를 붙인다`() {

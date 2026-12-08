@@ -67,7 +67,7 @@ class SocialConsentIntegrationTests : ConsentGateIntegrationTest() {
         complete(pending["consentToken"].asText()).expectStatus().isOk
         token("slack-sub")
 
-        assertThat(slack.await("signup").single()).startsWith("🎉 가입 | Google\n")
+        assertThat(slack.await("signup").single()).startsWith("*🎉 가입 Google*\n")
         assertThat(slack.quietly("signup")).hasSize(1)
     }
 

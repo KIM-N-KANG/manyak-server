@@ -24,10 +24,12 @@ class SlackStoryReportNotifier(
     @EventListener
     fun onStoryReported(event: StoryReportedEvent) = slack.send(webhookUrl, "신고", text(event))
 
-    internal fun text(event: StoryReportedEvent): String = SlackText.alert(
-        listOf("🚨 신고", reasonLabel(event.reason)),
-        listOf(SlackText.nickname(accounts.profileOf(event.reporterUserId)?.nickname), SlackText.excerpt(event.storyTitle, 20)),
-        SlackText.requestLine(event.request, slack.adminLink("/stories/${event.storyPublicId}")),
+    internal fun text(event: StoryReportedEvent): String = SlackText.message(
+        SlackText.title("🚨 신고 ${reasonLabel(event.reason)} \"${SlackText.excerpt(event.storyTitle, 20)}\"", slack.mention),
+        SlackText.meta(
+            SlackText.nickname(accounts.profileOf(event.reporterUserId)?.nickname), event.request,
+            link = slack.adminLink("/stories/${event.storyPublicId}"),
+        ),
     )
 
     private fun reasonLabel(reason: StoryReportReason) = when (reason) {

@@ -14,9 +14,9 @@ import java.util.concurrent.TimeUnit
 
 /** MODERATION 5-5 보류 알림. 가짜 HTTP 서버로 본문을 받는다. */
 class SlackSubmissionHeldNotifierTests {
-    private val slack = OpsSlack(RestSlackWebhookTransport(), "https://admin.test")
+    private val slack = OpsSlack(RestSlackWebhookTransport(), "https://admin.test", "U000TEST")
 
-    @Test fun `보류 웹훅은 종류, 사유와 시도 횟수, 접수 요청 때 저장한 값과 제출본 상세 링크를 3줄로 담는다`() {
+    @Test fun `보류 웹훅은 굵은 제목에 종류와 사유, 뒤에 담당자 멘션, 메타에 시도 횟수와 접수 요청 때 저장한 값, 끝에 제출본 상세 링크를 담는다`() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("ok"))
             val id = UUID.randomUUID()
@@ -25,10 +25,19 @@ class SlackSubmissionHeldNotifierTests {
             val body = JsonMapper().readTree(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
             assertEquals(setOf("text"), body.properties().map { it.key }.toSet())
             assertEquals(
-                "⏸️ 검수 보류 | 생성\n사유 MODEL_CALL_FAILED | 시도 3회\nAndroid | KR | ko | 1.9.2 | <https://admin.test/moderation/submissions/$id|관리자에서 보기>",
+                "*⏸️ 검수 보류 생성 MODEL_CALL_FAILED* <@U000TEST>\n시도 3회, Android, KR, ko, 1.9.2, <https://admin.test/moderation/submissions/$id|관리자에서 보기>",
                 body["text"].asString(),
             )
         }
+    }
+
+    @Test fun `멘션 설정이 비면 멘션 없이 보내고 저장한 요청 값이 없으면 메타에서 뺀다`() {
+        val id = UUID.randomUUID()
+        assertEquals(
+            "*⏸️ 검수 보류 수정 &lt;사유&gt;*\n시도 1회, <https://admin.test/moderation/submissions/$id|관리자에서 보기>",
+            SlackSubmissionHeldNotifier(OpsSlack(RestSlackWebhookTransport(), "https://admin.test"), "unused")
+                .text(SubmissionHeld(id, SubmissionKind.UPDATE, "<사유>", 1)),
+        )
     }
 
     @Test fun `미설정과 웹훅 실패는 보류 처리를 깨지 않는다`() {

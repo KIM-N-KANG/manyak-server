@@ -99,10 +99,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
             .containsExactly("ios", OpsSlackCaptureConfig.TEST_COUNTRY, "ja", "1.2.0")
-        assertThat(slack.await("payment").single()).isEqualTo(
-            "💳 결제\n구매 회원 | 4,800 이프 +200 보너스 | ₩6,700\n" +
-                "iOS | KR | ja | 1.2.0 | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
-        )
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, iOS, KR, ja, 1.2.0")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -111,10 +108,10 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
 
         purchase(reviewer, sign(sandbox(reviewer)), IOS_HEADERS)
 
-        assertThat(slack.await("payment").single().lines().first()).isEqualTo("🧪 결제(테스트)")
+        assertThat(slack.await("payment").single().lines().first()).startsWith("*🧪 결제(테스트) ₩")
     }
 
-    @Test fun `구매 알림이 먼저 만든 주문은 요청 값이 없어 iOS와 나머지 칸 -로 알리고 뒤이은 앱 요청은 보내지 않는다`() {
+    @Test fun `구매 알림이 먼저 만든 주문은 요청 값이 없어 메타를 닉네임과 iOS로만 알리고 뒤이은 앱 요청은 보내지 않는다`() {
         val user = user()
         val tx = transaction(user)
 
@@ -123,8 +120,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
 
         val order = orders.findAll().single()
         assertThat(order.requestPlatform).isNull()
-        assertThat(slack.await("payment").single().lines().last())
-            .isEqualTo("iOS | - | - | - | <https://admin.test/payments/${order.publicId}|관리자에서 보기>")
+        assertThat(slack.await("payment").single().lines().last()).isEqualTo("구매 회원, iOS")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -142,11 +138,10 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         notify(reversal)
         notify(reversal)
 
-        val link = "<https://admin.test/payments/${orders.findAll().single().publicId}|관리자에서 보기>"
         val texts = slack.await("payment", 3)
         assertThat(slack.quietly("payment")).hasSize(3)
-        assertThat(texts[1]).isEqualTo("↩️ 환불\n구매 회원 | 3,800 이프 회수 (부족 1,200) | ₩6,700\niOS | JP | ja | 1.2.0 | $link")
-        assertThat(texts[2]).isEqualTo("🔁 환불 번복\n구매 회원 | 3,800 이프 재적립 | ₩6,700\niOS | JP | ja | 1.2.0 | $link")
+        assertThat(texts[1]).isEqualTo("*↩️ 환불 ₩6,700 이프 3,800 회수 (부족 1,200)*\n구매 회원, iOS, JP, ja, 1.2.0")
+        assertThat(texts[2]).isEqualTo("*🔁 환불 번복 ₩6,700 이프 3,800 재적립*\n구매 회원, iOS, JP, ja, 1.2.0")
     }
 
     @Test fun `주문 없는 환불은 회수가 없어 환불 알림을 보내지 않는다`() {
@@ -342,7 +337,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(output).contains("App Store 서버 알림 무시: 주문과 거래의 환경이 다릅니다.")
         assertThat(output).doesNotContain(tx["transactionId"] as String)
         // 무시한 알림은 Slack 알림도 내지 않는다. 구매 적립의 테스트 결제 알림 한 건뿐이다(KNK-2393).
-        assertThat(slack.await("payment").single().lines().first()).isEqualTo("🧪 결제(테스트)")
+        assertThat(slack.await("payment").single().lines().first()).startsWith("*🧪 결제(테스트) ₩")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 

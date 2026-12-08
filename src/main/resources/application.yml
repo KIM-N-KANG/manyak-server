@@ -508,6 +508,8 @@ manyak:
     # 결제, 환불, 환불 번복과 가입 알림(platform 2-2, PAYMENT 5-4-7, ACCOUNT 5-4-7). 비어 있으면 생략한다.
     payment-webhook-url: ${MANYAK_SLACK_PAYMENT_WEBHOOK_URL:}
     signup-webhook-url: ${MANYAK_SLACK_SIGNUP_WEBHOOK_URL:}
+    # 신고와 검수 보류 알림에 멘션할 담당자 Slack 사용자 ID(쉼표 구분, platform 2-2). 비어 있으면 멘션 없이 보낸다.
+    mention-user-ids: ${MANYAK_SLACK_MENTION_USER_IDS:}
   google-form:
     # 구글 폼 formResponse 베이스 URL(교체 불필요, 테스트에서만 mock 으로 override).
     base-url: ${MANYAK_GOOGLE_FORM_BASE_URL:https://docs.google.com}

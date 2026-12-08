@@ -61,7 +61,6 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
 
     @Test fun `완료와 환불 통지는 주문에 저장한 요청 값으로 한 번씩 알리고 재전송은 보내지 않는다`() {
         val order = order(OpsRequestContext("web", "KR", "ko", "2026.12.1"))
-        val link = "<https://admin.test/payments/${order.publicId}|관리자에서 보기>"
 
         send(completed(order))
         send(completed(order))
@@ -70,8 +69,8 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
 
         val texts = slack.await("payment", 2)
         assertThat(slack.quietly("payment")).hasSize(2)
-        assertThat(texts[0]).isEqualTo("💳 결제\n웹훅 회원 | 4,800 이프 +200 보너스 | ₩4,800\nWeb | KR | ko | 2026.12.1 | $link")
-        assertThat(texts[1]).isEqualTo("↩️ 환불\n웹훅 회원 | 5,000 이프 회수 | ₩4,800\nWeb | KR | ko | 2026.12.1 | $link")
+        assertThat(texts[0]).isEqualTo("*💳 결제 ₩4,800 이프 4,800 +200 보너스*\n웹훅 회원, Web, KR, ko, 2026.12.1")
+        assertThat(texts[1]).isEqualTo("*↩️ 환불 ₩4,800 이프 5,000 회수*\n웹훅 회원, Web, KR, ko, 2026.12.1")
     }
 
     @Test fun `대기 주문 뒤 상품 설정이 바뀌어도 알림 수량은 주문에 고정한 총량이다`() {
@@ -81,14 +80,13 @@ class GrobleWebhookIntegrationTests : IntegrationTest() {
         send(completed(order))
 
         assertThat(walletService.balanceOf(order.userId)).isEqualTo(4500)
-        assertThat(slack.await("payment").single().lines()[1]).isEqualTo("웹훅 회원 | 4,500 이프 | ₩4,800")
+        assertThat(slack.await("payment").single().lines()[0]).isEqualTo("*💳 결제 ₩4,800 이프 4,500*")
     }
 
-    @Test fun `요청 값이 없는 그로블 주문은 Web과 나머지 칸 -로 알리고 선도착 환불은 회수가 없어 알리지 않는다`() {
+    @Test fun `요청 값이 없는 그로블 주문은 메타를 닉네임과 Web으로만 알리고 선도착 환불은 회수가 없어 알리지 않는다`() {
         val order = order()
         send(completed(order))
-        assertThat(slack.await("payment").single().lines().last())
-            .isEqualTo("Web | - | - | - | <https://admin.test/payments/${order.publicId}|관리자에서 보기>")
+        assertThat(slack.await("payment").single().lines().last()).isEqualTo("웹훅 회원, Web")
 
         slack.reset()
         val early = order()

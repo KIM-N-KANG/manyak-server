@@ -100,10 +100,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
             .containsExactly("android", OpsSlackCaptureConfig.TEST_COUNTRY, "ko", "1.9.2")
-        assertThat(slack.await("payment").single()).isEqualTo(
-            "💳 결제\n구매 회원 | 4,800 이프 +200 보너스 | ₩6,700\n" +
-                "Android | JP | ko | 1.9.2 | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
-        )
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, Android, JP, ko, 1.9.2")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -117,13 +114,10 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         reconciler.run()
         reconciler.run()
 
-        val order = orders.findAll().single()
         val texts = slack.await("payment", 2)
         assertThat(slack.quietly("payment")).hasSize(2)
-        assertThat(texts.last()).isEqualTo(
-            "↩️ 환불\n구매 회원 | 5,000 이프 회수 | ₩6,700\n" +
-                "Android | ${OpsSlackCaptureConfig.TEST_COUNTRY} | ko | 1.9.2 | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
-        )
+        assertThat(texts.last())
+            .isEqualTo("*↩️ 환불 ₩6,700 이프 5,000 회수*\n구매 회원, Android, ${OpsSlackCaptureConfig.TEST_COUNTRY}, ko, 1.9.2")
     }
 
     @Test fun `Slack 전송이 실패해도 적립은 커밋된 그대로이고 WARN을 남긴다`(output: CapturedOutput) {
@@ -139,13 +133,13 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
             .until { output.out.contains("결제 Slack 알림 발송에 실패했습니다.") }
     }
 
-    @Test fun `본문에 이메일, 회원 공개 식별자, IP 주소가 없다`() {
+    @Test fun `본문에 이메일, 회원과 주문 공개 식별자, IP 주소가 없다`() {
         val user = user()
         stub(user, "token-slack-privacy")
         purchase(user, "token-slack-privacy", headers = APP_HEADERS)
 
         assertThat(slack.await("payment").single()).doesNotContain(user.publicId.toString()).doesNotContain(OpsSlackCaptureConfig.TEST_ADDRESS)
-            .doesNotContain("@")
+            .doesNotContain(orders.findAll().single().publicId.toString()).doesNotContain("@")
     }
 
     // --- 구매 적립 ---

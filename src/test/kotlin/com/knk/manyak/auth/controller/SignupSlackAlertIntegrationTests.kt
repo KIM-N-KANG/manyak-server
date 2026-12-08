@@ -36,11 +36,6 @@ class SignupSlackAlertIntegrationTests : IntegrationTest() {
         return JsonMapper().readTree(body)["accessToken"].asString()
     }
 
-    private fun memberLink(provider: SocialProvider, sub: String): String {
-        val user = users.findById(socials.findByProviderAndProviderUserId(provider, sub)!!.userId).orElseThrow()
-        return "<https://admin.test/members/${user.publicId}|관리자에서 보기>"
-    }
-
     private fun nicknameOf(provider: SocialProvider, sub: String) =
         users.findById(socials.findByProviderAndProviderUserId(provider, sub)!!.userId).orElseThrow().nickname.take(12)
 
@@ -51,14 +46,12 @@ class SignupSlackAlertIntegrationTests : IntegrationTest() {
         ))
         login("kakao", "signup-sub")
 
-        assertThat(slack.await("signup").single()).isEqualTo(
-            "🎉 가입 | Kakao\n${nicknameOf(SocialProvider.KAKAO, "signup-sub")}\n" +
-                "Web | JP | ko | 2026.12.1 | ${memberLink(SocialProvider.KAKAO, "signup-sub")}",
-        )
+        assertThat(slack.await("signup").single())
+            .isEqualTo("*🎉 가입 Kakao*\n${nicknameOf(SocialProvider.KAKAO, "signup-sub")}, Web, JP, ko, 2026.12.1")
         assertThat(slack.quietly("signup")).hasSize(1)
     }
 
-    @Test fun `앱은 국가 DB로 국가를 정하고 찾지 못하거나 형식 아닌 값은 -이며 IP와 공개 식별자는 본문에 없다`() {
+    @Test fun `앱은 국가 DB로 국가를 정하고 찾지 못하거나 형식 아닌 값은 메타에서 빼며 IP와 공개 식별자는 본문에 없다`() {
         login("google", "ios-sub", mapOf(
             "X-Manyak-Platform" to "ios", "X-Manyak-App-Version" to "1.2.0", "X-Forwarded-For" to OpsSlackCaptureConfig.TEST_ADDRESS,
             "Accept-Language" to "*",
@@ -66,12 +59,13 @@ class SignupSlackAlertIntegrationTests : IntegrationTest() {
         login("kakao", "unknown-sub", mapOf("X-Manyak-Platform" to "android", "X-Forwarded-For" to "198.51.100.9"))
 
         val texts = slack.await("signup", 2)
-        val ios = texts.single { it.startsWith("🎉 가입 | Google") }
-        assertThat(ios.lines().last()).startsWith("iOS | ${OpsSlackCaptureConfig.TEST_COUNTRY} | - | 1.2.0 | <")
-        assertThat(texts.single { it.startsWith("🎉 가입 | Kakao") }.lines().last()).startsWith("Android | - | - | - | <")
+        val ios = texts.single { it.startsWith("*🎉 가입 Google*") }
+        assertThat(ios.lines().last()).isEqualTo("${nicknameOf(SocialProvider.GOOGLE, "ios-sub")}, iOS, ${OpsSlackCaptureConfig.TEST_COUNTRY}, 1.2.0")
+        assertThat(texts.single { it.startsWith("*🎉 가입 Kakao*") }.lines().last())
+            .isEqualTo("${nicknameOf(SocialProvider.KAKAO, "unknown-sub")}, Android")
         val google = users.findById(socials.findByProviderAndProviderUserId(SocialProvider.GOOGLE, "ios-sub")!!.userId).orElseThrow()
         assertThat(ios).doesNotContain(OpsSlackCaptureConfig.TEST_ADDRESS).doesNotContain("user@example.com")
-        assertThat(ios.split(google.publicId.toString())).describedAs("공개 식별자는 링크 경로에만").hasSize(2)
+        assertThat(ios).doesNotContain(google.publicId.toString()).doesNotContain("admin.test")
     }
 
     @Test fun `탈퇴 뒤 같은 소셜 신원으로 재가입하면 재가입으로 알린다`() {
@@ -82,7 +76,7 @@ class SignupSlackAlertIntegrationTests : IntegrationTest() {
         login("google", "rejoin-sub")
 
         val rejoined = slack.await("signup", 2).last()
-        assertThat(rejoined.lines()[1]).isEqualTo("${nicknameOf(SocialProvider.GOOGLE, "rejoin-sub")} | 재가입")
+        assertThat(rejoined.lines()[0]).isEqualTo("*🎉 재가입 Google*")
     }
 
     @Test fun `Slack 전송이 실패해도 가입은 성공하고 WARN을 남긴다`(output: CapturedOutput) {
