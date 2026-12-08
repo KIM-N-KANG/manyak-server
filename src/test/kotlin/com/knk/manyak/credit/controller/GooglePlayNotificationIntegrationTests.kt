@@ -84,10 +84,7 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
 
         val order = orders.findAll().single()
         assertThat(order.requestPlatform).isNull()
-        assertThat(slack.await("payment").single()).isEqualTo(
-            "💳 결제\n구매 회원 | 4,800 이프 +200 보너스 | ₩6,700\n" +
-                "Android | JP | - | - | <https://admin.test/payments/${order.publicId}|관리자에서 보기>",
-        )
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, Android, JP")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 

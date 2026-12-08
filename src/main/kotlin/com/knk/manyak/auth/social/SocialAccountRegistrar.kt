@@ -222,7 +222,7 @@ class SocialAccountRegistrar(
             }
         }
         // 가입 Slack 알림(ACCOUNT 5-4-7). 이 트랜잭션이 커밋된 뒤 보낸다. 요청 값은 비동기 리스너가 읽지 못해 여기서 담는다.
-        events.publishEvent(AccountCreated(user.publicId, user.nickname, provider, tombstone != null, requestContexts.current()))
+        events.publishEvent(AccountCreated(user.nickname, provider, tombstone != null, requestContexts.current()))
         return user
     }
 

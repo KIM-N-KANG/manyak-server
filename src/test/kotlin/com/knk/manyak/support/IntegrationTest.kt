@@ -109,6 +109,8 @@ import java.util.concurrent.Executor
         "manyak.slack.report-webhook-url=${SlackCapture.HOOK_BASE}report",
         "manyak.slack.moderation-webhook-url=${SlackCapture.HOOK_BASE}moderation",
         "manyak.admin.web-base-url=https://admin.test",
+        // 가짜 담당자 ID. 쉼표 구분의 공백과 빈 항목을 거르는지도 함께 본다. 환경변수의 실제 ID가 섞이지 않게 덮어쓴다.
+        "manyak.slack.mention-user-ids= U000TEST1 ,,U000TEST2",
         "manyak.google-form.feedback.form-id=",
     ],
 )

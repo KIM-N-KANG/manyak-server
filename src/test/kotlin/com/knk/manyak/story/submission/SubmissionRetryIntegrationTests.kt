@@ -59,8 +59,8 @@ class SubmissionRetryIntegrationTests : IntegrationTest() {
         }
 
         assertEquals(
-            "⏸️ 검수 보류 | 수정\n사유 MODEL_CALL_FAILED | 시도 3회\n" +
-                "iOS | NZ | ko | 1.2.0 | <https://admin.test/moderation/submissions/${row.publicId}|관리자에서 보기>",
+            "*⏸️ 검수 보류 수정 MODEL_CALL_FAILED* <@U000TEST1> <@U000TEST2>\n" +
+                "시도 3회, iOS, NZ, ko, 1.2.0, <https://admin.test/moderation/submissions/${row.publicId}|관리자에서 보기>",
             slack.await("moderation").single(),
         )
         assertFalse(slack.texts("moderation").single().contains(com.knk.manyak.support.OpsSlackCaptureConfig.TEST_ADDRESS))

@@ -17,7 +17,7 @@ data class SubmissionHeld(
 
 /**
  * 보류 전환 커밋 뒤 한 번 발송한다(MODERATION 5-4-7, platform 2-2 형식). 호출자는 이미 전용 검수 실행기이며 기본 @Async를 쓰지 않는다.
- * 전용 웹훅이 비면 신고 웹훅을 쓰고(설정), 둘 다 없으면 경고 로그만 남긴다. 3줄은 제출본에 저장한 접수 요청의 값이다.
+ * 전용 웹훅이 비면 신고 웹훅을 쓰고(설정), 둘 다 없으면 경고 로그만 남긴다. 메타는 제출본에 저장한 접수 요청의 값이다.
  */
 @Component
 class SlackSubmissionHeldNotifier(
@@ -35,9 +35,12 @@ class SlackSubmissionHeldNotifier(
         slack.send(webhookUrl, "검수 보류", text(event))
     }
 
-    internal fun text(event: SubmissionHeld): String = SlackText.alert(
-        listOf("⏸️ 검수 보류", if (event.kind == SubmissionKind.CREATE) "생성" else "수정"),
-        listOf("사유 ${SlackText.escape(event.reason)}", "시도 ${event.attempts}회"),
-        SlackText.requestLine(event.request, slack.adminLink("/moderation/submissions/${event.submissionId}")),
+    internal fun text(event: SubmissionHeld): String = SlackText.message(
+        SlackText.title(
+            "⏸️ 검수 보류 ${if (event.kind == SubmissionKind.CREATE) "생성" else "수정"} ${SlackText.escape(event.reason)}", slack.mention,
+        ),
+        SlackText.meta(
+            null, event.request, first = "시도 ${event.attempts}회", link = slack.adminLink("/moderation/submissions/${event.submissionId}"),
+        ),
     )
 }
