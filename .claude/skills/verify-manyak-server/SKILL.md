@@ -33,7 +33,8 @@ $V up <run>            # 예: $V up knk2400
 - `READY run=<run> baseUrl=http://localhost:<port> ...` 줄이 나오면 사용 가능하다. 이 줄은 `/actuator/health/readiness`가 UP일 때만 나온다. PostgreSQL 준비는 TCP `pg_isready`로 확인한다(initdb 중에는 유닉스 소켓만 열려 있다).
 - 이미 빌드한 jar로 다시 띄울 때만 `SKIP_BUILD=1 $V up <run>`. 코드를 바꿨으면 빌드를 건너뛰지 않는다.
 - 상태와 산출물: `/tmp/manyak-verify/<run>/`(`state.env`, `server.log`, `evidence/`). `MANYAK_VERIFY_ROOT`로 바꿀 수 있다.
-- 주입하는 환경 변수는 기본값 없는 다섯 키(`MANYAK_DB_URL`, `MANYAK_DB_USERNAME`, `MANYAK_DB_PASSWORD`, `MANYAK_AI_BASE_URL`, `MANYAK_CORS_ALLOWED_ORIGINS`)와 Redis 주소, 실행 전용 `MANYAK_AUTH_JWT_SECRET`뿐이다. `.env`는 읽지 않는다. 다른 설정이 필요한 기능은 스크립트의 `up` 환경 변수 목록에 더해 검증하고, 그 사실을 보고한다.
+- server는 `env -i`로 띄운다. 넘기는 환경 변수는 `PATH`, `HOME`, `TMPDIR`, `LANG`과 기본값 없는 다섯 키(`MANYAK_DB_URL`, `MANYAK_DB_USERNAME`, `MANYAK_DB_PASSWORD`, `MANYAK_AI_BASE_URL`, `MANYAK_CORS_ALLOWED_ORIGINS`), Redis 주소, 실행 전용 `MANYAK_AUTH_JWT_SECRET`뿐이다(스크립트의 `APP_ENV_KEYS`). 셸에 Slack 웹훅, Google Form, Amplitude, Sentry, OTEL, AWS 값이 있어도 넘어가지 않고, 그 키들은 `application.yml` 기본값(빈 값, off)으로 남는다. `.env`는 읽지 않는다. 다른 설정이 필요한 기능은 `up`의 `env -i` 목록과 `APP_ENV_KEYS`에 함께 더해 검증하고, 그 사실을 보고한다. 운영 연동 키는 더하지 않는다.
+- server는 `--server.address=127.0.0.1`로 루프백에만 묶는다. ijhttp 컨테이너는 `host.docker.internal`로 닿는다(OrbStack에서 확인).
 
 ## 점검(Doctor)
 
@@ -43,7 +44,7 @@ $V up <run>            # 예: $V up knk2400
 $V doctor <run>
 ```
 
-server 프로세스 생존, 포트를 이 실행의 pid가 점유, readiness UP, `/actuator/info`의 `build.commit`이 기동 시점 HEAD와 같음, 현재 HEAD가 그대로임, Flyway 실패 이력 없음을 확인한다. HEAD가 바뀌었으면(커밋, 리베이스) 옛 코드를 검증하는 중이니 `down` 후 `up`한다.
+server 프로세스 생존, 포트를 이 실행의 pid가 점유, `127.0.0.1`에만 바인딩, 실행 중인 server의 실제 환경 변수(`ps -E`)가 허용 목록뿐(외부 연동 키가 있으면 FAIL과 함께 키 이름을 출력), 상태 디렉터리 700과 `state.env` 600, readiness UP, `/actuator/info`의 `build.commit`이 기동 시점 HEAD와 같음, 현재 HEAD가 그대로임, Flyway 실패 이력 없음을 확인한다. HEAD가 바뀌었으면(커밋, 리베이스) 옛 코드를 검증하는 중이니 `down` 후 `up`한다.
 
 ## 조작(Drive)
 
@@ -81,7 +82,8 @@ $V sql <run> "select count(*) from admin_audit_logs"
 
 ## 증거(Evidence)
 
-- `$V http`는 실행마다 `/tmp/manyak-verify/<run>/evidence/<시각>/`에 `transcript.txt`(요청과 응답 헤더, 본문, 단언 결과)와 `report.xml`(JUnit)을 남긴다.
+- `$V http`는 실행마다 `/tmp/manyak-verify/<run>/evidence/<시각>/`에 `transcript.txt`(요청과 응답 헤더, 본문, 단언 결과)와 `report.xml`(JUnit)을 남긴다. 두 파일 모두 `Authorization` 헤더 값, JWT 모양 문자열, 변수 표의 `...Token` 값을 가린다(`<masked>`, `<jwt>`).
+- 상태와 증거 디렉터리는 700, 파일은 600이다. 이미 있으면 현재 사용자 소유인지 확인하고 권한을 맞추며, 심볼릭 링크이거나 소유자가 다르면 거부한다.
 - 증명 기준: 사용자가 부르는 공개 경로를 쓴다. 상태를 바꾸는 요청은 다른 경로로 다시 읽어 결과를 확인한다(예: 지급 뒤 `/me`의 `creditBalance`, 생성 뒤 상세 조회). 기록이 남아야 하는 동작은 `$V sql`로 행을 확인한다. 상태 코드 200만으로 판정하지 않는다.
 - 토큰 서명은 실제 Google, Kakao, Apple 로그인을 대신하는 것이다. 외부 IdP 경계만 건너뛰고 그 뒤의 인증 필터와 사용자 조회는 실제 코드가 처리한다. 로그인, refresh, 소셜 연동 자체를 바꿨다면 이 스킬로 증명되지 않는다고 보고한다.
 - 보고에는 실행한 명령, 통과와 실패 개수, 실패 분류, 증거 경로를 적는다.
@@ -92,7 +94,7 @@ $V sql <run> "select count(*) from admin_audit_logs"
 $V down <run>
 ```
 
-`state.env`에 적힌 pid만 끄고(프로세스 이름으로 죽이지 않는다) 라벨 `manyak-verify.run=<run>`이 붙은 컨테이너(이름이 같아도 라벨이 없으면 지우지 않는다), jar, `http` 복사본을 지운다. `evidence/`와 `server.log`는 남는다. 실패한 `up` 뒤에도 `down`을 실행해 컨테이너가 남지 않게 한다. 다 본 증거는 `rm -rf /tmp/manyak-verify/<run>`으로 지운다.
+`state.env`에 적힌 pid만 끄고(프로세스 이름으로 죽이지 않는다) `up`이 `state.env`에 기록한 정확한 컨테이너 ID(`PG_CID`, `REDIS_CID`)만 지운 뒤 jar, `http` 복사본을 지운다. 이름이나 라벨이 같아도 기록되지 않은 컨테이너는 지우지 않고, `state.env`가 없으면 아무것도 지우지 않는다. `evidence/`와 `server.log`는 남는다. `up`은 컨테이너를 만들자마자 ID를 기록하므로 실패한 `up` 뒤에도 `down`으로 정리된다. 다 본 증거는 `rm -rf /tmp/manyak-verify/<run>`으로 지운다.
 
 ## 테스트 실행
 
