@@ -89,8 +89,10 @@ class AppStoreNotificationService(
         val order = orders.findByProviderRef(transaction.transactionId)
         if (order != null && order.provider != CreditOrderProvider.APP_STORE) return ignored(type, "다른 제공자의 주문")
         if (order != null && order.sandbox != transaction.sandbox) {
-            // Sandbox와 운영 거래 ID가 겹친 주문이다. 다른 환경의 알림이 주문, 원장, 잔액을 바꾸지 않게 모든 종류를 여기서 무시한다
-            // (PAYMENT 5-5 "환경이 다른 주문의 서버 알림", 결정 31). 거래 ID 원문은 남기지 않는다.
+            // Sandbox와 운영 거래 ID가 겹친 주문이다. 다른 환경의 알림이 주문, 원장, 잔액을 바꾸지 않게 여기서 무시한다
+            // (PAYMENT 5-5 "환경이 다른 주문의 서버 알림", 결정 31). 소비 정보 요청은 주문과 연결하지 않고 요청만 기록한다.
+            // 거래 ID 원문은 남기지 않는다.
+            if (type == CONSUMPTION_REQUEST) return recordConsumptionRequest(notification, null)
             logger.info("App Store 서버 알림 무시: 주문과 거래의 환경이 다릅니다. type={}, orderId={}, orderSandbox={}", type, order.publicId, order.sandbox)
             return "ignored"
         }

@@ -263,6 +263,25 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(output).doesNotContain(tx["transactionId"] as String)
     }
 
+    @Test fun `Sandbox 주문과 같은 거래 ID의 Production 소비 정보 요청은 주문과 연결하지 않고 요청만 기록한다`(output: CapturedOutput) {
+        val reviewer = sandboxReviewer()
+        val tx = sandbox(reviewer)
+        purchase(reviewer, sign(tx))
+        val uuid = UUID.randomUUID()
+        val recorded = notificationMetric("consumption_request")
+        val ignored = notificationMetric("ignored")
+
+        notify(notification("CONSUMPTION_REQUEST", tx + ("environment" to "Production"), uuid = uuid))
+
+        val order = orders.findAll().single()
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(walletService.balanceOf(reviewer.id)).isEqualTo(5000)
+        assertThat(notificationMetric("consumption_request") - recorded).isEqualTo(1.0)
+        assertThat(notificationMetric("ignored") - ignored).isZero()
+        val line = output.all.lines().single { it.contains("App Store 소비 정보 요청") && it.contains(uuid.toString()) }
+        assertThat(line).contains("orderId=없음").doesNotContain(order.publicId.toString()).doesNotContain(tx["transactionId"] as String)
+    }
+
     @Test fun `허용 회원이 같은 Sandbox 거래를 다시 보내면 같은 주문으로 응답하고 한 번만 적립한다`() {
         val reviewer = sandboxReviewer()
         val signed = sign(sandbox(reviewer))
