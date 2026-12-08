@@ -82,8 +82,10 @@ $V sql <run> "select count(*) from admin_audit_logs"
 
 ## 증거(Evidence)
 
-- `$V http`는 실행마다 `/tmp/manyak-verify/<run>/evidence/<시각>/`에 `transcript.txt`(요청과 응답 헤더, 본문, 단언 결과)와 `report.xml`(JUnit)을 남긴다. 두 파일 모두 `Authorization` 헤더 값, JWT 모양 문자열, 변수 표의 `...Token` 값을 가린다(`<masked>`, `<jwt>`).
+- `$V http`는 실행마다 `mktemp -d`로 새로 만든 `/tmp/manyak-verify/<run>/evidence/<시각>.<임의 6자>/`에 `transcript.txt`(요청과 응답 헤더, 본문, 단언 결과)와 `report.xml`(JUnit)을 남긴다. 두 파일 모두 `Authorization` 헤더 값, JWT 모양 문자열, 변수 표의 `...Token` 값을 가린다(`<masked>`, `<jwt>`).
 - 상태와 증거 디렉터리는 700, 파일은 600이다. 이미 있으면 현재 사용자 소유인지 확인하고 권한을 맞추며, 심볼릭 링크이거나 소유자가 다르면 거부한다.
+- `state.env`, `server.log`, `app.jar`, `transcript.txt`, `report.xml`은 같은 디렉터리의 새 임시 파일에 쓴 뒤 바꿔 넣는다. 목적지가 링크이거나 일반 파일이 아니면 쓰기 전에 거부한다.
+- `state.env`는 `source`하지 않는다. 현재 사용자 소유의 600 일반 파일인지 확인하고, 허용 키(`PG_CID`, `REDIS_CID`, `PORT`, `PG_PORT`, `REDIS_PORT`, `PID`, `JWT_SECRET`, `COMMIT`)의 `KEY=VALUE`만 값 형식을 검사해 읽는다. 그 밖의 줄이나 값이 있으면 중단한다.
 - 증명 기준: 사용자가 부르는 공개 경로를 쓴다. 상태를 바꾸는 요청은 다른 경로로 다시 읽어 결과를 확인한다(예: 지급 뒤 `/me`의 `creditBalance`, 생성 뒤 상세 조회). 기록이 남아야 하는 동작은 `$V sql`로 행을 확인한다. 상태 코드 200만으로 판정하지 않는다.
 - 토큰 서명은 실제 Google, Kakao, Apple 로그인을 대신하는 것이다. 외부 IdP 경계만 건너뛰고 그 뒤의 인증 필터와 사용자 조회는 실제 코드가 처리한다. 로그인, refresh, 소셜 연동 자체를 바꿨다면 이 스킬로 증명되지 않는다고 보고한다.
 - 보고에는 실행한 명령, 통과와 실패 개수, 실패 분류, 증거 경로를 적는다.
