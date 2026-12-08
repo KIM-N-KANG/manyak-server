@@ -207,6 +207,8 @@ class SecurityConfig {
         // 여기에 든 경로는 permitAll이면서 동시에 Bearer 토큰 resolve를 건너뛴다(만료/위조 헤더 무시).
         val BEARER_SKIP_MATCHERS = arrayOf(
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/home"),
+            // 앱 버전 정책은 로그인 없이 앱 시작과 포그라운드 복귀마다 부르므로 만료 토큰으로 막히지 않게 한다(ACCOUNT 4-2-29).
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/app-version-policies/{platform}"),
             // 공지 공개 조회는 게스트·만료 토큰·관리자 토큰 모두 동일하게 처리한다.
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/notices"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/notices/{noticeId}"),

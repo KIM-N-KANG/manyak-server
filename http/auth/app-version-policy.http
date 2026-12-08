@@ -1,0 +1,120 @@
+### 앱 버전 정책(강제 업데이트) 수동 검증 — GET /api/v1/app-version-policies/{platform}
+### IntelliJ HTTP Client / VS Code REST Client 호환.
+###
+### ACCOUNT 4-1-18, 4-2-29:
+###   정책 조회    GET /app-version-policies/{ios|android} → 200 {platform, minimumVersion, recommendedVersion, storeUrl}
+###   요청 거절    최소 버전보다 낮은 ios, android 요청 → 426 {code: "APP_UPDATE_REQUIRED"} (인증 판정보다 먼저)
+###   막지 않음    버전 헤더 없음, 형식 아닌 버전, web, 최소 버전 미설정 플랫폼, 정책 조회 경로, 웹훅(/api/v1/webhooks/**), 관리자(/api/v1/admin/**)
+###                웹훅과 관리자 경로는 앱 요청이 아니라 판정하지 않습니다(필터 단위 테스트가 확인, 여기서는 요청 예시를 두지 않음).
+###
+### 사전 준비: 아래 환경 변수로 서버를 띄웁니다(bootRun은 셸 env를 받지 않으니 IntelliJ 실행 구성이나 application-local에 넣습니다).
+###   MANYAK_APP_VERSION_IOS_MINIMUM=1.0.0
+###   MANYAK_APP_VERSION_IOS_RECOMMENDED=1.1.0
+###   MANYAK_APP_VERSION_IOS_STORE_URL=https://apps.apple.com/app/id0000000000
+### 최소 버전을 비우면 3번, 4번의 426 대신 200이 나와야 합니다(아무도 막지 않음).
+### 위에서부터 순서대로 실행합니다.
+
+@baseUrl = http://localhost:8080
+
+### 0. 헬스 체크
+GET {{baseUrl}}/actuator/health
+
+### 1. iOS 정책 조회 — 로그인 없이 200, 위조 토큰도 무시
+GET {{baseUrl}}/api/v1/app-version-policies/ios
+Authorization: Bearer not-a-token
+
+> {%
+    client.test("200이다", () => {
+        client.assert(response.status === 200, `200이 아닙니다. actual=${response.status}`);
+    });
+    client.test("설정값이 세 자리 버전으로 온다", () => {
+        const b = response.body;
+        client.assert(b.platform === "ios", `platform=${b.platform}`);
+        client.assert(b.minimumVersion === "1.0.0", `minimumVersion=${b.minimumVersion}`);
+        client.assert(b.recommendedVersion === "1.1.0", `recommendedVersion=${b.recommendedVersion}`);
+        client.assert(typeof b.storeUrl === "string" && b.storeUrl.startsWith("https://"), `storeUrl=${b.storeUrl}`);
+    });
+%}
+
+### 2. Android 정책 조회 — 최소 버전을 넣지 않았으면 null, 스토어 링크는 기본값
+GET {{baseUrl}}/api/v1/app-version-policies/android
+
+> {%
+    client.test("200과 기본 스토어 링크", () => {
+        client.assert(response.status === 200, `actual=${response.status}`);
+        client.assert(response.body.storeUrl === "https://play.google.com/store/apps/details?id=app.manyak",
+            `storeUrl=${response.body.storeUrl}`);
+    });
+%}
+
+### 3. 최소 버전보다 낮은 iOS 앱 — 공개 경로도 426
+GET {{baseUrl}}/api/v1/stories/home
+X-Manyak-Platform: ios
+X-Manyak-App-Version: 0.9.0
+
+> {%
+    client.test("426 APP_UPDATE_REQUIRED", () => {
+        client.assert(response.status === 426, `actual=${response.status}`);
+        client.assert(response.body.code === "APP_UPDATE_REQUIRED", `code=${response.body.code}`);
+    });
+%}
+
+### 4. 최소 버전보다 낮은 iOS 앱 — 인증 필수 경로도 토큰 없이 401이 아니라 426
+GET {{baseUrl}}/api/v1/auth/me
+X-Manyak-Platform: ios
+X-Manyak-App-Version: 0.9.0
+
+> {%
+    client.test("401이 아니라 426", () => {
+        client.assert(response.status === 426, `actual=${response.status}`);
+    });
+%}
+
+### 5. 최소 버전보다 낮아도 정책 조회는 200
+GET {{baseUrl}}/api/v1/app-version-policies/ios
+X-Manyak-Platform: ios
+X-Manyak-App-Version: 0.9.0
+
+> {%
+    client.test("정책 조회는 거절하지 않는다", () => {
+        client.assert(response.status === 200, `actual=${response.status}`);
+    });
+%}
+
+### 6. 막지 않음 — 최소 버전과 같음
+GET {{baseUrl}}/api/v1/stories/home
+X-Manyak-Platform: ios
+X-Manyak-App-Version: 1.0.0
+
+> {%
+    client.test("200", () => client.assert(response.status === 200, `actual=${response.status}`));
+%}
+
+### 7. 막지 않음 — 버전 헤더 없음(헤더를 보내지 않는 옛 앱)
+GET {{baseUrl}}/api/v1/stories/home
+X-Manyak-Platform: ios
+
+> {%
+    client.test("200", () => client.assert(response.status === 200, `actual=${response.status}`));
+%}
+
+### 8. 막지 않음 — 웹
+GET {{baseUrl}}/api/v1/stories/home
+X-Manyak-Platform: web
+X-Manyak-App-Version: 0.1.0
+
+> {%
+    client.test("200", () => client.assert(response.status === 200, `actual=${response.status}`));
+%}
+
+### 9. 에러 — 지원하지 않는 플랫폼은 400
+GET {{baseUrl}}/api/v1/app-version-policies/web
+
+> {%
+    client.test("400", () => client.assert(response.status === 400, `actual=${response.status}`));
+%}
+
+### 10. 자유 조회 — 버전과 플랫폼을 바꿔 가며 눈으로 확인
+GET {{baseUrl}}/api/v1/stories/home
+X-Manyak-Platform: android
+X-Manyak-App-Version: 1.11.0

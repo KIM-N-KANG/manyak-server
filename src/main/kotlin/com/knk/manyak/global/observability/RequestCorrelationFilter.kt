@@ -52,10 +52,8 @@ class RequestCorrelationFilter(
         MDC.put(MdcKeys.REQUEST_ID, requestId)
         MDC.put(MdcKeys.SESSION_ID, rawSessionId ?: UNKNOWN)
         MDC.put(MdcKeys.DEVICE_ID_HASH, forwardedDeviceHash ?: rawDeviceId?.let(deviceIdHasher::hash) ?: UNKNOWN)
-        // 요청 플랫폼(ACCOUNT 결정 22): 플랫폼 헤더의 알려진 값 > 앱 버전 헤더가 있으면 Android(옛 Android 앱) > unknown.
-        // 모르는 값은 헤더가 없는 것으로 보고 요청은 막지 않는다.
         val appVersion = request.getHeader(HEADER_APP_VERSION)
-        MDC.put(MdcKeys.PLATFORM, request.getHeader(HEADER_PLATFORM)?.takeIf { it in PLATFORMS } ?: appVersion?.let { "android" } ?: UNKNOWN)
+        MDC.put(MdcKeys.PLATFORM, RequestPlatform.resolve(request.getHeader(HEADER_PLATFORM), appVersion))
         MDC.put(MdcKeys.APP_VERSION, appVersion?.takeIf { it.length in 1..50 } ?: UNKNOWN)
         try {
             AnalyticsDeviceContext.with(AnalyticsDeviceContext.Values(rawDeviceId)) {
@@ -108,7 +106,6 @@ class RequestCorrelationFilter(
         const val HEADER_REQUEST_ID = "X-Manyak-Request-Id"
         const val HEADER_APP_VERSION = "X-Manyak-App-Version"
         const val HEADER_PLATFORM = "X-Manyak-Platform"
-        private val PLATFORMS = setOf("ios", "android", "web")
         const val UNKNOWN = "unknown"
         private val INTERNAL_API_MATCHER = PathPatternRequestMatcher.withDefaults().matcher("/internal/**")
         private val DEVICE_HASH_PATTERN = Regex("device_hash_[0-9a-f]{16}")
