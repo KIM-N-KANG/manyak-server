@@ -85,7 +85,8 @@ token() {
   [[ "${1:-}" == --admin ]] && { admin=1; shift; }
   [[ $# -gt 0 ]] && nick="$1"
   local row uid pub
-  row="$(psql_q -c "insert into users(nickname) values ('${nick//\'/\'\'}') returning id, public_id" | head -1)"
+  # psql 변수 :'nick'이 값을 따옴표 처리한다. -c는 변수를 치환하지 않아 표준 입력으로 보낸다.
+  row="$(echo "insert into users(nickname) values (:'nick') returning id, public_id;" | psql_q -v nick="$nick" | head -1)"
   uid="${row%%|*}"; pub="${row##*|}"
   [[ $admin == 1 ]] && psql_q -c "insert into admin_accounts(user_id) values ($uid)" >/dev/null
   # JwtTokenProvider와 같은 형식이다: HS256, iss=manyak, sub=public_id. 관리자 토큰만 aud=manyak-admin을 싣는다.
