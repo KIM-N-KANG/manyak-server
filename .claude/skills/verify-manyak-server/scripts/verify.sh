@@ -5,6 +5,7 @@
 #   verify.sh token <run> [--admin] [닉네임]   회원(또는 관리자)을 만들고 access 토큰을 출력한다
 #   verify.sh http <run> <http/ 기준 파일>... [VAR=값]...   http/*.http를 IntelliJ HTTP Client CLI로 실행한다
 #   verify.sh sql <run> "<SQL>"  검증 DB에 psql을 실행한다(부수 효과 확인용)
+#   verify.sh url <run>         검증한 state에서 서버 주소(http://127.0.0.1:<port>)만 출력한다
 #   verify.sh down <run>        이 실행이 만든 프로세스와 컨테이너만 지운다. 증거는 남긴다
 set -euo pipefail
 # state.env에 실행 전용 JWT 키가 들어가므로 상태 디렉터리와 파일은 현재 사용자만 읽는다.
@@ -201,11 +202,11 @@ http() {
 
 sql() { load; psql_q -c "$1"; }
 
-mask() {
-  sed -E -e 's/([Aa]uthorization:[[:space:]]*)[^[:space:]].*/\1<masked>/' \
-    -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/<jwt>/g' \
-    -e 's/(Token[[:space:]]*=[[:space:]]*)[^[:space:]│]+/\1<masked>/g'
-}
+# 가리는 규칙은 mask.sed에 있고 mask-test.sh가 시험한다.
+mask() { sed -E -f "$(dirname "$0")/mask.sed"; }
+
+# 검증된 state에서 서버 주소만 출력한다. curl 예제가 state.env를 source하지 않게 한다.
+url() { load; echo "http://127.0.0.1:$PORT"; }
 
 down() {
   # state가 없으면 이 실행이 만든 것을 알 수 없으므로 아무것도 지우지 않는다.
@@ -221,6 +222,6 @@ down() {
 }
 
 case "$cmd" in
-  up) up ;; doctor) doctor ;; token) token "$@" ;; http) http "$@" ;; sql) sql "$@" ;; down) down ;;
+  up) up ;; doctor) doctor ;; token) token "$@" ;; http) http "$@" ;; sql) sql "$@" ;; url) url ;; down) down ;;
   *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

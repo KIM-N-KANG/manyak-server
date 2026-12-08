@@ -73,8 +73,8 @@ $V http <run> admin/credit.http adminToken=$admin memberId=$memberPublicId
 **curl과 SQL.** 한두 요청이나 부수 효과 확인은 직접 한다.
 
 ```bash
-source /tmp/manyak-verify/<run>/state.env   # PORT, PG_PORT, PID, COMMIT
-curl -s -H "Authorization: Bearer $tok" localhost:$PORT/api/v1/auth/me
+B=$($V url <run>)   # state.env를 검증해 http://127.0.0.1:<port>만 출력한다. state.env를 source하지 않는다.
+curl -s -H "Authorization: Bearer $tok" $B/api/v1/auth/me
 $V sql <run> "select count(*) from admin_audit_logs"
 ```
 
@@ -82,7 +82,7 @@ $V sql <run> "select count(*) from admin_audit_logs"
 
 ## 증거(Evidence)
 
-- `$V http`는 실행마다 `mktemp -d`로 새로 만든 `/tmp/manyak-verify/<run>/evidence/<시각>.<임의 6자>/`에 `transcript.txt`(요청과 응답 헤더, 본문, 단언 결과)와 `report.xml`(JUnit)을 남긴다. 두 파일 모두 `Authorization` 헤더 값, JWT 모양 문자열, 변수 표의 `...Token` 값을 가린다(`<masked>`, `<jwt>`).
+- `$V http`는 실행마다 `mktemp -d`로 새로 만든 `/tmp/manyak-verify/<run>/evidence/<시각>.<임의 6자>/`에 `transcript.txt`(요청과 응답 헤더, 본문, 단언 결과)와 `report.xml`(JUnit)을 남긴다. 두 파일 모두 `Authorization` 헤더 값(헤더 이름 대소문자 무관), JWT 모양 문자열, 변수 표의 `...Token` 값을 가린다(`<masked>`, `<jwt>`). 규칙은 `scripts/mask.sed`, 시험은 `scripts/mask-test.sh`다. 규칙을 바꾸면 시험을 함께 고치고 돌린다.
 - 상태와 증거 디렉터리는 700, 파일은 600이다. 이미 있으면 현재 사용자 소유인지 확인하고 권한을 맞추며, 심볼릭 링크이거나 소유자가 다르면 거부한다.
 - `state.env`, `server.log`, `app.jar`, `transcript.txt`, `report.xml`은 같은 디렉터리의 새 임시 파일에 쓴 뒤 바꿔 넣는다. 목적지가 링크이거나 일반 파일이 아니면 쓰기 전에 거부한다.
 - `state.env`는 `source`하지 않는다. 현재 사용자 소유의 600 일반 파일인지 확인하고, 허용 키(`PG_CID`, `REDIS_CID`, `PORT`, `PG_PORT`, `REDIS_PORT`, `PID`, `JWT_SECRET`, `COMMIT`)의 `KEY=VALUE`만 값 형식을 검사해 읽는다. 그 밖의 줄이나 값이 있으면 중단한다.

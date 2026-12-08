@@ -23,7 +23,7 @@ Preconditions:
 - 이번 실행에서 같은 기기 ID로 게스트 생성을 한도만큼 하지 않았다(파일이 실행마다 새 `deviceId`를 만든다).
 
 - **게스트 생성부터 상세까지.** `$V http <run> story/story-detail.http`. 요청 0~5가 통과한다: 장르 조회 200, 스토리라인 201, 완성 201, 상세 200(단언 묶음 전부), 정수 id 404, 없는 UUID 404. 확인한 결과는 `10 requests completed, 1 have failed tests`이고 실패 1건은 아래 Gotchas의 `KNK-1482` 요청이다.
-- **상세를 직접 다시 읽기.** 전사에서 상세 요청 URL의 UUID를 찾아 `curl -s localhost:$PORT/api/v1/stories/<UUID>`. `visibility`가 `PUBLIC`, `status`가 `PUBLISHED`, `author`가 `null`, `isOwner`가 `false`다.
+- **상세를 직접 다시 읽기.** 전사에서 상세 요청 URL의 UUID를 찾아 `curl -s $B/api/v1/stories/<UUID>`. `visibility`가 `PUBLIC`, `status`가 `PUBLISHED`, `author`가 `null`, `isOwner`가 `false`다.
 - **저장 행 확인.** `$V sql <run> "select status, visibility from stories where public_id='<UUID>'"`. `PUBLISHED|PUBLIC`.
 - **회원 소유 스토리.** 회원 토큰으로 스토리라인과 완성을 curl로 보낸다(`Authorization: Bearer $tok`, 기기 헤더 없이). 본문은 `{"requestId":"<새 UUID>","genreTagIds":[<장르 id>],"protagonist":{"customTags":["신중한"]}}`와 `{"requestId":"<새 UUID>","simpleCreationId":<응답값>,"storylineId":<storylines[0].id>}`이다. 같은 토큰으로 상세를 읽으면 `isOwner`가 `true`, `author.nickname`이 `$V token`에 준 닉네임, `author.id`가 `null`이다. 확인 때 첫 회원 생성은 잔액(1000)을 차감하지 않았다.
 

@@ -26,13 +26,13 @@ Preconditions:
 - **지급 하나만.** 다른 기능의 회원 절에 잔액이 필요하면 curl로 지급한다.
 
   ```bash
-  curl -s -X POST localhost:$PORT/api/v1/admin/credits/adjustments -H "Authorization: Bearer $admin" \
+  curl -s -X POST $B/api/v1/admin/credits/adjustments -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' \
     -d "{\"memberId\":\"$mid\",\"type\":\"GRANT\",\"amount\":1000,\"expiresInDays\":30,\"idempotencyKey\":\"$(uuidgen)\",\"reason\":\"검증용 지급\"}"
   ```
 
   200과 `"appliedAmount":1000,"balance":1000`이 나온다.
-- **다른 경로로 읽기.** `curl -s -H "Authorization: Bearer $tok" localhost:$PORT/api/v1/auth/me`의 `creditBalance`가 지급액이다.
+- **다른 경로로 읽기.** `curl -s -H "Authorization: Bearer $tok" $B/api/v1/auth/me`의 `creditBalance`가 지급액이다.
 - **감사 로그.** `$V sql <run> "select action, target_type from admin_audit_logs order by created_at"`. `CREDIT_GRANTED|MEMBER`, `CREDIT_REVOKED|MEMBER`, `CREDIT_POLICY_UPSERTED|CREDIT_POLICY` 등이 쌓인다.
 
 ## Gotchas
