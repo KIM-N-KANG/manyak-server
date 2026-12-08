@@ -41,6 +41,13 @@ class OpsSlackTests {
         assertThat(SlackText.won(1000000)).isEqualTo("₩1,000,000")
     }
 
+    @Test fun `인용 블록은 본문 전체를 자르지 않고 줄마다 인용 표시를 붙이며 CRLF와 CR도 줄로 나누고 특수 문자를 바꾼다`() {
+        assertThat(SlackText.quote("한 줄")).isEqualTo("> 한 줄")
+        assertThat(SlackText.quote("첫째\r\n<둘째>\r셋 & 넷\n")).isEqualTo("> 첫째\n> &lt;둘째&gt;\n> 셋 &amp; 넷\n> ")
+        val long = "가".repeat(2000)
+        assertThat(SlackText.quote(long)).isEqualTo("> $long")
+    }
+
     @Test fun `자르는 끝이 서로게이트 쌍 사이에 걸리면 그 쌍을 통째로 빼고 UTF-16 상한은 지킨다`() {
         // 11자 뒤 이모지(2 유닛): 12 유닛에서 자르면 쌍 사이라 이모지를 뺀다.
         assertThat(SlackText.nickname("가나다라마바사아자차카😀끝")).isEqualTo("가나다라마바사아자차카")

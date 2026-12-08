@@ -66,6 +66,7 @@ class RestSlackWebhookTransport : SlackWebhookTransport {
 object SlackText {
     private const val SEPARATOR = " | "
     private const val UNKNOWN = "-"
+    private val LINE_BREAK = Regex("\\r\\n|\\r|\\n")
 
     /**
      * 3줄 알림. 1줄과 2줄은 빈 값과 구분자를 빼고 값이 하나도 없는 줄은 뺀다. 3줄은 [requestLine]으로 만든 공통 칸이다.
@@ -89,9 +90,12 @@ object SlackText {
     /** 닉네임 앞 12자(UTF-16 코드 유닛). */
     fun nickname(nickname: String?): String? = nickname?.let { escape(cut(it, 12)) }
 
+    /** 인용 블록. 자르지 않고 줄마다(`\r\n`, `\r`, `\n`) 앞에 `> `를 붙이고 이스케이프한다. */
+    fun quote(text: String): String = text.split(LINE_BREAK).joinToString("\n") { "> ${escape(it)}" }
+
     /** 줄바꿈을 공백으로 바꾸고 [length]자를 넘으면 자른 뒤 `…`를 붙인다. 자른 뒤에 이스케이프한다. */
     fun excerpt(text: String, length: Int): String {
-        val flat = text.replace(Regex("\\r\\n|\\r|\\n"), " ")
+        val flat = text.replace(LINE_BREAK, " ")
         return escape(if (flat.length > length) cut(flat, length) + "…" else flat)
     }
 
