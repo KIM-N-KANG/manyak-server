@@ -447,8 +447,9 @@ manyak:
     # local: 서버 FCM, remote: 트랜잭션 아웃박스 → 브로커 → 알림 서비스.
     # dev/prod는 인프라 적용 후 별도 PR의 Terraform 변경으로 MANYAK_PUSH_MODE=remote를 주입해 전환한다.
     mode: ${MANYAK_PUSH_MODE:local}
-    # remote의 브로커: kafka 또는 sqs(KNK-2125). 기본값은 local 프로필의 kafka뿐이다. 그 밖의 프로필(프로필 없음 포함)은
-    # remote에서 값이 빠지거나 kafka, sqs가 아니면 PushBrokerCheck가 기동을 멈춘다(KNK-2429). local과 dev를 함께 켜도 local 기본값이 적용된다.
+    # remote의 브로커: kafka 또는 sqs(KNK-2125). 기본값은 local 프로필의 kafka뿐이다. 그 밖의 프로필은 remote에서 값이 빠지거나
+    # kafka, sqs가 아니면 PushBrokerCheck가 기동을 멈춘다(KNK-2429). local과 dev를 함께 켜도 local 기본값이 적용된다.
+    # 프로필을 주지 않으면 위 spring.profiles.default로 local이 켜져 kafka가 된다.
     # 운영과 dev 환경은 MANYAK_PUSH_BROKER=kafka와 SPRING_KAFKA_BOOTSTRAP_SERVERS로 Kafka에 발행한다.
     broker: ${MANYAK_PUSH_BROKER:}
     # broker=sqs + remote에서 필수. 누락·공백이면 기동에 실패한다.

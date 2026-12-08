@@ -21,7 +21,8 @@ class SqsPushConfigTests {
     /**
      * 브로커는 `manyak.push.broker`로 고른다(KNK-2125). 프로필별 기본값은 yml에 있으므로
      * `application.yml`과 `application-{profile}.yml`을 실제 기동처럼 깔아 둔다(프로필 파일이 이긴다).
-     * 프로필은 쉼표로 여러 개를 켤 수 있고 뒤에 켠 프로필 파일이 이긴다. 빈 문자열은 프로필 없음이다.
+     * 프로필은 쉼표로 여러 개를 켤 수 있고 뒤에 켠 프로필 파일이 이긴다. 프로필 없음은 시험하지 않는다.
+     * 실제 앱은 `spring.profiles.default: local`이라 프로필 없이 띄우면 local이 켜지는데, 이 러너는 그것을 흉내 내지 않는다.
      */
     private fun runner(profile: String) = ApplicationContextRunner()
         .withInitializer { context ->
@@ -77,7 +78,7 @@ class SqsPushConfigTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["local", "dev", "prod", "test", ""])
+    @ValueSource(strings = ["local", "dev", "prod", "test"])
     fun `remote가 아니거나 모드 미설정이면 브로커를 검사하지 않고 발행기도 없다`(profile: String) {
         for (properties in listOf(emptyArray<String>(), arrayOf("manyak.push.mode=local"))) {
             runner(profile).withPropertyValues(*properties).run {
@@ -100,7 +101,7 @@ class SqsPushConfigTests {
     // 스펙 NOTIFICATION 5-5-7의 서버 행: "브로커 미설정", "브로커 값 오류", "브로커 대소문자", "local과 dev 동시 사용"은 아래 시험,
     // "local 브로커 기본값"은 `local remote는 Kafka만 등록하고…`, "로컬 모드의 브로커"는 `remote가 아니거나 모드 미설정이면…`이 덮는다.
     @ParameterizedTest
-    @ValueSource(strings = ["dev", "prod", ""])
+    @ValueSource(strings = ["dev", "prod"])
     fun `local이 아니면 remote에서 브로커 값이 없을 때 기동에 실패한다`(profile: String) {
         runner(profile).withPropertyValues("manyak.push.mode=remote", "manyak.push.queue-url=https://sqs.example.test/push").run {
             assertThat(it).hasFailed()
