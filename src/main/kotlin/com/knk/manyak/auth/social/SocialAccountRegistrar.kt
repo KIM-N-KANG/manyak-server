@@ -66,6 +66,7 @@ class SocialAccountRegistrar(
         // 동시에 커밋된 탈퇴의 tombstone·이메일 파기를 되돌린다. 조건부 단일 컬럼 갱신으로 바꿨다.
         // 0행이면 위 조회 이후 탈퇴가 커밋된 것이다. User를 조회하지도 않고 null로 빠져 재가입 경로에 맡긴다.
         if (socialAccountRepository.touchLastLoginAt(social.id, now) == 0) return null
+        fillEmptyEmail(social.id, info, now)
         val user = userRepository.findById(ownerId).orElseThrow {
             ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증입니다.")
         }
@@ -94,8 +95,15 @@ class SocialAccountRegistrar(
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증입니다.")
         }
         consentService.recordForAuthentication(user.id, request)
-        socialAccountRepository.touchLastLoginAt(social.id, Instant.now())
+        val now = Instant.now()
+        socialAccountRepository.touchLastLoginAt(social.id, now)
+        fillEmptyEmail(social.id, info, now)
         return user
+    }
+
+    /** 연동의 이메일이 비어 있으면 증명(동의 완료는 대기)의 이메일로 채운다. 이미 있는 값은 덮지 않는다(ACCOUNT 결정 24). */
+    private fun fillEmptyEmail(socialId: Long, info: SocialUserInfo, now: Instant) {
+        info.email?.let { socialAccountRepository.fillEmailIfAbsent(socialId, it, now) }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

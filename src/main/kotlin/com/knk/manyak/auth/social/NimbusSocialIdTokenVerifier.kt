@@ -32,7 +32,7 @@ import java.util.HexFormat
  *   특히 Kakao는 `sub`가 앱별(pairwise)이라, 이 검사가 다른 앱이 발급한 같은 `sub`를 같은 계정으로 수렴시키지 않는 유일한 방어선이다.
  *
  * 검증 실패(서명·만료·issuer·audience·형식 오류)는 모두 401([ResponseStatusException])로 통일한다.
- * 클레임 추출: `sub`→providerUserId, `email`/`name`/`picture`(Kakao는 동의항목을 요청하지 않아 셋 다 오지 않는다).
+ * 클레임 추출: `sub`→providerUserId, `email`/`name`/`picture`(Kakao는 이메일만 필수 동의로 받아 `name`·`picture`는 오지 않는다).
  *
  * 디코더를 생성자로 주입받는다(운영은 JWK URI 보조 생성자,
  * 테스트는 자체 공개키 디코더를 주입해 provider 호출 없이 검증 규칙만 격리한다).

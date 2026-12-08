@@ -69,6 +69,20 @@ interface SocialAccountRepository : JpaRepository<SocialAccount, Long> {
     fun touchLastLoginAt(@Param("id") id: Long, @Param("now") now: Instant): Int
 
     /**
+     * 기존 회원이 로그인할 때 **살아 있는** 연동의 **빈** 이메일만 채운다(KNK-2378, ACCOUNT 결정 24). 이미 있는 값은 덮지 않는다.
+     * [touchLastLoginAt]과 같은 이유로 조건부 단일 컬럼 갱신이다. 엔티티를 저장하면 그 사이 탈퇴가 지운 이메일을 되살린다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        """
+        UPDATE SocialAccount s SET s.email = :email, s.updatedAt = :now
+        WHERE s.id = :id AND s.deletedAt IS NULL AND s.email IS NULL
+        """,
+    )
+    fun fillEmailIfAbsent(@Param("id") id: Long, @Param("email") email: String, @Param("now") now: Instant): Int
+
+    /**
      * Apple 갱신 토큰 암호문을 **활성** 연동 행에만 저장한다(KNK-2363, ACCOUNT 4-1-5). 0이면 그 사이 연동이 끊긴 것이다.
      * 이미 값이 있어도 덮어쓴다. 같은 신원의 동시 저장에서 한쪽 토큰을 철회하면 Apple 권한 전체가 끊길 수 있어서다.
      */
