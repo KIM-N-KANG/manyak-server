@@ -30,7 +30,7 @@ class AppStorePaymentProperties(
     val configured: Boolean get() = bundleId.isNotBlank()
 
     /** Sandbox 허용 회원. 비었거나 표준 소문자 UUID가 아닌 값이 하나라도 있으면 빈 집합(운영 Sandbox 모두 거절)이고 기동은 정상이다. */
-    val sandboxAccountIds: Set<UUID> = parseSandboxAccounts(sandboxAccounts)
+    val sandboxAccountIds: Set<UUID> = parseTestPurchaseAccounts(sandboxAccounts)
 
     /** 값은 있지만 형식 때문에 목록 전체를 버렸다. */
     val sandboxAccountsInvalid: Boolean get() = sandboxAccounts.isNotBlank() && sandboxAccountIds.isEmpty()
@@ -59,15 +59,6 @@ class AppStorePaymentProperties(
             }
         }
     }
-}
-
-private fun parseSandboxAccounts(raw: String): Set<UUID> {
-    if (raw.isBlank()) return emptySet()
-    val ids = raw.split(",").map { token ->
-        val value = token.trim()
-        runCatching { UUID.fromString(value) }.getOrNull()?.takeIf { it.toString() == value } ?: return emptySet()
-    }
-    return ids.toSet()
 }
 
 @Configuration(proxyBeanMethods = false)

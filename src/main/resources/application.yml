@@ -360,10 +360,13 @@ manyak:
       package-name: ${MANYAK_GOOGLE_PLAY_PACKAGE_NAME:}
       # 무효 구매 대사의 주기와 조회 구간은 설정 파일 고정값이다. Google Play는 무효 구매를 30일 동안 제공하지만
       # 시작 시각이 정확히 30일 전인 조회를 400으로 거절하므로 29일로 둔다(30일 미만만 허용, KNK-2365).
-      # 라이선스 테스트 구매 허용은 설정이 아니라 dev 프로파일로만 정한다.
       voided-reconcile:
         fixed-delay: 1h
         lookback: 29d
+      # dev 프로파일은 라이선스 테스트 구매를 모두 적립한다. dev 외 프로파일은 이 목록의 회원 본인 테스트 구매만 적립한다
+      # (회원 공개 식별자, 콤마 구분, KNK-2443). 비었거나 표준 소문자 UUID가 아닌 값이 하나라도 있으면 목록 전체를 버려
+      # 운영 테스트 구매를 모두 거절한다(기동은 정상). 테스트 구매 주문은 sandbox 표식을 남기고 구매 이벤트를 보내지 않는다.
+      test-accounts: ${MANYAK_GOOGLE_PLAY_TEST_ACCOUNTS:}
       # 실시간 개발자 알림의 Pub/Sub 푸시 구독. 결제 설정과 둘 다 있어야 /webhooks/google-play가 처리하고, 하나라도 비면 503이다.
       # 대상은 환경의 푸시 주소, 서비스 계정은 구독이 OIDC 토큰을 서명하는 계정이다(KNK-2367).
       rtdn:

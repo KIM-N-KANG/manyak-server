@@ -72,7 +72,7 @@ class CreditOrder(
     @Column(name = "provider_event_at")
     var providerEventAt: Instant? = null,
 
-    /** App Store Sandbox 거래로 만든 주문. 그 밖은 false다. */
+    /** 테스트 구매로 만든 주문(App Store Sandbox 거래, Google Play 라이선스 테스트 구매). 그 밖은 false다. */
     @Column(nullable = false, updatable = false)
     val sandbox: Boolean = false,
 

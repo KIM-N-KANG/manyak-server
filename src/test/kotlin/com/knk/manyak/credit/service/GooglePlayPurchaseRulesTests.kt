@@ -49,4 +49,16 @@ class GooglePlayPurchaseRulesTests {
             .apply { setActiveProfiles("prod") }
         assertThat(allowsGooglePlayTestPurchases(prodWithOverride)).isFalse()
     }
+
+    @Test fun `테스트 구매는 개발 프로파일이면 모두, 그 밖은 계정 식별값이 허용 목록 회원의 것일 때만 연다`() {
+        val other = UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e")
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = true, account = null, testAccounts = emptySet())).isTrue()
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = false, account = account, testAccounts = setOf(member))).isTrue()
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = false, account = account, testAccounts = setOf(other, member))).isTrue()
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = false, account = account, testAccounts = emptySet())).isFalse()
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = false, account = googlePlayAccountId(other), testAccounts = setOf(member))).isFalse()
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = false, account = null, testAccounts = setOf(member))).isFalse()
+        // 회원 공개 식별자 원문은 계정 식별값이 아니다.
+        assertThat(googlePlayTestPurchaseAllowed(devProfile = false, account = member.toString(), testAccounts = setOf(member))).isFalse()
+    }
 }

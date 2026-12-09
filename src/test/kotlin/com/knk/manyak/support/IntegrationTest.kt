@@ -84,6 +84,8 @@ import java.util.concurrent.Executor
         // 실시간 알림을 켠다. 검증기는 GooglePlayRtdnTestKeyConfig가 테스트 키를 신뢰하는 것으로 바꾼다.
         "manyak.payment.google-play.rtdn.audience=${GooglePlayRtdnTestKeys.AUDIENCE}",
         "manyak.payment.google-play.rtdn.service-account-email=${GooglePlayRtdnTestKeys.SERVICE_ACCOUNT}",
+        // 운영(dev 외) 프로파일의 Google Play 테스트 구매 허용 회원 하나를 켠다. 이 공개 식별자의 회원을 만든 테스트에만 영향이 있다.
+        "manyak.payment.google-play.test-accounts=${IntegrationTest.GOOGLE_PLAY_TEST_ACCOUNT}",
         // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
         "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
         "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
@@ -183,5 +185,7 @@ abstract class IntegrationTest {
         const val APP_STORE_APP_APPLE_ID = "1234567890"
         /** 테스트용으로 지어낸 Sandbox 허용 회원 공개 식별자. 실제 계정과 무관하다. */
         const val APP_STORE_SANDBOX_ACCOUNT = "3f6c2a9e-8b1d-4e57-a0c4-7d92e1b56f08"
+        /** 테스트용으로 지어낸 Google Play 테스트 구매 허용 회원 공개 식별자. 실제 계정과 무관하다. */
+        const val GOOGLE_PLAY_TEST_ACCOUNT = "9a1e5c3b-6d2f-4b8a-b7e0-2c5d8f1a4e63"
     }
 }
