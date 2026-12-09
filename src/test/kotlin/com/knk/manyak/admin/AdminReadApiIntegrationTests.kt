@@ -53,6 +53,7 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
     @Autowired private lateinit var chatRepository: com.knk.manyak.chat.repository.StoryChatRepository
     @Autowired private lateinit var versions: com.knk.manyak.chat.repository.StoryMessageVersionRepository
     @Autowired private lateinit var messageRepository: com.knk.manyak.chat.repository.StoryMessageRepository
+    @Autowired private lateinit var readRepository: com.knk.manyak.admin.repository.AdminReadRepository
     @Autowired private lateinit var dashboardRepository: com.knk.manyak.admin.repository.AdminDashboardRepository
     @Autowired
     private lateinit var auditRepository: com.knk.manyak.adminkit.audit.AdminAuditLogRepository
@@ -124,6 +125,28 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
         val only = json(get("/payments/orders?status=REFUNDED").expectStatus().isOk)
         assertThat(only["totalElements"].asLong()).isEqualTo(1)
         assertThat(json(get("/payments/orders?page=99").expectStatus().isOk)["items"].size()).isZero()
+    }
+
+    @Test fun `결제 목록은 지표 제외 회원의 주문을 회원 필터로 지정해도 내용과 총건수에서 빼고 상세는 연다`() {
+        val seed = member("팀")
+        jdbc.update("UPDATE users SET id=987654321 WHERE id=?", seed.id)
+        val team = users.findById(987654321).orElseThrow()
+        val ordinary = member("일반")
+        val teamCompleted = order(team)
+        order(team, status = com.knk.manyak.credit.dto.CreditOrderStatus.REFUNDED, refund = now)
+        val kept = order(ordinary)
+        val body = json(get("/payments/orders").expectStatus().isOk)
+        assertThat(body["totalElements"].asLong()).isEqualTo(1)
+        assertThat(body["items"].size()).isEqualTo(1)
+        assertThat(body["items"][0]["orderId"].asText()).isEqualTo(kept.publicId.toString())
+        val filtered = json(get("/payments/orders?memberId=${team.publicId}").expectStatus().isOk)
+        assertThat(filtered["items"].size()).isZero()
+        assertThat(filtered["totalElements"].asLong()).isZero()
+        get("/payments/orders/${teamCompleted.publicId}").expectStatus().isOk
+        val unfiltered = readRepository.payments(com.knk.manyak.admin.dto.AdminPaymentsRequest(),
+            com.knk.manyak.adminkit.query.AdminPagination(1, 20, "o.completed_at desc"), emptyList())
+        assertThat(unfiltered.totalElements).isEqualTo(3)
+        assertThat(unfiltered.items).hasSize(3)
     }
 
     @Test fun `결제 정렬 네 열은 방향과 UUID 동률 및 NULL 후순위를 지킨다`() {
