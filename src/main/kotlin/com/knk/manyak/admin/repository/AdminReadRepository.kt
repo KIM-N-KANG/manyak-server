@@ -105,9 +105,11 @@ class AdminReadRepository(private val jdbc: NamedParameterJdbcTemplate, private 
             CreditOrderStatus.valueOf(rs.getString("status")), rs.getLong("price_krw"), rs.getLong("credit_amount"),
             rs.instant("completed_at")!!, rs.instant("refunded_at"), rs.longOrNull("reversal_shortfall"))
     }
-    fun payments(request: AdminPaymentsRequest, page: AdminPagination): AdminPageResponse<AdminPaymentOrderResponse> {
+    // 지표 제외 회원(팀 계정, 심사 계정)의 주문은 회원 필터로 지정해도 목록과 총건수에서 뺀다.
+    fun payments(request: AdminPaymentsRequest, page: AdminPagination, excluded: List<Long>): AdminPageResponse<AdminPaymentOrderResponse> {
         val q = AdminQuery()
         q.add("o.completed_at IS NOT NULL AND o.status IN ('COMPLETED','REFUNDED')")
+        if (excluded.isNotEmpty()) { q.params["excluded"] = excluded; q.add("o.user_id NOT IN (:excluded)") }
         q.equal("o.status", request.status?.name)
         q.equal("u.public_id", request.memberId)
         q.range("o.completed_at", request.from, request.to)

@@ -188,7 +188,7 @@ class AdminReadPostgresTests {
         assertThat(chats.items.single().firstMessageSeconds).isEqualTo(30)
         assertThat(chats.items.single().creditsSpent).isEqualTo(20)
         assertThat(content.retention(storyId).first().rate).isEqualTo(1.0)
-        assertThat(reads.payments(AdminPaymentsRequest().apply { q = orderId.toString(); this.memberId = this@AdminReadPostgresTests.memberId }, AdminPagination(1, 20, "o.completed_at desc")).totalElements).isEqualTo(1)
+        assertThat(reads.payments(AdminPaymentsRequest().apply { q = orderId.toString(); this.memberId = this@AdminReadPostgresTests.memberId }, AdminPagination(1, 20, "o.completed_at desc"), listOf(-1L)).totalElements).isEqualTo(1)
         assertThat(reads.payment(orderId)!!.priceKrw).isEqualTo(4800)
         val usage = reads.paymentUsage(userId, reads.firstPaidAt(memberId))
         assertThat(usage.second.creditsSpent).isEqualTo(20)
