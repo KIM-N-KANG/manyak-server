@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.alert.PaymentAlerts
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import com.knk.manyak.auth.security.SuspensionGuard
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.credit.config.GooglePlayPaymentProperties
@@ -36,9 +38,17 @@ class GooglePlayPurchaseService(
     private val accounts: AccountQueryService,
     private val suspensionGuard: SuspensionGuard,
     private val meters: MeterRegistry,
+    private val requestContexts: OpsRequestContextResolver,
     environment: Environment,
 ) {
-    private val allowTestPurchases = allowsGooglePlayTestPurchases(environment)
+    private val devProfile = allowsGooglePlayTestPurchases(environment)
+
+    init {
+        if (!devProfile && properties.testAccountsInvalid) {
+            // 값은 남기지 않는다(5-1-4).
+            logger.warn("Google Play 테스트 구매 허용 회원 목록에 표준 UUID가 아닌 값이 있어 운영 테스트 구매를 모두 거절합니다.")
+        }
+    }
 
     fun purchase(userId: Long, productId: String, token: String): GooglePlayPurchaseResponse {
         val (order, balance) = try {
@@ -99,9 +109,14 @@ class GooglePlayPurchaseService(
             throw GooglePlayRejectedException(GooglePlayRejection.UNKNOWN_TOKEN)
         }
         val account = googlePlayAccountId(accounts.requirePublicIdOf(userId))
-        googlePlayRejection(purchase, productId, account, allowTestPurchases)?.let { throw GooglePlayRejectedException(it) }
+        val allowTest = googlePlayTestPurchaseAllowed(devProfile, account, properties.testAccountIds)
+        googlePlayRejection(purchase, productId, account, allowTest)?.let { throw GooglePlayRejectedException(it) }
         return try {
-            orderTransactions.complete(userId, product, reference, token).also { count("completed") }
+            orderTransactions.complete(
+                userId, product, reference, token,
+                country = PaymentAlerts.googlePlayCountry(purchase.regionCode), request = requestContexts.current(),
+                sandbox = purchase.purchaseType == 0,
+            ).also { count("completed") }
         } catch (exception: DataIntegrityViolationException) {
             // 같은 토큰의 동시 요청에서 진 쪽이다. 롤백된 뒤 이긴 쪽 주문을 재요청처럼 응답한다.
             existing(userId, productId, reference) ?: throw exception
@@ -149,7 +164,14 @@ internal fun googlePlayRejection(
     else -> GooglePlayRejection.PURCHASE_TYPE // 프로모션(1), 리워드(2)와 앞으로 생길 유형
 }
 
-/** 라이선스 테스트 구매는 dev 프로파일에서만 허용한다. 속성이나 환경 변수로 열 수 없다(5-1-4). */
+/**
+ * 라이선스 테스트 구매(`purchaseType` 0) 허용(4-1-18, 4-1-22, 5-1-4). dev 프로파일이면 모두, 그 밖은 계정 식별값 [account]가
+ * 허용 목록 회원의 것일 때만 연다. 구매 적립은 요청 회원의 값, 실시간 알림은 구매의 값을 넘긴다.
+ */
+internal fun googlePlayTestPurchaseAllowed(devProfile: Boolean, account: String?, testAccounts: Set<UUID>): Boolean =
+    devProfile || testAccounts.any { googlePlayAccountId(it) == account }
+
+/** dev 프로파일은 라이선스 테스트 구매를 모두 허용한다. 속성이나 환경 변수로 열 수 없다(5-1-4). 운영의 허용 회원 예외는 [googlePlayTestPurchaseAllowed]다. */
 internal fun allowsGooglePlayTestPurchases(environment: Environment): Boolean = environment.matchesProfiles("dev")
 
 /** 앱이 구매의 난독화 계정 ID에 넣는 값. 회원 공개 식별자(소문자 UUID 문자열)의 SHA-256 16진수 64자. */

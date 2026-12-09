@@ -20,6 +20,7 @@ class RestGooglePlayClient(
             quantity = body.optionalInt("quantity"),
             purchaseType = body.optionalInt("purchaseType"),
             obfuscatedExternalAccountId = body.optionalText("obfuscatedExternalAccountId"),
+            regionCode = body.optionalText("regionCode"),
         )
     }
 

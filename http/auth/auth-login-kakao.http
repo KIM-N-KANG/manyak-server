@@ -1,4 +1,7 @@
 ### Kakao 로그인(Auth) API 수동 검증 — POST /api/v1/auth/login/kakao
+### [KNK-2393] MANYAK_SLACK_SIGNUP_WEBHOOK_URL이 있으면 새 계정 생성 때만 `*🎉 가입 Kakao*`(재가입은 `*🎉 재가입 Kakao*`)를 보낸다. 재로그인은 보내지 않는다.
+###   메타 줄은 닉네임과 이 요청의 X-Manyak-Platform, 국가(웹은 x-vercel-ip-country, 앱은 X-Forwarded-For를 국가 DB로), Accept-Language,
+###   X-Manyak-App-Version. 없는 값은 빠지고 링크는 없다.
 ### IntelliJ HTTP Client / VS Code REST Client 호환.
 ###
 ### [KNK-727] Kakao OIDC 연동(스펙 §4-5):

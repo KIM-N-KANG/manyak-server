@@ -45,12 +45,12 @@
 | [public.push_message_templates](public.push_message_templates.md) | 7 |  | BASE TABLE |
 | [public.story_character_images](public.story_character_images.md) | 8 |  | BASE TABLE |
 | [public.push_campaigns](public.push_campaigns.md) | 18 |  | BASE TABLE |
-| [public.credit_orders](public.credit_orders.md) | 17 |  | BASE TABLE |
+| [public.credit_orders](public.credit_orders.md) | 21 |  | BASE TABLE |
 | [public.groble_refund_marks](public.groble_refund_marks.md) | 3 |  | BASE TABLE |
 | [public.user_consents](public.user_consents.md) | 4 |  | BASE TABLE |
 | [public.guest_consents](public.guest_consents.md) | 4 |  | BASE TABLE |
 | [public.push_outbox](public.push_outbox.md) | 10 |  | BASE TABLE |
-| [public.story_submissions](public.story_submissions.md) | 21 | 일반 제작 등록·수정 검수 제출본. 승인 전 라이브와 분리 | BASE TABLE |
+| [public.story_submissions](public.story_submissions.md) | 25 | 일반 제작 등록·수정 검수 제출본. 승인 전 라이브와 분리 | BASE TABLE |
 | [public.story_creation_tag_aliases](public.story_creation_tag_aliases.md) | 4 |  | BASE TABLE |
 | [public.user_personas](public.user_personas.md) | 8 |  | BASE TABLE |
 | [public.art_styles](public.art_styles.md) | 8 |  | BASE TABLE |
@@ -617,6 +617,10 @@ erDiagram
   varchar_4096_ consume_token
   timestamp_with_time_zone provider_event_at
   boolean sandbox
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.groble_refund_marks" {
   varchar_255_ merchant_uid
@@ -669,6 +673,10 @@ erDiagram
   timestamp_with_time_zone next_attempt_at
   timestamp_with_time_zone held_at
   text hold_reason
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.story_creation_tag_aliases" {
   bigint id

@@ -13,6 +13,8 @@ class AppStoreTransaction(
     val appAccountToken: String?,
     val revocationDate: Instant?,
     val environment: String?,
+    /** 구매한 스토어 국가(ISO 3166-1 alpha-3). Slack 알림에만 쓴다(PAYMENT 5-4-7). */
+    val storefront: String? = null,
 ) {
     /** App Store Sandbox 거래. 이 거래로 만든 주문은 표식을 남기고 구매 이벤트를 보내지 않는다(3-2, 5-4-9). */
     val sandbox: Boolean get() = environment.equals("Sandbox", ignoreCase = true)
@@ -32,6 +34,7 @@ class AppStoreTransaction(
                 appAccountToken = payload.text("appAccountToken"),
                 revocationDate = if (revocation.isIntegralNumber) Instant.ofEpochMilli(revocation.longValue()) else null,
                 environment = payload.text("environment"),
+                storefront = payload.text("storefront"),
             )
         }
 

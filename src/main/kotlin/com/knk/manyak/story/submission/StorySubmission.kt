@@ -43,6 +43,11 @@ class StorySubmission(
     @Column(name = "created_at", nullable = false) val createdAt: Instant = Instant.now(),
     @Column(name = "updated_at", nullable = false) var updatedAt: Instant = Instant.now(),
     @Column(name = "decided_at") var decidedAt: Instant? = null,
+    // 마지막 접수 요청의 플랫폼, 국가 코드, 언어 코드, 버전(MODERATION 3-2). 보류 Slack 알림 3줄에 쓴다. IP 주소는 저장하지 않는다.
+    @Column(name = "request_platform", length = 16) var requestPlatform: String? = null,
+    @Column(name = "request_country", length = 2) var requestCountry: String? = null,
+    @Column(name = "request_language", length = 8) var requestLanguage: String? = null,
+    @Column(name = "request_app_version", length = 50) var requestAppVersion: String? = null,
 ) {
     fun resubmit(payload: String, now: Instant = Instant.now()) {
         this.payload = payload

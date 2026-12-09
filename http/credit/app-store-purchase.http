@@ -1,4 +1,6 @@
 # KNK-2362 App Store 구매 적립과 서버 알림 수동 검증 (PAYMENT 4-2-12, 4-2-13)
+# KNK-2393 Slack 알림: 결제 웹훅이 있으면 3번 적립은 `*💳 결제 ...*`(Sandbox는 `*🧪 결제(테스트) ...*`)를 한 번 보낸다. 4번 재요청은 보내지 않는다.
+# 메타 줄 국가는 거래 storefront(KOR→KR), 플랫폼과 언어, 버전은 이 요청 값을 주문에 저장해 쓴다. 환불과 환불 번복 알림도 저장 값을 쓴다.
 # 준비: PostgreSQL·Redis 기동 후 ./gradlew bootRun. accessToken은 로그인 응답에서 직접 입력한다.
 # MANYAK_APP_STORE_BUNDLE_ID가 비면 구매 적립과 서버 알림이 503이다. dev 외 프로파일은 MANYAK_APP_STORE_APP_APPLE_ID도 비면 서버 알림만 503이다.
 # 서명은 Apple 공식 App Store Server Library가 Apple 루트 인증서(AppleRootCA-G3)로 검증하고 인증서 폐기를 Apple OCSP로 확인한다(KNK-2369).

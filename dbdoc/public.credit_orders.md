@@ -21,6 +21,10 @@
 | consume_token | varchar(4096) |  | true |  |  |  |
 | provider_event_at | timestamp with time zone |  | true |  |  |  |
 | sandbox | boolean | false | false |  |  |  |
+| request_platform | varchar(16) |  | true |  |  |  |
+| request_country | varchar(2) |  | true |  |  |  |
+| request_language | varchar(8) |  | true |  |  |  |
+| request_app_version | varchar(50) |  | true |  |  |  |
 
 ## Constraints
 
@@ -72,6 +76,10 @@ erDiagram
   varchar_4096_ consume_token
   timestamp_with_time_zone provider_event_at
   boolean sandbox
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.users" {
   bigint id

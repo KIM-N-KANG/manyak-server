@@ -84,6 +84,8 @@ import java.util.concurrent.Executor
         // 실시간 알림을 켠다. 검증기는 GooglePlayRtdnTestKeyConfig가 테스트 키를 신뢰하는 것으로 바꾼다.
         "manyak.payment.google-play.rtdn.audience=${GooglePlayRtdnTestKeys.AUDIENCE}",
         "manyak.payment.google-play.rtdn.service-account-email=${GooglePlayRtdnTestKeys.SERVICE_ACCOUNT}",
+        // 운영(dev 외) 프로파일의 Google Play 테스트 구매 허용 회원 하나를 켠다. 이 공개 식별자의 회원을 만든 테스트에만 영향이 있다.
+        "manyak.payment.google-play.test-accounts=${IntegrationTest.GOOGLE_PLAY_TEST_ACCOUNT}",
         // App Store 결제를 켠다. 서명 검증기는 AppStoreTestRootConfig가 테스트 루트를 신뢰하는 것으로 바꾼다.
         "manyak.payment.app-store.bundle-id=${IntegrationTest.APP_STORE_BUNDLE_ID}",
         "manyak.payment.app-store.app-apple-id=${IntegrationTest.APP_STORE_APP_APPLE_ID}",
@@ -103,6 +105,14 @@ import java.util.concurrent.Executor
         // 인라인 테스트 속성은 OS 환경변수보다 우선한다. 웹훅을 로컬 목 서버로 돌리는 테스트는 @DynamicPropertySource로
         // 덮어쓴다(동적 속성이 인라인 속성보다 우선).
         "manyak.slack.feedback-webhook-url=",
+        // 운영 Slack 알림을 켠다. 본문은 OpsSlackCaptureConfig의 가짜가 모으고 실제로 보내지 않는다.
+        "manyak.slack.payment-webhook-url=${SlackCapture.HOOK_BASE}payment",
+        "manyak.slack.signup-webhook-url=${SlackCapture.HOOK_BASE}signup",
+        "manyak.slack.report-webhook-url=${SlackCapture.HOOK_BASE}report",
+        "manyak.slack.moderation-webhook-url=${SlackCapture.HOOK_BASE}moderation",
+        "manyak.admin.web-base-url=https://admin.test",
+        // 가짜 담당자 ID. 쉼표 구분의 공백과 빈 항목을 거르는지도 함께 본다. 환경변수의 실제 ID가 섞이지 않게 덮어쓴다.
+        "manyak.slack.mention-user-ids= U000TEST1 ,,U000TEST2",
         "manyak.google-form.feedback.form-id=",
     ],
 )
@@ -116,6 +126,7 @@ import java.util.concurrent.Executor
     NoResponseRetryRestTestClientConfig::class,
     AppStoreTestRootConfig::class,
     GooglePlayRtdnTestKeyConfig::class,
+    OpsSlackCaptureConfig::class,
 )
 @MockitoSpyBean(
     types = [
@@ -174,5 +185,7 @@ abstract class IntegrationTest {
         const val APP_STORE_APP_APPLE_ID = "1234567890"
         /** 테스트용으로 지어낸 Sandbox 허용 회원 공개 식별자. 실제 계정과 무관하다. */
         const val APP_STORE_SANDBOX_ACCOUNT = "3f6c2a9e-8b1d-4e57-a0c4-7d92e1b56f08"
+        /** 테스트용으로 지어낸 Google Play 테스트 구매 허용 회원 공개 식별자. 실제 계정과 무관하다. */
+        const val GOOGLE_PLAY_TEST_ACCOUNT = "9a1e5c3b-6d2f-4b8a-b7e0-2c5d8f1a4e63"
     }
 }

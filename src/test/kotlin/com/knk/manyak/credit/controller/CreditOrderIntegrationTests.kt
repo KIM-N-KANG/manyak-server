@@ -109,6 +109,19 @@ class CreditOrderIntegrationTests : RealWiringIntegrationTest() {
     }
 
     @Test
+    fun `주문 생성 요청의 플랫폼, 국가, 언어, 버전을 주문에 저장하고 IP는 저장하지 않는다`() {
+        val orderId = create(user(), "if_2000", "https://pay.example.test/2000?ref=", mapOf(
+            "X-Manyak-Platform" to "web", "X-Manyak-App-Version" to "2026.12.1", "x-vercel-ip-country" to "KR",
+            "Accept-Language" to "ko-KR,ko;q=0.9", "X-Forwarded-For" to "203.0.113.7",
+        ))
+
+        val row = jdbc.queryForMap("SELECT * FROM credit_orders WHERE public_id = ?", UUID.fromString(orderId))
+        assertThat(listOf(row["request_platform"], row["request_country"], row["request_language"], row["request_app_version"]))
+            .containsExactly("web", "KR", "ko", "2026.12.1")
+        assertThat(row.values.map { it?.toString().orEmpty() }).noneMatch { it.contains("203.0.113.7") }
+    }
+
+    @Test
     fun `미지원 상품과 비어 있는 상품은 400이며 주문을 만들지 않는다`() {
         val user = user()
         for (product in listOf("unknown", "")) {
@@ -208,8 +221,9 @@ class CreditOrderIntegrationTests : RealWiringIntegrationTest() {
 
     private fun user() = users.save(User(nickname = "충전 회원"))
     private fun bearer(user: User) = "Bearer ${jwt.issueAccessToken(user.publicId)}"
-    private fun create(user: User, productId: String, urlPrefix: String): String {
+    private fun create(user: User, productId: String, urlPrefix: String, headers: Map<String, String> = emptyMap()): String {
         val body = client.post().uri("/api/v1/users/me/credits/orders").header("Authorization", bearer(user))
+            .headers { h -> headers.forEach(h::add) }
             .contentType(MediaType.APPLICATION_JSON).body(mapOf("productId" to productId))
             .exchange().expectStatus().isCreated.expectBody(String::class.java).returnResult().responseBody!!
         val json = mapper.readTree(body)

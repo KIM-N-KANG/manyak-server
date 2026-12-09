@@ -32,9 +32,36 @@ class StoryReportControllerIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var jwtTokenProvider: JwtTokenProvider
     @Autowired private lateinit var databaseCleaner: DatabaseCleaner
 
+    @Autowired private lateinit var slack: com.knk.manyak.support.SlackCapture
+
     @BeforeEach
     fun setUp() {
         databaseCleaner.cleanAll()
+        slack.reset()
+    }
+
+    @Test
+    fun `신고 접수는 요청 값과 함께 신고 Slack 알림을 한 번 보내고 같은 회원의 재신고와 상세는 보내지 않는다`() {
+        val reporter = saveMember()
+        val story = savePublicStory()
+        repeat(2) {
+            restTestClient.post().uri("/api/v1/stories/${story.publicId}/reports")
+                .header("Authorization", "Bearer ${tokenFor(reporter)}")
+                .header("X-Manyak-Platform", "web").header("X-Manyak-App-Version", "2026.12.1")
+                .header("x-vercel-ip-country", "KR").header("Accept-Language", "ko")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("""{"reason":"SPAM","detail":"상세는 알림에 싣지 않는다"}""")
+                .exchange()
+                .expectStatus().isCreated
+        }
+
+        val text = slack.await("report").single()
+        assertEquals(
+            "*🚨 신고 스팸 \"신고 대상 스토리\"* <@U000TEST1> <@U000TEST2>\n" +
+                "신고자, Web, KR, ko, 2026.12.1, <https://admin.test/stories/${story.publicId}|관리자에서 보기>",
+            text,
+        )
+        assertEquals(1, slack.quietly("report").size)
     }
 
     private fun saveMember(status: UserStatus = UserStatus.ACTIVE): User =

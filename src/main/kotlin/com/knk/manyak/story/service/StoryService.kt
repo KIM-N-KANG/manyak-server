@@ -37,6 +37,7 @@ import com.knk.manyak.story.dto.StoryStatus
 import com.knk.manyak.story.dto.StoryVisibility
 import com.knk.manyak.story.repository.UserStoryEndingReachRepository
 import com.knk.manyak.story.report.StoryReportedEvent
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.domain.PageRequest
@@ -70,6 +71,7 @@ class StoryService(
     private val officialStoryAccount: OfficialStoryAccount,
     private val authorResolver: StoryAuthorResolver,
     private val exploreSeedSource: StoryExploreSeedSource,
+    private val requestContexts: OpsRequestContextResolver,
 ) {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -346,6 +348,8 @@ class StoryService(
                 reason = saved.reason,
                 detail = saved.detail,
                 createdAt = saved.createdAt,
+                reporterUserId = userId,
+                request = requestContexts.current(),
             ),
         )
     }

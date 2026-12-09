@@ -15,6 +15,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.never
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.isNull
 import org.assertj.core.api.Assertions.assertThat
 import com.knk.manyak.credit.entity.CreditOrder
 import com.knk.manyak.credit.dto.CreditOrderProvider
@@ -61,15 +62,15 @@ class AppStoreNotificationSandboxTests {
         val production = existing("tx-production-order", sandbox = false)
         val sandbox = existing("tx-sandbox-order", sandbox = true)
         val revokedAt = Instant.ofEpochMilli(Instant.now().toEpochMilli())
-        doReturn("refunded").`when`(orderTransactions).refund(any(CreditOrder::class.java) ?: production, any(Instant::class.java) ?: revokedAt)
-        doReturn("reinstated").`when`(orderTransactions).reinstate(any(CreditOrder::class.java) ?: sandbox, any(Instant::class.java) ?: revokedAt)
+        doReturn("refunded").`when`(orderTransactions).refund(any(CreditOrder::class.java) ?: production, any(Instant::class.java) ?: revokedAt, isNull())
+        doReturn("reinstated").`when`(orderTransactions).reinstate(any(CreditOrder::class.java) ?: sandbox, any(Instant::class.java) ?: revokedAt, isNull())
 
         receive("REFUND", "Sandbox", "tx-production-order", revokedAt)
         receive("REFUND_REVERSED", "Production", "tx-sandbox-order")
         receive("ONE_TIME_CHARGE", "Production", "tx-sandbox-order")
 
-        verify(orderTransactions, never()).refund(any(CreditOrder::class.java) ?: production, any(Instant::class.java) ?: revokedAt)
-        verify(orderTransactions, never()).reinstate(any(CreditOrder::class.java) ?: sandbox, any(Instant::class.java) ?: revokedAt)
+        verify(orderTransactions, never()).refund(any(CreditOrder::class.java) ?: production, any(Instant::class.java) ?: revokedAt, isNull())
+        verify(orderTransactions, never()).reinstate(any(CreditOrder::class.java) ?: sandbox, any(Instant::class.java) ?: revokedAt, isNull())
         assertThat(ignoredCount()).isEqualTo(3.0)
 
         receive("REFUND", "Production", "tx-production-order", revokedAt)

@@ -28,6 +28,7 @@ class StorySubmissionService(
     private val suspension: SuspensionGuard,
     private val genres: GenreInputValidator,
     private val drafts: com.knk.manyak.story.draft.StoryDraftRepository,
+    private val requestContexts: com.knk.manyak.global.observability.slack.OpsRequestContextResolver,
 ) {
     @Transactional
     fun create(request: CreateGeneralStoryRequest, userId: Long): SubmissionAccepted {
@@ -120,7 +121,15 @@ class StorySubmissionService(
         if (submissions.existsByStoryIdAndStatus(storyId, SubmissionStatus.PENDING)) conflict()
     }
 
-    private fun accept(row: StorySubmission) = SubmissionAccepted(row.publicId.toString())
+    /** 생성, 수정, 재제출 접수가 모두 거친다. 접수 요청의 값을 남겨 비동기 보류 알림이 쓴다(MODERATION 5-4-7). */
+    private fun accept(row: StorySubmission): SubmissionAccepted {
+        val request = requestContexts.current()
+        row.requestPlatform = request.platform
+        row.requestCountry = request.country
+        row.requestLanguage = request.language
+        row.requestAppVersion = request.appVersion
+        return SubmissionAccepted(row.publicId.toString())
+    }
 
     private fun response(row: StorySubmission, story: Story? = null, liveForm: StoryEditFormResponse? = null): Map<String, Any?> {
         val form = restoredForm(row, story, liveForm)

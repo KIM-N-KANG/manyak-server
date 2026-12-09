@@ -1,5 +1,6 @@
 package com.knk.manyak.story.report
 
+import com.knk.manyak.global.observability.slack.OpsRequestContext
 import com.knk.manyak.story.dto.StoryReportReason
 import java.time.Instant
 
@@ -11,4 +12,8 @@ data class StoryReportedEvent(
     val reason: StoryReportReason,
     val detail: String?,
     val createdAt: Instant,
+    /** 신고한 회원의 내부 id. Slack 알림에 닉네임을 붙인다. */
+    val reporterUserId: Long,
+    /** Slack 알림 3줄의 요청 값(platform 2-2). 비동기 리스너는 요청을 읽지 못해 이벤트에 담는다. */
+    val request: OpsRequestContext = OpsRequestContext.NONE,
 )

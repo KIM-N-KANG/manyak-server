@@ -1,4 +1,6 @@
 ### 피드백 등록(Feedback Create) API 수동 검증
+### [KNK-2393] 피드백 Slack 알림은 `*💬 피드백*`, 메타 줄(닉네임, 요청 헤더의 플랫폼, 국가, 언어, 앱 버전), 본문 전체의 인용 블록이다.
+###   이메일과 링크는 보내지 않고 게스트는 메타에 닉네임이 없다. 앱 버전 헤더가 없으면 본문의 appVersion을 쓴다.
 ### IntelliJ HTTP Client / VS Code REST Client 호환.
 ### 위에서부터 순서대로 실행하면 전체(본문+이메일+메타) → 본문만 → 각 검증 에러(400)를 확인합니다.
 ### 본문(body)만 필수이며, email/platform/appVersion 은 모두 선택입니다.

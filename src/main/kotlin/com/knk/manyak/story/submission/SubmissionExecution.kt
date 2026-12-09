@@ -1,5 +1,6 @@
 package com.knk.manyak.story.submission
 
+import com.knk.manyak.global.observability.slack.OpsRequestContext
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.service.AccountLockService
 import com.knk.manyak.global.observability.MdcTaskDecorator
@@ -170,7 +171,10 @@ class SubmissionTransactions(
             row.nextAttemptAt = null
             row.heldAt = now
             row.holdReason = code
-            events.publishEvent(SubmissionHeld(row.publicId, row.kind, code, row.retryCount + 1))
+            events.publishEvent(SubmissionHeld(
+                row.publicId, row.kind, code, row.retryCount + 1,
+                OpsRequestContext(row.requestPlatform, row.requestCountry, row.requestLanguage, row.requestAppVersion),
+            ))
         }
     }
 

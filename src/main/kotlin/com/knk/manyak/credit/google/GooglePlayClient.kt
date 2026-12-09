@@ -20,6 +20,8 @@ class GooglePlayProductPurchase(
     val quantity: Int?,
     val purchaseType: Int?,
     val obfuscatedExternalAccountId: String?,
+    /** 구매 국가(ISO 3166-1 alpha-2). Slack 알림에만 쓰고 주문에 저장하지 않는다(PAYMENT 5-4-7). */
+    val regionCode: String? = null,
 )
 
 class GooglePlayVoidedPurchase(

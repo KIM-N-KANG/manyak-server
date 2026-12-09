@@ -181,6 +181,10 @@ erDiagram
   varchar_4096_ consume_token
   timestamp_with_time_zone provider_event_at
   boolean sandbox
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.user_consents" {
   bigint user_id FK
@@ -210,6 +214,10 @@ erDiagram
   timestamp_with_time_zone next_attempt_at
   timestamp_with_time_zone held_at
   text hold_reason
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.user_personas" {
   bigint id

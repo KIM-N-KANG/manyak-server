@@ -34,7 +34,37 @@ class SubmissionRetryIntegrationTests : IntegrationTest() {
     lateinit var notifier: SlackSubmissionHeldNotifier
     @Autowired lateinit var transactionManager: org.springframework.transaction.PlatformTransactionManager
     private val lease = Duration.ofSeconds(300)
-    @BeforeEach fun clean() = cleaner.cleanAll()
+    @Autowired lateinit var slack: com.knk.manyak.support.SlackCapture
+    @BeforeEach fun clean() { cleaner.cleanAll(); slack.reset() }
+
+    @Test
+    fun `접수 요청의 플랫폼, 국가, 언어, 버전을 제출본에 저장하고 보류 알림 3줄이 그 값을 쓴다`() {
+        val request = org.springframework.mock.web.MockHttpServletRequest().apply {
+            addHeader("X-Manyak-Platform", "ios"); addHeader("X-Manyak-App-Version", "1.2.0")
+            addHeader("X-Forwarded-For", com.knk.manyak.support.OpsSlackCaptureConfig.TEST_ADDRESS); addHeader("Accept-Language", "ko-KR")
+        }
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+            org.springframework.web.context.request.ServletRequestAttributes(request),
+        )
+        val row = try { submit() } finally { org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes() }
+        val stored = jdbc.queryForMap(
+            "select request_platform, request_country, request_language, request_app_version from story_submissions where id = ?", row.id,
+        )
+        assertEquals(listOf("ios", "NZ", "ko", "1.2.0"), stored.values.toList())
+
+        var work = claims.claim(Instant.now(), lease, 1).single()
+        repeat(3) { index ->
+            transactions.fail(row.id, work.attempt, "MODEL_CALL_FAILED")
+            if (index < 2) work = claims.claim(due(row.id), lease, 1).single()
+        }
+
+        assertEquals(
+            "*⏸️ 검수 보류 수정 MODEL_CALL_FAILED* <@U000TEST1> <@U000TEST2>\n" +
+                "시도 3회, iOS, NZ, ko, 1.2.0, <https://admin.test/moderation/submissions/${row.publicId}|관리자에서 보기>",
+            slack.await("moderation").single(),
+        )
+        assertFalse(slack.texts("moderation").single().contains(com.knk.manyak.support.OpsSlackCaptureConfig.TEST_ADDRESS))
+    }
     private fun submit(): StorySubmission {
         val user = users.save(User(nickname = "작가"))
         val story = stories.save(Story(userId = user.id, title = "원본"))

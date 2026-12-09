@@ -29,6 +29,10 @@
 | next_attempt_at | timestamp with time zone |  | true |  |  | 다음 자동 재시도 가능 시각. 선점 시 NULL |
 | held_at | timestamp with time zone |  | true |  |  | 자동 재시도 소진 보류 시각. PENDING 유지, 폴러 선점 제외 |
 | hold_reason | text |  | true |  |  | 보류 원인 코드. 사용자 응답에는 노출하지 않음 |
+| request_platform | varchar(16) |  | true |  |  |  |
+| request_country | varchar(2) |  | true |  |  |  |
+| request_language | varchar(8) |  | true |  |  |  |
+| request_app_version | varchar(50) |  | true |  |  |  |
 
 ## Constraints
 
@@ -92,6 +96,10 @@ erDiagram
   timestamp_with_time_zone next_attempt_at
   timestamp_with_time_zone held_at
   text hold_reason
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
 }
 "public.users" {
   bigint id

@@ -71,8 +71,10 @@ class FeedbackSlackNotificationIntegrationTests : IntegrationTest() {
 
         restTestClient.post()
             .uri("/api/v1/feedbacks")
+            .header("X-Manyak-Platform", "web").header("X-Manyak-App-Version", "2026.12.1")
+            .header("x-vercel-ip-country", "KR").header("Accept-Language", "ko-KR")
             .contentType(MediaType.APPLICATION_JSON)
-            .body("""{"body":"알림 테스트 본문","platform":"IOS","appVersion":"1.0.0"}""")
+            .body("""{"body":"알림 테스트 본문","platform":"IOS","appVersion":"1.0.0","email":"guest@example.com"}""")
             .exchange()
             .expectStatus().isCreated
 
@@ -80,7 +82,9 @@ class FeedbackSlackNotificationIntegrationTests : IntegrationTest() {
             "커밋 후 비동기로 Slack webhook 이 호출되어야 한다"
         }
         assertThat(recorded.path).isEqualTo("/hook")
-        assertThat(recorded.body.readUtf8()).contains("알림 테스트 본문")
+        // 게스트라 메타에 닉네임이 없고 링크와 멘션도 없다. 버전은 앱 버전 헤더, 이메일은 보내지 않는다(CHAT 5-4-9).
+        val text = tools.jackson.databind.json.JsonMapper().readTree(recorded.body.readUtf8())["text"].asString()
+        assertThat(text).isEqualTo("*💬 피드백*\nWeb, KR, ko, 2026.12.1\n> 알림 테스트 본문")
     }
 
     @Test

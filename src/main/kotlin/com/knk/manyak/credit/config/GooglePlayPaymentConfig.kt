@@ -15,6 +15,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestTemplate
 import java.time.Duration
+import java.util.UUID
 
 @ConfigurationProperties("manyak.payment.google-play")
 class GooglePlayPaymentProperties(
@@ -22,9 +23,17 @@ class GooglePlayPaymentProperties(
     val packageName: String = "",
     val voidedReconcile: VoidedReconcile = VoidedReconcile(),
     val rtdn: Rtdn = Rtdn(),
+    /** 운영(dev 외 프로파일)에서 본인의 라이선스 테스트 구매를 적립할 회원 공개 식별자. 콤마 구분(5-1-4, 6-3). 로그에 남기지 않는다. */
+    val testAccounts: String = "",
 ) {
     /** 서비스 계정 키와 패키지 이름이 모두 있어야 결제와 무효 구매 대사가 동작한다(6-1). */
     val configured: Boolean get() = serviceAccountJson.isNotBlank() && packageName.isNotBlank()
+
+    /** 테스트 구매 허용 회원. 형식은 App Store Sandbox 허용 회원 목록과 같다([parseTestPurchaseAccounts]). */
+    val testAccountIds: Set<UUID> = parseTestPurchaseAccounts(testAccounts)
+
+    /** 값은 있지만 형식 때문에 목록 전체를 버렸다. */
+    val testAccountsInvalid: Boolean get() = testAccounts.isNotBlank() && testAccountIds.isEmpty()
 
     /** 결제 설정에 더해 OIDC 대상과 푸시 서비스 계정이 모두 있어야 실시간 알림을 처리한다(6-3). */
     val rtdnConfigured: Boolean get() = configured && rtdn.audience.isNotBlank() && rtdn.serviceAccountEmail.isNotBlank()

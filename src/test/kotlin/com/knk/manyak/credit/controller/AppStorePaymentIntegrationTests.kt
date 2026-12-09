@@ -1,5 +1,7 @@
 package com.knk.manyak.credit.controller
 
+import com.knk.manyak.support.OpsSlackCaptureConfig
+import com.knk.manyak.support.SlackCapture
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.jwt.JwtTokenProvider
@@ -57,6 +59,11 @@ private const val PURCHASE_PATH = "/api/v1/users/me/credits/purchases/app-store"
 private const val NOTIFICATION_PATH = "/api/v1/webhooks/app-store"
 private const val BUNDLE = IntegrationTest.APP_STORE_BUNDLE_ID
 private val transactionIds = AtomicLong(2_000_000_100_000_000)
+/** 앱 구매 적립 요청의 헤더. 국가는 국가 DB의 테스트 주소로 정한다. */
+private val IOS_HEADERS = mapOf(
+    "X-Manyak-Platform" to "ios", "X-Manyak-App-Version" to "1.2.0", "Accept-Language" to "ja-JP",
+    "X-Forwarded-For" to OpsSlackCaptureConfig.TEST_ADDRESS,
+)
 
 /** PAYMENT 5-5-10의 App Store 행. 거래와 알림은 테스트 루트의 사슬로 직접 서명한다(5-5-1). */
 @ExtendWith(OutputCaptureExtension::class)
@@ -76,7 +83,75 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var paymentProducts: GroblePaymentProperties
     @LocalServerPort private var port = 0
 
-    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
+    @Autowired private lateinit var slack: SlackCapture
+
+    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear(); slack.reset() }
+
+    // --- Slack 알림(PAYMENT 5-5-11) ---
+
+    @Test fun `구매 적립은 요청 값을 저장하고 storefront를 결제 국가로 한 결제 알림을 한 번 보내며 재요청은 보내지 않는다`() {
+        val user = user()
+        val signed = sign(transaction(user) + ("storefront" to "KOR"))
+
+        purchase(user, signed, IOS_HEADERS)
+        purchase(user, signed, IOS_HEADERS)
+
+        val order = orders.findAll().single()
+        assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
+            .containsExactly("ios", OpsSlackCaptureConfig.TEST_COUNTRY, "ja", "1.2.0")
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, iOS, KR, ja, 1.2.0")
+        assertThat(slack.quietly("payment")).hasSize(1)
+    }
+
+    @Test fun `허용 회원의 Sandbox 거래는 테스트 결제로 알린다`() {
+        val reviewer = sandboxReviewer()
+
+        purchase(reviewer, sign(sandbox(reviewer)), IOS_HEADERS)
+
+        assertThat(slack.await("payment").single().lines().first()).startsWith("*🧪 결제(테스트) ₩")
+    }
+
+    @Test fun `구매 알림이 먼저 만든 주문은 요청 값이 없어 메타를 닉네임과 iOS로만 알리고 뒤이은 앱 요청은 보내지 않는다`() {
+        val user = user()
+        val tx = transaction(user)
+
+        notify(notification("ONE_TIME_CHARGE", tx))
+        purchase(user, sign(tx), IOS_HEADERS)
+
+        val order = orders.findAll().single()
+        assertThat(order.requestPlatform).isNull()
+        assertThat(slack.await("payment").single().lines().last()).isEqualTo("구매 회원, iOS")
+        assertThat(slack.quietly("payment")).hasSize(1)
+    }
+
+    @Test fun `환불과 환불 번복 알림은 회수와 재적립 수량, 저장한 요청 값으로 한 번씩 보내고 재전송은 보내지 않는다`() {
+        val user = user()
+        val tx = transaction(user) + ("storefront" to "JPN")
+        purchase(user, sign(tx), IOS_HEADERS)
+        consume(user, 1200)
+        val refundedAt = Instant.now()
+        val refund = notification("REFUND", tx + ("revocationDate" to refundedAt.toEpochMilli()))
+        val reversal = notification("REFUND_REVERSED", tx, signedAt = refundedAt.plusSeconds(60))
+
+        notify(refund)
+        notify(refund)
+        notify(reversal)
+        notify(reversal)
+
+        val texts = slack.await("payment", 3)
+        assertThat(slack.quietly("payment")).hasSize(3)
+        assertThat(texts[1]).isEqualTo("*↩️ 환불 ₩6,700 이프 3,800 회수 (부족 1,200)*\n구매 회원, iOS, JP, ja, 1.2.0")
+        assertThat(texts[2]).isEqualTo("*🔁 환불 번복 ₩6,700 이프 3,800 재적립*\n구매 회원, iOS, JP, ja, 1.2.0")
+    }
+
+    @Test fun `주문 없는 환불은 회수가 없어 환불 알림을 보내지 않는다`() {
+        val user = user()
+
+        notify(notification("REFUND", transaction(user) + ("revocationDate" to Instant.now().toEpochMilli())))
+
+        assertThat(orders.findAll().single().status).isEqualTo(CreditOrderStatus.REFUNDED)
+        assertThat(slack.quietly("payment")).isEmpty()
+    }
 
     // --- 구매 적립 ---
 
@@ -261,6 +336,9 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         assertThat(walletService.balanceOf(reviewer.id)).isEqualTo(5000)
         assertThat(output).contains("App Store 서버 알림 무시: 주문과 거래의 환경이 다릅니다.")
         assertThat(output).doesNotContain(tx["transactionId"] as String)
+        // 무시한 알림은 Slack 알림도 내지 않는다. 구매 적립의 테스트 결제 알림 한 건뿐이다(KNK-2393).
+        assertThat(slack.await("payment").single().lines().first()).startsWith("*🧪 결제(테스트) ₩")
+        assertThat(slack.quietly("payment")).hasSize(1)
     }
 
     @Test fun `Sandbox 주문과 같은 거래 ID의 Production 소비 정보 요청은 주문과 연결하지 않고 요청만 기록한다`(output: CapturedOutput) {
@@ -895,8 +973,9 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
 
     private fun sign(payload: Map<String, Any?>) = AppStoreTestPki.sign(payload)
 
-    private fun purchase(user: User, signed: String): Map<String, Any?> =
-        client.post().uri(PURCHASE_PATH).header("Authorization", bearer(user)).contentType(MediaType.APPLICATION_JSON)
+    private fun purchase(user: User, signed: String, headers: Map<String, String> = emptyMap()): Map<String, Any?> =
+        client.post().uri(PURCHASE_PATH).header("Authorization", bearer(user)).headers { h -> headers.forEach(h::add) }
+            .contentType(MediaType.APPLICATION_JSON)
             .body(mapOf("signedTransaction" to signed))
             .exchange().expectStatus().isOk.expectBody(Map::class.java).returnResult().responseBody!!
             .let { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) }

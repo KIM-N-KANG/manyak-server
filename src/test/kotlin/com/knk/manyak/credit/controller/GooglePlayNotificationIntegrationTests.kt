@@ -71,7 +71,22 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var jwt: JwtTokenProvider
     @LocalServerPort private var port: Int = 0
 
-    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear() }
+    @Autowired private lateinit var slack: com.knk.manyak.support.SlackCapture
+
+    @BeforeEach fun clean() { cleaner.cleanAll(); analytics.events.clear(); slack.reset() }
+
+    @Test fun `구매 알림으로 만든 주문은 regionCode를 국가로, 플랫폼 Android, 나머지 칸 -로 결제 알림을 한 번 보낸다`() {
+        val user = user()
+        stubPurchase("token-slack", purchased(googlePlayAccountId(user.publicId), regionCode = "JP"))
+
+        send(purchasedNotification("token-slack")).expectStatus().isOk
+        send(purchasedNotification("token-slack")).expectStatus().isOk
+
+        val order = orders.findAll().single()
+        assertThat(order.requestPlatform).isNull()
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, Android, JP")
+        assertThat(slack.quietly("payment")).hasSize(1)
+    }
 
     @Test fun `일회성 상품 전체 환불 알림은 완료 주문을 회수하고 환불 이벤트를 한 번 발행한다`() {
         val user = user()
@@ -292,6 +307,27 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
         assertThat(metric("ignored") - before).isEqualTo(6.0)
     }
 
+    @Test fun `허용 목록 회원의 테스트 구매 알림은 표식의 주문으로 적립하고 소비하며 구매 이벤트가 없고 목록 밖 회원의 테스트 구매 알림은 무시한다`() {
+        val tester = users.save(User(nickname = "테스트 회원", publicId = UUID.fromString(IntegrationTest.GOOGLE_PLAY_TEST_ACCOUNT)))
+        val outsider = user()
+        stubPurchase("token-test-notified", purchased(googlePlayAccountId(tester.publicId), purchaseType = 0))
+        stubPurchase("token-test-outsider", purchased(googlePlayAccountId(outsider.publicId), purchaseType = 0))
+        val ignored = metric("ignored")
+
+        send(purchasedNotification("token-test-notified")).expectStatus().isOk
+        send(purchasedNotification("token-test-outsider")).expectStatus().isOk
+
+        val order = orders.findAll().single()
+        assertThat(order.userId).isEqualTo(tester.id)
+        assertThat(order.sandbox).isTrue()
+        assertThat(order.consumeToken).isNull()
+        assertThat(walletService.balanceOf(tester.id)).isEqualTo(5000)
+        assertThat(walletService.balanceOf(outsider.id)).isZero()
+        verify(google, times(1)).consume(PACKAGE, "if_5000", "token-test-notified")
+        assertThat(analytics.ofType("payment_purchase")).isEmpty()
+        assertThat(metric("ignored") - ignored).isEqualTo(1.0)
+    }
+
     @Test fun `구매 알림은 정지 회원에게도 적립한다`() {
         val suspended = users.save(User(nickname = "정지 회원", status = UserStatus.SUSPENDED))
         stubPurchase("token-suspended", purchased(googlePlayAccountId(suspended.publicId)))
@@ -348,9 +384,9 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
         `when`(google.getProductPurchase(PACKAGE, "if_5000", token)).thenReturn(purchase)
     }
 
-    private fun purchased(account: String?, state: Int = 0) = GooglePlayProductPurchase(
-        purchaseState = state, consumptionState = 0, productId = "if_5000", quantity = 1, purchaseType = null,
-        obfuscatedExternalAccountId = account,
+    private fun purchased(account: String?, state: Int = 0, regionCode: String? = null, purchaseType: Int? = null) = GooglePlayProductPurchase(
+        purchaseState = state, consumptionState = 0, productId = "if_5000", quantity = 1, purchaseType = purchaseType,
+        obfuscatedExternalAccountId = account, regionCode = regionCode,
     )
 
     private fun appPurchase(user: User, token: String): Map<String, Any?> =
