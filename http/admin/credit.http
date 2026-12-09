@@ -1,21 +1,21 @@
 # 관리자 이프 조정·정책 오버라이드 검증 (IntelliJ HTTP Client)
 # 준비: 의존성 기동 후 ./gradlew bootRun. auth.http에서 관리자 로그인 후 adminToken 저장.
 # memberId는 별도 테스트 회원의 공개 UUID로 교체. 실제 회원에게 실행하지 않는다.
-# 위에서부터 실행. 정책 변경은 다음 스냅샷 갱신 뒤 공개 조회에 반영된다.
+# 위에서부터 실행. 10번은 9번 뒤 최소 60초 대기 후 별도로 실행해야 새 정책 스냅샷을 확인할 수 있다.
 @baseUrl = http://localhost:8080
 @memberId = 00000000-0000-4000-8000-000000000001
 
 ### 1. 헬스 체크
 GET {{baseUrl}}/actuator/health
 
-### 2. 정책 목록 (저장 키 오름차순, 7종)
+### 2. 정책 오버라이드 목록 (저장 키 오름차순, 6종)
 GET {{baseUrl}}/api/v1/admin/credits/policies
 Authorization: Bearer {{adminToken}}
 
 > {%
-    client.test("정책 7종", () => {
+    client.test("정책 오버라이드 6종", () => {
         client.assert(response.status === 200, `expected=200 actual=${response.status}`);
-        client.assert(response.body.items.length === 7, `expected=7 actual=${response.body.items.length}`);
+        client.assert(response.body.items.length === 6, `expected=6 actual=${response.body.items.length}`);
     });
     client.global.set("creditGrantKey", Date.now().toString(16) + "-" + Math.random().toString(16).slice(2));
     client.global.set("creditRevokeKey", Date.now().toString(16) + "-" + Math.random().toString(16).slice(2));
@@ -134,7 +134,7 @@ Content-Type: application/json
     client.test("정책 저장", () => client.assert(response.status === 200 && response.body.override.amount === 500, `expected=200/500 actual=${response.status}/${JSON.stringify(response.body)}`));
 %}
 
-### 10. 갱신 주기 뒤 공개 정책 확인
+### 10. (9번 뒤 60초 이상 대기 후 별도 실행) 갱신 주기 뒤 공개 정책 확인
 GET {{baseUrl}}/api/v1/credits/policies
 
 > {%
