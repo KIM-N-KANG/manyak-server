@@ -5,19 +5,27 @@
 # MANYAK_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON과 MANYAK_GOOGLE_PLAY_PACKAGE_NAME이 모두 있어야 한다. 하나라도 비면 503이다.
 # 비어 있지 않은 서비스 계정 JSON이 잘못되면 기동에 실패한다. 실제 키와 구매 토큰은 커밋하지 않는다.
 # 구매 토큰은 Android 앱이 결제를 시작할 때 obfuscatedAccountId에 accessToken 회원 공개 식별자(소문자 UUID)의
-# SHA-256 16진수 64자를 넣어 만든 구매여야 한다. 라이선스 테스트 구매는 dev 프로파일에서만 적립된다.
+# SHA-256 16진수 64자를 넣어 만든 구매여야 한다.
+# KNK-2443 라이선스 테스트 구매: dev 프로파일은 모두 적립한다. dev 외 프로파일은 MANYAK_GOOGLE_PLAY_TEST_ACCOUNTS(회원 공개 식별자,
+# 콤마 구분)에 든 회원 본인의 테스트 구매만 적립한다(18~21번). 목록이 비었거나 표준 소문자 UUID가 아닌 값이 섞이면 모두 400이다.
+# 테스트 구매 주문은 credit_orders.sandbox=true이고 구매 이벤트를 보내지 않으며 Slack 제목은 `*🧪 결제(테스트) ...*`다.
 # 서버가 적립 뒤 구매를 소비한다. 앱에서 소비하거나 확인 처리하지 않는다.
 # KNK-2367 Google Play 실시간 알림 수신 수동 검증 (PAYMENT 4-2-14)은 12~17번이다. 17번 구매 알림은 KNK-2370.
 # 위에서부터 실행한다. 3번 응답의 orderId와 balance를 4~5번이 쓴다.
 # 실제 구매 토큰이 없으면 3~5번은 실행하지 않는다. 6~9번 거절 케이스는 토큰 없이도 확인할 수 있다.
 # 분석 전송 환경: 3번 적립 커밋에 server_payment_purchase_processed_succeeded 1건(provider=GOOGLE_PLAY, price_krw=6700).
-# 4번 재요청과 거절에는 발행 없음.
+# 4번 재요청과 거절, 테스트 구매(18번)에는 발행 없음.
 @baseUrl = http://localhost:8080
 @accessToken = REPLACE_WITH_ACCESS_TOKEN
 @otherAccessToken = REPLACE_WITH_OTHER_ACCESS_TOKEN
 @suspendedAccessToken = REPLACE_WITH_SUSPENDED_ACCESS_TOKEN
 @purchaseToken = REPLACE_WITH_PURCHASE_TOKEN
 @productId = if_5000
+# 18~21번(dev 외 프로파일). testerAccessToken은 허용 목록에 든 회원, testPurchaseToken은 그 회원의 라이선스 테스트 구매 토큰,
+# outsiderTestPurchaseToken은 otherAccessToken 회원(목록 밖)의 라이선스 테스트 구매 토큰이다. 공개 식별자와 토큰은 커밋하지 않는다.
+@testerAccessToken = REPLACE_WITH_TEST_ACCOUNT_ACCESS_TOKEN
+@testPurchaseToken = REPLACE_WITH_TEST_PURCHASE_TOKEN
+@outsiderTestPurchaseToken = REPLACE_WITH_OUTSIDER_TEST_PURCHASE_TOKEN
 # 실시간 알림(12~17번, KNK-2367): MANYAK_GOOGLE_PLAY_RTDN_AUDIENCE와 MANYAK_GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT_EMAIL도 있어야 하고 하나라도 비면 503이다.
 # rtdnToken은 푸시 서비스 계정의 OIDC 토큰이다. 대상(audience)은 서버의 MANYAK_GOOGLE_PLAY_RTDN_AUDIENCE와 같아야 한다.
 #   gcloud auth print-identity-token --impersonate-service-account=<푸시 서비스 계정> --audiences=<대상> --include-email
@@ -246,6 +254,71 @@ Content-Type: application/json
     });
 %}
 
-### 18. 자유 조회: 실제 DB의 주문 공개 식별자를 넣어 상태를 본다 (무효 구매 대사 뒤 REFUNDED 확인용)
+### 18. 테스트 구매 허용 회원 본인의 테스트 구매 (dev 외 프로파일): 200. 주문 sandbox=true, 서버가 소비, 구매 이벤트 없음
+# 목록이 비었거나 잘못된 설정이면 400이다. dev 프로파일은 목록과 무관하게 200이다.
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/google-play
+Authorization: Bearer {{testerAccessToken}}
+Content-Type: application/json
+
+{"productId": "{{productId}}", "purchaseToken": "{{testPurchaseToken}}"}
+
+> {%
+    client.test("테스트 구매 허용 회원 적립", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(/^[0-9a-f-]{36}$/.test(response.body.orderId), `UUID expected actual=${response.body.orderId}`);
+        client.assert(Number.isInteger(response.body.balance), `balance expected actual=${response.body.balance}`);
+    });
+    if (response.status === 200) {
+        client.global.set("googlePlayTestOrderId", response.body.orderId);
+        client.global.set("googlePlayTestBalance", response.body.balance);
+    }
+%}
+
+### 19. 같은 테스트 구매 토큰 재요청 (18번 선행): 적립 없이 같은 주문
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/google-play
+Authorization: Bearer {{testerAccessToken}}
+Content-Type: application/json
+
+{"productId": "{{productId}}", "purchaseToken": "{{testPurchaseToken}}"}
+
+> {%
+    client.test("테스트 구매 재요청은 같은 주문과 같은 잔액", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(response.body.orderId === client.global.get("googlePlayTestOrderId"),
+            `expected=${client.global.get("googlePlayTestOrderId")} actual=${response.body.orderId}`);
+        client.assert(response.body.balance === client.global.get("googlePlayTestBalance"),
+            `expected=${client.global.get("googlePlayTestBalance")} actual=${response.body.balance}`);
+    });
+%}
+
+### 20. 허용 회원의 테스트 구매 토큰을 다른 회원이 전송 (18번 선행): 400
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/google-play
+Authorization: Bearer {{otherAccessToken}}
+Content-Type: application/json
+
+{"productId": "{{productId}}", "purchaseToken": "{{testPurchaseToken}}"}
+
+> {%
+    client.test("다른 회원의 테스트 구매 토큰 거절", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+        client.assert(response.body.message === "Google Play 구매 검증에 실패했습니다.", `actual=${response.body.message}`);
+    });
+%}
+
+### 21. 허용 목록 밖 회원의 테스트 구매 (dev 외 프로파일): 400, 주문 없음
+POST {{baseUrl}}/api/v1/users/me/credits/purchases/google-play
+Authorization: Bearer {{otherAccessToken}}
+Content-Type: application/json
+
+{"productId": "{{productId}}", "purchaseToken": "{{outsiderTestPurchaseToken}}"}
+
+> {%
+    client.test("목록 밖 회원의 테스트 구매 거절", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+        client.assert(response.body.message === "Google Play 구매 검증에 실패했습니다.", `actual=${response.body.message}`);
+    });
+%}
+
+### 22. 자유 조회: 실제 DB의 주문 공개 식별자를 넣어 상태를 본다 (무효 구매 대사 뒤 REFUNDED 확인용)
 GET {{baseUrl}}/api/v1/users/me/credits/orders/REPLACE_WITH_ORDER_ID
 Authorization: Bearer {{accessToken}}
