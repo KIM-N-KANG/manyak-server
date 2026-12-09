@@ -59,6 +59,7 @@ import org.springframework.test.web.servlet.client.RestTestClient
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
@@ -286,6 +287,78 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
             reject(user, token)
         }
         assertThat(orders.count()).isZero()
+    }
+
+    // --- 운영의 테스트 구매 허용 회원 ---
+
+    @Test fun `허용 목록에 있는 회원 본인의 테스트 구매는 표식의 완료 주문과 구매 로트를 만들고 한 번 소비하며 구매 이벤트 없이 테스트 결제 알림을 보낸다`() {
+        val tester = tester()
+        stub(tester, "token-license-test", purchased(googlePlayAccountId(tester.publicId), purchaseType = 0))
+
+        val body = purchase(tester, "token-license-test")
+
+        val order = orders.findAll().single()
+        assertThat(body["orderId"]).isEqualTo(order.publicId.toString())
+        assertThat(body["balance"]).isEqualTo(5000)
+        assertThat(order.status).isEqualTo(CreditOrderStatus.COMPLETED)
+        assertThat(order.sandbox).isTrue()
+        assertThat(order.consumeToken).isNull()
+        assertThat(lots.findAll().single().remaining).isEqualTo(5000)
+        verify(google, times(1)).consume(PACKAGE, "if_5000", "token-license-test")
+        assertThat(analytics.ofType("payment_purchase")).isEmpty()
+        assertThat(slack.await("payment").single()).startsWith("*🧪 결제(테스트) ₩6,700 ")
+    }
+
+    @Test fun `허용 목록 밖 회원의 테스트 구매와 허용 회원이 다른 회원 값이나 빈 계정 식별값을 넣은 테스트 구매는 400이다`() {
+        val tester = tester()
+        val other = user()
+        stub(other, "token-test-outsider", purchased(googlePlayAccountId(other.publicId), purchaseType = 0))
+        stub(tester, "token-test-other-account", purchased(googlePlayAccountId(other.publicId), purchaseType = 0))
+        stub(tester, "token-test-no-account", purchased(null, purchaseType = 0))
+
+        reject(other, "token-test-outsider")
+        reject(tester, "token-test-other-account")
+        reject(tester, "token-test-no-account")
+
+        assertThat(orders.count()).isZero()
+        assertThat(transactions.count()).isZero()
+    }
+
+    @Test fun `허용 회원의 테스트 구매 토큰을 다른 회원이 보내면 400이고 본인의 재요청은 같은 주문으로 적립 1회다`() {
+        val tester = tester()
+        val other = user()
+        stub(tester, "token-test-replay", purchased(googlePlayAccountId(tester.publicId), purchaseType = 0))
+
+        val first = purchase(tester, "token-test-replay")
+        reject(other, "token-test-replay")
+        val again = purchase(tester, "token-test-replay")
+
+        assertThat(again["orderId"]).isEqualTo(first["orderId"])
+        assertThat(orders.findAll().single().sandbox).isTrue()
+        assertThat(transactions.findAll().filter { it.reason == CreditReason.PURCHASE }).hasSize(1)
+        assertThat(walletService.balanceOf(tester.id)).isEqualTo(5000)
+        assertThat(walletService.balanceOf(other.id)).isZero()
+    }
+
+    @Test fun `허용 회원이어도 프로모션과 리워드 구매는 400이다`() {
+        val tester = tester()
+        val account = googlePlayAccountId(tester.publicId)
+        for ((token, type) in listOf("token-tester-promo" to 1, "token-tester-reward" to 2)) {
+            stub(tester, token, purchased(account, purchaseType = type))
+            reject(tester, token)
+        }
+        assertThat(orders.count()).isZero()
+    }
+
+    @Test fun `허용 목록이 설정된 운영 프로파일의 일반 구매는 표식 없이 적립하고 구매 이벤트를 한 번 발행한다`() {
+        tester()
+        val user = user()
+        stub(user, "token-normal-with-testers")
+
+        purchase(user, "token-normal-with-testers")
+
+        assertThat(orders.findAll().single().sandbox).isFalse()
+        assertThat(analytics.ofType("payment_purchase")).hasSize(1)
     }
 
     @Test fun `Google Play가 모르는 토큰은 400이고 없는 상품은 조회 없이 400이다`() {
@@ -626,6 +699,9 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
     // --- 도우미 ---
 
     private fun user(status: UserStatus = UserStatus.ACTIVE) = users.save(User(nickname = "구매 회원", status = status))
+
+    /** 테스트 공용 설정의 테스트 구매 허용 목록에 있는 회원([IntegrationTest.GOOGLE_PLAY_TEST_ACCOUNT]). */
+    private fun tester() = users.save(User(nickname = "테스트 회원", publicId = UUID.fromString(IntegrationTest.GOOGLE_PLAY_TEST_ACCOUNT)))
 
     private fun bearer(user: User) = "Bearer ${jwt.issueAccessToken(user.publicId)}"
 

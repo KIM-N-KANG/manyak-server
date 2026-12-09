@@ -307,6 +307,27 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
         assertThat(metric("ignored") - before).isEqualTo(6.0)
     }
 
+    @Test fun `허용 목록 회원의 테스트 구매 알림은 표식의 주문으로 적립하고 소비하며 구매 이벤트가 없고 목록 밖 회원의 테스트 구매 알림은 무시한다`() {
+        val tester = users.save(User(nickname = "테스트 회원", publicId = UUID.fromString(IntegrationTest.GOOGLE_PLAY_TEST_ACCOUNT)))
+        val outsider = user()
+        stubPurchase("token-test-notified", purchased(googlePlayAccountId(tester.publicId), purchaseType = 0))
+        stubPurchase("token-test-outsider", purchased(googlePlayAccountId(outsider.publicId), purchaseType = 0))
+        val ignored = metric("ignored")
+
+        send(purchasedNotification("token-test-notified")).expectStatus().isOk
+        send(purchasedNotification("token-test-outsider")).expectStatus().isOk
+
+        val order = orders.findAll().single()
+        assertThat(order.userId).isEqualTo(tester.id)
+        assertThat(order.sandbox).isTrue()
+        assertThat(order.consumeToken).isNull()
+        assertThat(walletService.balanceOf(tester.id)).isEqualTo(5000)
+        assertThat(walletService.balanceOf(outsider.id)).isZero()
+        verify(google, times(1)).consume(PACKAGE, "if_5000", "token-test-notified")
+        assertThat(analytics.ofType("payment_purchase")).isEmpty()
+        assertThat(metric("ignored") - ignored).isEqualTo(1.0)
+    }
+
     @Test fun `구매 알림은 정지 회원에게도 적립한다`() {
         val suspended = users.save(User(nickname = "정지 회원", status = UserStatus.SUSPENDED))
         stubPurchase("token-suspended", purchased(googlePlayAccountId(suspended.publicId)))
@@ -363,8 +384,8 @@ class GooglePlayNotificationIntegrationTests : IntegrationTest() {
         `when`(google.getProductPurchase(PACKAGE, "if_5000", token)).thenReturn(purchase)
     }
 
-    private fun purchased(account: String?, state: Int = 0, regionCode: String? = null) = GooglePlayProductPurchase(
-        purchaseState = state, consumptionState = 0, productId = "if_5000", quantity = 1, purchaseType = null,
+    private fun purchased(account: String?, state: Int = 0, regionCode: String? = null, purchaseType: Int? = null) = GooglePlayProductPurchase(
+        purchaseState = state, consumptionState = 0, productId = "if_5000", quantity = 1, purchaseType = purchaseType,
         obfuscatedExternalAccountId = account, regionCode = regionCode,
     )
 

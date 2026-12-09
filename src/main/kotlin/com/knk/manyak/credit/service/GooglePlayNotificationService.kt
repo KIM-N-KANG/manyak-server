@@ -42,7 +42,7 @@ class GooglePlayNotificationService(
     private val meters: MeterRegistry,
     environment: Environment,
 ) {
-    private val allowTestPurchases = allowsGooglePlayTestPurchases(environment)
+    private val devProfile = allowsGooglePlayTestPurchases(environment)
 
     fun receive(authorization: String?, body: ByteArray) {
         if (!properties.rtdnConfigured) {
@@ -104,10 +104,13 @@ class GooglePlayNotificationService(
             return ignored("구매 판정 불일치", messageId)
         }
         val account = purchase.obfuscatedExternalAccountId ?: return ignored("회원을 정할 수 없는 구매", messageId)
-        if (googlePlayRejection(purchase, product.id, account, allowTestPurchases) != null) return ignored("구매 판정 불일치", messageId)
+        val allowTest = googlePlayTestPurchaseAllowed(devProfile, account, properties.testAccountIds)
+        if (googlePlayRejection(purchase, product.id, account, allowTest) != null) return ignored("구매 판정 불일치", messageId)
         val userId = accounts.userIdOfGooglePlayAccount(account) ?: return ignored("회원을 정할 수 없는 구매", messageId)
         val order = try {
-            orderTransactions.complete(userId, product, reference, token, country = PaymentAlerts.googlePlayCountry(purchase.regionCode)).first
+            orderTransactions.complete(
+                userId, product, reference, token, country = PaymentAlerts.googlePlayCountry(purchase.regionCode), sandbox = purchase.purchaseType == 0,
+            ).first
         } catch (exception: DataIntegrityViolationException) {
             // 같은 토큰의 앱 요청이 먼저 주문을 만들었으면 롤백됐고 적립은 그쪽이 했다. 그 주문이 없으면 다른 제약 위반이라
             // 다시 던져 500으로 Pub/Sub의 재전송을 받는다(GooglePlayPurchaseService.credit과 같다).
