@@ -96,9 +96,9 @@ class PaymentSlackNotifier(
         val price = SlackText.won(alert.priceKrw)
         val title = when (alert.kind) {
             PaymentAlert.Kind.PURCHASE -> (if (alert.sandbox) "🧪 결제(테스트)" else "💳 결제") + " $price ${purchaseAmount(alert)}"
-            PaymentAlert.Kind.REFUND -> "↩️ 환불 $price 이프 ${count(alert.amount)} 회수" +
+            PaymentAlert.Kind.REFUND -> "↩️ 환불 $price ${credits(alert.amount)} 회수" +
                 (alert.shortfall?.takeIf { it > 0 }?.let { " (부족 ${count(it)})" } ?: "")
-            PaymentAlert.Kind.REINSTATE -> "🔁 환불 번복 $price 이프 ${count(alert.amount)} 재적립"
+            PaymentAlert.Kind.REINSTATE -> "🔁 환불 번복 $price ${credits(alert.amount)} 재적립"
         }
         val request = alert.request
         return SlackText.message(
@@ -111,14 +111,17 @@ class PaymentSlackNotifier(
     }
 
     /**
-     * 적립 수량은 주문에 고정한 총량이 기준이다(설정은 주문 뒤 바뀔 수 있다). 현재 설정의 그 상품 기본과 보너스의 합이
-     * 총량과 같을 때만 둘로 나눠 보이고, 다르거나 상품이 없으면 총량만 쓴다. 세 결제 채널이 같은 규칙을 쓴다.
+     * 앱 이프 충전 화면의 상품 표기("4,800 이프 +200 이프")를 쓴다. 적립 수량은 주문에 고정한 총량이 기준이다(설정은
+     * 주문 뒤 바뀔 수 있다). 현재 설정의 그 상품 기본과 보너스의 합이 총량과 같을 때만 둘로 나눠 보이고, 다르거나 상품이
+     * 없으면 총량만 쓴다. 세 결제 채널이 같은 규칙을 쓴다.
      */
     private fun purchaseAmount(alert: PaymentAlert): String {
         val product = products.products.firstOrNull { it.id == alert.productId }?.takeIf { it.base + it.bonus == alert.amount }
-            ?: return "이프 ${count(alert.amount)}"
-        return "이프 ${count(product.base)}" + if (product.bonus > 0) " +${count(product.bonus)} 보너스" else ""
+            ?: return credits(alert.amount)
+        return credits(product.base) + if (product.bonus > 0) " +${credits(product.bonus)}" else ""
     }
+
+    private fun credits(value: Long) = "%,d 이프".format(value)
 
     private fun count(value: Long) = "%,d".format(value)
 }

@@ -101,7 +101,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
             .containsExactly("android", OpsSlackCaptureConfig.TEST_COUNTRY, "ko", "1.9.2")
-        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, Android, JP, ko, 1.9.2")
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 4,800 이프 +200 이프*\n구매 회원, Android, JP, ko, 1.9.2")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -118,7 +118,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         val texts = slack.await("payment", 2)
         assertThat(slack.quietly("payment")).hasSize(2)
         assertThat(texts.last())
-            .isEqualTo("*↩️ 환불 ₩6,700 이프 5,000 회수*\n구매 회원, Android, ${OpsSlackCaptureConfig.TEST_COUNTRY}, ko, 1.9.2")
+            .isEqualTo("*↩️ 환불 ₩6,700 5,000 이프 회수*\n구매 회원, Android, ${OpsSlackCaptureConfig.TEST_COUNTRY}, ko, 1.9.2")
     }
 
     @Test fun `Slack 전송이 실패해도 적립은 커밋된 그대로이고 WARN을 남긴다`(output: CapturedOutput) {
