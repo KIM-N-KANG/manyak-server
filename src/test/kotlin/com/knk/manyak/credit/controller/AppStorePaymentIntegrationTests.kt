@@ -99,7 +99,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
             .containsExactly("ios", OpsSlackCaptureConfig.TEST_COUNTRY, "ja", "1.2.0")
-        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 이프 4,800 +200 보너스*\n구매 회원, iOS, KR, ja, 1.2.0")
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 4,800 이프 +200 이프*\n구매 회원, iOS, KR, ja, 1.2.0")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -140,8 +140,8 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
 
         val texts = slack.await("payment", 3)
         assertThat(slack.quietly("payment")).hasSize(3)
-        assertThat(texts[1]).isEqualTo("*↩️ 환불 ₩6,700 이프 3,800 회수 (부족 1,200)*\n구매 회원, iOS, JP, ja, 1.2.0")
-        assertThat(texts[2]).isEqualTo("*🔁 환불 번복 ₩6,700 이프 3,800 재적립*\n구매 회원, iOS, JP, ja, 1.2.0")
+        assertThat(texts[1]).isEqualTo("*↩️ 환불 ₩6,700 3,800 이프 회수 (부족 1,200)*\n구매 회원, iOS, JP, ja, 1.2.0")
+        assertThat(texts[2]).isEqualTo("*🔁 환불 번복 ₩6,700 3,800 이프 재적립*\n구매 회원, iOS, JP, ja, 1.2.0")
     }
 
     @Test fun `주문 없는 환불은 회수가 없어 환불 알림을 보내지 않는다`() {
