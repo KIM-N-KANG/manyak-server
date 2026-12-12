@@ -31,7 +31,7 @@ class KafkaPushPublisher(
     override fun close() { executor.close() }
 }
 
-// 브로커는 프로필이 아니라 manyak.push.broker로 고른다(KNK-2125). 기본값은 local이 kafka, 그 밖은 sqs다(yml).
+// 브로커는 프로필이 아니라 manyak.push.broker로 고른다(KNK-2125). 기본값은 local의 kafka뿐이다(yml, PushBrokerCheck).
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["manyak.push.mode"], havingValue = "remote")
 @ConditionalOnProperty(name = ["manyak.push.broker"], havingValue = "kafka")

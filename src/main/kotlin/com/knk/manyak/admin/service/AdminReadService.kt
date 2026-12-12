@@ -44,7 +44,7 @@ class AdminReadService(
         if (request.status == CreditOrderStatus.PENDING) badAdminQuery("결제 상태가 올바르지 않습니다.")
         val page = request.pagination(mapOf("priceKrw" to "o.price_krw", "creditAmount" to "o.credit_amount",
             "completedAt" to "o.completed_at", "refundedAt" to "o.refunded_at"), "completedAt")
-        return reads.payments(request, page)
+        return reads.payments(request, page, properties.excludedUserIds)
     }
 
     fun members(adminUserId: Long, request: AdminMembersRequest): AdminPageResponse<AdminMemberListResponse> = SocialAuthPrivacyFilter.safely {

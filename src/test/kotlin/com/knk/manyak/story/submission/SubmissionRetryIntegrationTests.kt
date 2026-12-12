@@ -41,7 +41,7 @@ class SubmissionRetryIntegrationTests : IntegrationTest() {
     fun `접수 요청의 플랫폼, 국가, 언어, 버전을 제출본에 저장하고 보류 알림 3줄이 그 값을 쓴다`() {
         val request = org.springframework.mock.web.MockHttpServletRequest().apply {
             addHeader("X-Manyak-Platform", "ios"); addHeader("X-Manyak-App-Version", "1.2.0")
-            addHeader("X-Forwarded-For", com.knk.manyak.support.OpsSlackCaptureConfig.TEST_ADDRESS); addHeader("Accept-Language", "ko-KR")
+            remoteAddr = com.knk.manyak.support.OpsSlackCaptureConfig.TEST_ADDRESS; addHeader("Accept-Language", "ko-KR")
         }
         org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
             org.springframework.web.context.request.ServletRequestAttributes(request),

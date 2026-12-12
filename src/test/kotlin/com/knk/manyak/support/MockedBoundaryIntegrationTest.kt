@@ -3,6 +3,7 @@ package com.knk.manyak.support
 import com.knk.manyak.image.service.UploadedImageStorage
 import com.knk.manyak.push.outbox.PushOutboxRelay
 import com.knk.manyak.push.outbox.PushOutboxStore
+import com.knk.manyak.push.outbox.PushPublisher
 import com.knk.manyak.push.service.FcmPushSender
 import com.knk.manyak.search.service.StorySearchIndexer
 import com.knk.manyak.story.service.StoryExploreSeedSource
@@ -18,8 +19,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
  * - 목은 Spring 기본값(`MockReset.AFTER`)으로 테스트마다 reset된다. 목을 쓰는 테스트는 `@Autowired`로 받아 스텁한다.
  * - test 프로파일에서 실제 빈이 이미 꺼져 있거나 바깥으로 나가지 않는 것만 목으로 둔다. 미구성 S3 저장소는 null을
  *   돌려주고, 키 없는 FCM은 보내지 않으며, 검색 색인기는 클라이언트가 없으면 아무것도 하지 않는다. 그래서 같은
- *   조합의 다른 클래스에 주는 영향이 작다. 아웃박스 저장소·릴레이는 local 모드에서 빈 자체가 없고, 쓰는 쪽도 remote
- *   전용 빈뿐이라 목으로 추가돼도 local 경로가 바뀌지 않는다.
+ *   조합의 다른 클래스에 주는 영향이 작다. 아웃박스 저장소·릴레이·발행기는 local 모드에서 빈 자체가 없고, 쓰는 쪽도
+ *   remote 전용 빈뿐이라 목으로 추가돼도 local 경로가 바뀌지 않는다. remote의 발행기는 test 프로필의 kafka 대신 목이다.
  * - 검수 클라이언트는 목이다. 이 조합에서 제출을 만드는 클래스는 검수 executor를 멈추거나 클라이언트를 직접 스텁한다.
  * - executor처럼 실제 동작이 필요한 클래스가 섞인 빈은 목이 아니라 루트의 스파이를 쓴다.
  * - `manyak.push.mode=remote` 조합은 [PushRemoteIntegrationTest]다(속성만 다르고 목은 같다).
@@ -35,6 +36,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
         StoryExploreSeedSource::class,
         PushOutboxStore::class,
         PushOutboxRelay::class,
+        PushPublisher::class,
         StoryModerationClient::class,
     ],
 )

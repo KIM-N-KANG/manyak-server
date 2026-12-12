@@ -109,7 +109,8 @@ Accept: application/json
         // [KNK-1016] author는 실 작성자를 싣는다. 이 흐름은 게스트 생성이라 작성자가 없어 null이다.
         client.assert(b.author === null, "게스트 생성 스토리의 author는 null이어야 합니다.");
         client.assert(b.turnCount === 0 && b.likeCount === 0, "turnCount/likeCount는 채팅 없으면 0이어야 합니다.");
-        client.assert(b.visibility === "PRIVATE", "visibility는 PRIVATE이어야 합니다.");
+        // 간편 제작 완성의 visibility 기본값은 PUBLIC이다(STORY 4-2-12).
+        client.assert(b.visibility === "PUBLIC", `visibility는 PUBLIC이어야 합니다. actual=${b.visibility}`);
         client.assert(b.status === "PUBLISHED", "status는 PUBLISHED여야 합니다.");
     });
     client.test("isOwner는 게스트 요청이면 false다(KNK-1018)", () => {

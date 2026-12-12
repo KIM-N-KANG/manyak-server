@@ -22,8 +22,10 @@ class OpenApiConfig {
                     .version("v1"),
             )
             // 서버 주소는 상대 주소 하나로 둔다(KNK-2124). springdoc이 만드는 주소는 요청 scheme을 따르는데, TLS를 끝내는
-            // kamal-proxy 뒤라 http로 나와 https 화면의 Try it out이 막혔다. 상대 주소면 Swagger UI가 화면과 같은 출처로 부른다.
-            // 요청 처리(forward-headers-strategy)는 바꾸지 않는다. 관리자 웹 추출과 웹 Orval 생성은 servers를 쓰지 않는다.
+            // 프록시(당시 kamal-proxy, 지금은 k3s의 traefik) 뒤라 http로 나와 https 화면의 Try it out이 막혔다.
+            // 상대 주소면 Swagger UI가 화면과 같은 출처로 부른다.
+            // 요청 scheme은 이제 X-Forwarded-Proto를 따르지만(forward-headers-strategy: native, KNK-2449) 상대 주소를 유지한다.
+            // 관리자 웹 추출과 웹 Orval 생성은 servers를 쓰지 않는다.
             .servers(listOf(Server().url("/")))
             // Bearer(JWT) 보안 스킴을 등록한다(KNK-450). Swagger UI에 Authorize 버튼이 뜨고, 토큰을 넣어 인증
             // 엔드포인트를 시도할 수 있다. 인증 요구 표시(자물쇠)는 인증 필수 엔드포인트의 @SecurityRequirement가 건다.

@@ -12,6 +12,10 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
+import org.springframework.boot.env.YamlPropertySourceLoader
+import org.springframework.core.io.ClassPathResource
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import tools.jackson.databind.json.JsonMapper
@@ -42,20 +46,37 @@ class PaymentSlackNotifierTests {
     private fun text(alert: PaymentAlert) = PaymentSlackNotifier(slack, accounts, products, "unused").text(alert)
 
     @Test fun `결제는 굵은 제목에 가격과 기본 수량, 보너스, 메타에 닉네임 앞 12자와 저장한 요청 값, 결제 국가를 싣고 링크와 멘션은 없다`() {
-        assertThat(text(alert())).isEqualTo("*💳 결제 ₩13,000 이프 10,000 +1,000 보너스*\n$nick, iOS, KR, ko, 1.2.0")
+        assertThat(text(alert())).isEqualTo("*💳 결제 ₩13,000 10,000 이프 +1,000 이프*\n$nick, iOS, KR, ko, 1.2.0")
         // 웹 주문 생성 요청이 KR이었던 그로블은 스토어 국가가 없어 요청 국가가 결제 국가다. 보너스가 없으면 생략한다.
         assertThat(text(alert(provider = CreditOrderProvider.GROBLE, productId = "if_5000", price = 4800, amount = 5000, storeCountry = null,
             request = OpsRequestContext("web", "KR", "ko", "2026.12.1"))))
-            .isEqualTo("*💳 결제 ₩4,800 이프 5,000*\n$nick, Web, KR, ko, 2026.12.1")
+            .isEqualTo("*💳 결제 ₩4,800 5,000 이프*\n$nick, Web, KR, ko, 2026.12.1")
     }
 
     @Test fun `적립 수량은 주문에 고정한 총량이 기준이고 현재 설정과 다르거나 상품이 없으면 총량만 쓴다`() {
         // 주문 뒤 설정이 바뀌어 if_10000의 기본과 보너스 합(11,000)이 주문 총량과 다르다.
-        assertThat(text(alert(amount = 10500)).lines()[0]).isEqualTo("*💳 결제 ₩13,000 이프 10,500*")
-        assertThat(text(alert(productId = "if_removed", amount = 7000)).lines()[0]).isEqualTo("*💳 결제 ₩13,000 이프 7,000*")
+        assertThat(text(alert(amount = 10500)).lines()[0]).isEqualTo("*💳 결제 ₩13,000 10,500 이프*")
+        assertThat(text(alert(productId = "if_removed", amount = 7000)).lines()[0]).isEqualTo("*💳 결제 ₩13,000 7,000 이프*")
         for (provider in CreditOrderProvider.entries) {
-            assertThat(text(alert(provider = provider, amount = 10500)).lines()[0]).endsWith(" 이프 10,500*")
+            assertThat(text(alert(provider = provider, amount = 10500)).lines()[0]).endsWith(" 10,500 이프*")
         }
+    }
+
+    @Test fun `application yml의 상품 6종은 앱 이프 충전 화면의 상품명대로 쓴다`() {
+        val yml = YamlPropertySourceLoader().load("application", ClassPathResource("application.yml")).first()
+        val configured = Binder(ConfigurationPropertySources.from(yml).filterNotNull()).bind("manyak.payment.groble", GroblePaymentProperties::class.java).get()
+        val notifier = PaymentSlackNotifier(slack, accounts, configured, "unused")
+        val titles = configured.products.map {
+            notifier.text(alert(productId = it.id, price = it.appPriceKrw, amount = it.totalCredits)).lines()[0]
+        }
+        assertThat(titles).containsExactly(
+            "*💳 결제 ₩2,800 2,000 이프*",
+            "*💳 결제 ₩6,700 4,800 이프 +200 이프*",
+            "*💳 결제 ₩13,200 9,400 이프 +600 이프*",
+            "*💳 결제 ₩38,500 27,500 이프 +2,500 이프*",
+            "*💳 결제 ₩63,000 45,000 이프 +5,000 이프*",
+            "*💳 결제 ₩123,000 88,000 이프 +12,000 이프*",
+        )
     }
 
     @Test fun `요청 값이 없는 주문은 채널로 정한 플랫폼과 스토어 국가만 쓰고 없는 값은 뺀다`() {
@@ -71,17 +92,17 @@ class PaymentSlackNotifierTests {
     }
 
     @Test fun `Sandbox 주문은 제목을 테스트 결제로 표시한다`() {
-        assertThat(text(alert(sandbox = true)).lines().first()).isEqualTo("*🧪 결제(테스트) ₩13,000 이프 10,000 +1,000 보너스*")
+        assertThat(text(alert(sandbox = true)).lines().first()).isEqualTo("*🧪 결제(테스트) ₩13,000 10,000 이프 +1,000 이프*")
     }
 
     @Test fun `환불은 회수 수량과 부족분, 환불 번복은 재적립 수량을 제목에 싣고 메타는 주문에 저장한 요청 값이다`() {
         assertThat(text(alert(PaymentAlert.Kind.REFUND, amount = 8000, shortfall = 3000)))
-            .isEqualTo("*↩️ 환불 ₩13,000 이프 8,000 회수 (부족 3,000)*\n$nick, iOS, KR, ko, 1.2.0")
+            .isEqualTo("*↩️ 환불 ₩13,000 8,000 이프 회수 (부족 3,000)*\n$nick, iOS, KR, ko, 1.2.0")
         assertThat(text(alert(PaymentAlert.Kind.REFUND, provider = CreditOrderProvider.GOOGLE_PLAY, amount = 11000, shortfall = 0,
             storeCountry = null, request = OpsRequestContext("android", "JP", "ja", "1.9.2"))))
-            .isEqualTo("*↩️ 환불 ₩13,000 이프 11,000 회수*\n$nick, Android, JP, ja, 1.9.2")
+            .isEqualTo("*↩️ 환불 ₩13,000 11,000 이프 회수*\n$nick, Android, JP, ja, 1.9.2")
         assertThat(text(alert(PaymentAlert.Kind.REINSTATE, amount = 8000)))
-            .isEqualTo("*🔁 환불 번복 ₩13,000 이프 8,000 재적립*\n$nick, iOS, KR, ko, 1.2.0")
+            .isEqualTo("*🔁 환불 번복 ₩13,000 8,000 이프 재적립*\n$nick, iOS, KR, ko, 1.2.0")
     }
 
     @Test fun `본문에 회원 공개 식별자와 관리자 링크, 멘션이 없다`() {

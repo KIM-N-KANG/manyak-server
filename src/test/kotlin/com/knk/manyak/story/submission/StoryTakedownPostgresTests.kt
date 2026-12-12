@@ -4,6 +4,7 @@ import com.knk.manyak.support.SharedPostgres
 import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.push.outbox.PushOutboxRelay
+import com.knk.manyak.push.outbox.PushPublisher
 import com.knk.manyak.story.dto.UpdateStoryRequest
 import com.knk.manyak.story.entity.Story
 import com.knk.manyak.story.dto.StoryTakedownReason
@@ -50,6 +51,7 @@ class StoryTakedownPostgresTests {
     @Autowired lateinit var manager: PlatformTransactionManager
     @Autowired lateinit var events: RecordedEvents
     @MockitoBean lateinit var relay: PushOutboxRelay
+    @MockitoBean lateinit var publisher: PushPublisher
     private lateinit var admin: User
     private lateinit var owner: User
     private lateinit var story: Story

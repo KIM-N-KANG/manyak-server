@@ -20,35 +20,41 @@ class OpsRequestContextTests {
 
     @AfterEach fun reset() = RequestContextHolder.resetRequestAttributes()
 
-    private fun request(platform: String? = null, appVersion: String? = null, vararg headers: Pair<String, String>) =
+    private fun request(platform: String? = null, appVersion: String? = null, vararg headers: Pair<String, String>, remote: String = "10.42.0.9") =
         MockHttpServletRequest("POST", "/api/v1/x").apply {
+            remoteAddr = remote
             platform?.let { addHeader(RequestCorrelationFilter.HEADER_PLATFORM, it) }
             appVersion?.let { addHeader(RequestCorrelationFilter.HEADER_APP_VERSION, it) }
             headers.forEach { (name, value) -> addHeader(name, value) }
         }
 
-    @Test fun `웹은 Vercel 국가 헤더, 앱은 X-Forwarded-For 첫 주소를 국가 DB로 조회한다`() {
+    @Test fun `웹은 Vercel 국가 헤더, 앱은 클라이언트 주소(remoteAddr)를 국가 DB로 조회한다`() {
         assertThat(resolver.of(request("web", null, "x-vercel-ip-country" to "JP")))
             .isEqualTo(OpsRequestContext("web", "JP", null))
-        assertThat(resolver.of(request("ios", "1.0.0", "X-Forwarded-For" to "203.0.113.7, 10.0.0.2")))
+        assertThat(resolver.of(request("ios", "1.0.0", remote = "203.0.113.7")))
             .isEqualTo(OpsRequestContext("ios", "NZ", null, "1.0.0"))
         // 플랫폼 헤더 없이 앱 버전만 보내는 옛 Android 앱
-        assertThat(resolver.of(request(null, "1.9.2", "X-Forwarded-For" to "203.0.113.7")).platform).isEqualTo("android")
+        assertThat(resolver.of(request(null, "1.9.2", remote = "203.0.113.7"))).isEqualTo(OpsRequestContext("android", "NZ", null, "1.9.2"))
+    }
+
+    @Test fun `X-Forwarded-For는 직접 읽지 않는다(프록시 처리는 Tomcat RemoteIpValve 몫)`() {
+        assertThat(resolver.of(request("ios", null, "X-Forwarded-For" to "203.0.113.7", remote = "10.42.0.9")).country).isNull()
+        assertThat(lookups).containsExactly(InetAddress.ofLiteral("10.42.0.9"))
     }
 
     @Test fun `국가는 두 글자 대문자만 쓰고 못 찾거나 형식이 아니면 빼며 주소 아닌 값은 조회하지 않는다`() {
         assertThat(resolver.of(request("web", null, "x-vercel-ip-country" to "jp")).country).isNull()
         assertThat(resolver.of(request("web", null, "x-vercel-ip-country" to "XYZ")).country).isNull()
-        assertThat(resolver.of(request("ios", null, "X-Forwarded-For" to "198.51.100.1")).country).isNull()
+        assertThat(resolver.of(request("ios", null, remote = "198.51.100.1")).country).isNull()
         lookups.clear()
-        for (value in listOf("example.com", "bad.cafe", "", " , 203.0.113.7")) {
-            assertThat(resolver.of(request("android", null, "X-Forwarded-For" to value)).country).`as`(value).isNull()
+        for (value in listOf("example.com", "bad.cafe", "")) {
+            assertThat(resolver.of(request("android", null, remote = value)).country).`as`(value).isNull()
         }
         assertThat(lookups).isEmpty()
-        // 웹이 아닌 요청의 Vercel 헤더, 앱이 아닌 요청의 전달 주소는 보지 않는다.
+        // 웹이 아닌 요청의 Vercel 헤더, 앱이 아닌 요청의 클라이언트 주소는 보지 않는다.
         assertThat(resolver.of(request("ios", null, "x-vercel-ip-country" to "JP")).country).isNull()
-        assertThat(resolver.of(request("web", null, "X-Forwarded-For" to "203.0.113.7")).country).isNull()
-        assertThat(resolver.of(request(null, null, "X-Forwarded-For" to "203.0.113.7")))
+        assertThat(resolver.of(request("web", null, remote = "203.0.113.7")).country).isNull()
+        assertThat(resolver.of(request(null, null, remote = "203.0.113.7")))
             .isEqualTo(OpsRequestContext(null, null, null))
     }
 
