@@ -35,7 +35,7 @@ class OpsRequestContextResolver(private val countries: IpCountryLookup) {
         ).takeIf { it != RequestCorrelationFilter.UNKNOWN }
         val country = when (platform) {
             "web" -> request.getHeader(VERCEL_COUNTRY)
-            "ios", "android" -> forwardedAddress(request)?.let(countries::countryOf)
+            "ios", "android" -> clientAddress(request)?.let(countries::countryOf)
             else -> null
         }?.takeIf { COUNTRY.matches(it) }
         return OpsRequestContext(
@@ -44,10 +44,14 @@ class OpsRequestContextResolver(private val countries: IpCountryLookup) {
         )
     }
 
-    /** 공개 입구(traefik)가 넘긴 첫 주소. IP 문자열이 아니면 null이고 이름 조회(DNS)는 하지 않는다. */
-    private fun forwardedAddress(request: HttpServletRequest): InetAddress? =
-        request.getHeader("X-Forwarded-For")?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { runCatching { InetAddress.ofLiteral(it) }.getOrNull() }
+    /**
+     * 클라이언트 주소. X-Forwarded-For는 직접 읽지 않는다. Tomcat RemoteIpValve(`server.forward-headers-strategy: native`)가
+     * 내부 대역 프록시(traefik)가 넘긴 값을 remoteAddr로 옮기고, 모든 항목을 소비하면 헤더를 지우며 남는 항목이 있으면 그 왼쪽
+     * 값(클라이언트가 끼울 수 있는 값)만 남기기 때문이다. 앞단 프록시 없이 닿은 요청은 연결 주소이고,
+     * 사설 주소는 국가 DB에 없어 국가가 빠진다. IP 문자열이 아니면 null이고 이름 조회(DNS)는 하지 않는다.
+     */
+    private fun clientAddress(request: HttpServletRequest): InetAddress? =
+        request.remoteAddr?.takeIf { it.isNotEmpty() }?.let { runCatching { InetAddress.ofLiteral(it) }.getOrNull() }
 
     private fun language(header: String?): String? =
         header?.substringBefore(',')?.substringBefore(';')?.trim()?.substringBefore('-')?.takeIf { LANGUAGE.matches(it) }?.lowercase()

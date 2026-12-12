@@ -68,6 +68,24 @@ class SignupSlackAlertIntegrationTests : IntegrationTest() {
         assertThat(ios).doesNotContain(google.publicId.toString()).doesNotContain("admin.test")
     }
 
+    /**
+     * 실제 Tomcat(RANDOM_PORT)을 거친다. `server.forward-headers-strategy: native`의 RemoteIpValve가 X-Forwarded-For를
+     * remoteAddr로 옮기고 헤더를 지우므로, 헤더를 직접 읽던 예전 코드는 여기서 국가를 잃었다(운영 k3s와 같은 동작).
+     * 밸브는 오른쪽(바로 앞 프록시가 덧붙인 값)부터 보므로 클라이언트가 앞에 끼워 넣은 주소는 쓰지 않는다.
+     */
+    @Test fun `앱 국가는 앞단 프록시가 덧붙인 주소로 정하고 클라이언트가 앞에 끼운 주소는 쓰지 않는다`() {
+        login("google", "forwarded-sub", mapOf("X-Manyak-Platform" to "ios", "X-Forwarded-For" to OpsSlackCaptureConfig.TEST_ADDRESS))
+        login("google", "spoofed-sub", mapOf(
+            "X-Manyak-Platform" to "ios", "X-Forwarded-For" to "${OpsSlackCaptureConfig.TEST_ADDRESS}, 198.51.100.9",
+        ))
+
+        val texts = slack.await("signup", 2).map { it.lines().last() }
+        assertThat(texts).containsExactlyInAnyOrder(
+            "${nicknameOf(SocialProvider.GOOGLE, "forwarded-sub")}, iOS, ${OpsSlackCaptureConfig.TEST_COUNTRY}",
+            "${nicknameOf(SocialProvider.GOOGLE, "spoofed-sub")}, iOS",
+        )
+    }
+
     @Test fun `탈퇴 뒤 같은 소셜 신원으로 재가입하면 재가입으로 알린다`() {
         val token = login("google", "rejoin-sub")
         client.delete().uri("/api/v1/users/me").header("Authorization", "Bearer $token").exchange().expectStatus().isNoContent
