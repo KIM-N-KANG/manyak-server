@@ -46,7 +46,8 @@ class OpsRequestContextResolver(private val countries: IpCountryLookup) {
 
     /**
      * 클라이언트 주소. X-Forwarded-For는 직접 읽지 않는다. Tomcat RemoteIpValve(`server.forward-headers-strategy: native`)가
-     * 내부 대역 프록시(traefik)가 넘긴 값을 remoteAddr로 옮기고 헤더를 지우기 때문이다. 앞단 프록시 없이 닿은 요청은 연결 주소이고,
+     * 내부 대역 프록시(traefik)가 넘긴 값을 remoteAddr로 옮기고, 모든 항목을 소비하면 헤더를 지우며 남는 항목이 있으면 그 왼쪽
+     * 값(클라이언트가 끼울 수 있는 값)만 남기기 때문이다. 앞단 프록시 없이 닿은 요청은 연결 주소이고,
      * 사설 주소는 국가 DB에 없어 국가가 빠진다. IP 문자열이 아니면 null이고 이름 조회(DNS)는 하지 않는다.
      */
     private fun clientAddress(request: HttpServletRequest): InetAddress? =
