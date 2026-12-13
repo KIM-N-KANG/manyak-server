@@ -1,0 +1,230 @@
+### 게스트 요청 제한 A2(새 기기의 게스트 체험 첫 예약), A4(게스트 본문 64 KiB) 수동 검증
+### [KNK-2464] 하네스 BACKEND 1-8, 3-7, PAYMENT 5-1-6. 유효한 회원 토큰 요청은 같은 주소에서도 세거나 막지 않는다.
+### IntelliJ HTTP Client 호환. 위에서부터 순서대로 실행한다(앞 요청의 응답 핸들러가 주소, 기기, 태그를 전역 변수로 저장한다).
+###
+### 사전 준비: A2 기기 수를 2로 줄인 막기 단계로 서버를 띄운다. 공유 비밀은 아래 @bffSecret과 같은 가짜 값이다.
+###   MANYAK_BFF_SHARED_SECRET=test-only-bff-secret \
+###   MANYAK_REQUEST_LIMIT_A2_MODE=block MANYAK_REQUEST_LIMIT_A2_MAX_REQUESTS=2 \
+###   MANYAK_REQUEST_LIMIT_A4_MODE=block ./gradlew bootRun
+###   verify-manyak-server 스킬은 같은 변수를 셸에 두고 `$V up`하면 넘긴다. 회원 토큰은 `$V token`으로 만들어 accessToken에 준다.
+###
+### 주소는 BFF 헤더로, 기기는 X-Manyak-Device-Id로 정한다. 0번이 실행마다 새 주소와 기기 접두사를 고르므로 다시 실행해도 섞이지 않는다.
+### 길이 헤더 없는 청크 본문은 이 클라이언트로 보낼 수 없어 verify 스킬 기능 문서의 curl 명령으로 확인한다.
+
+@baseUrl = http://localhost:8080
+@bffSecret = test-only-bff-secret
+@accessToken = paste-member-access-token
+
+### 0. 백엔드 상태 확인, 이번 실행의 주소와 기기 고르기
+GET {{baseUrl}}/actuator/health
+
+> {%
+    client.test("서버가 떠 있다", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+    });
+    const n = () => Math.floor(Math.random() * 250) + 1;
+    client.global.set("trialIpA", `198.51.${n()}.${n()}`);
+    client.global.set("trialIpB", `203.0.${n()}.${n()}`);
+    client.global.set("bodyIp", `192.0.${n()}.${n()}`);
+    client.global.set("trialDevice", `a2-${Date.now()}-${n()}`);
+    // 3번 요청 스크립트가 requestId를 만들 때 쓰는 UUID 틀. 본문은 길이를 글자 수로 재도록 ASCII만 쓴다.
+    client.global.set("uuidTemplate", "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx");
+%}
+
+### 1. 간편 제작 장르 준비
+GET {{baseUrl}}/api/v1/stories/simple/tags
+
+> {%
+    client.test("장르 태그 준비", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        const genre = response.body.find(t => t.category === "GENRE");
+        client.assert(Boolean(genre), "GENRE 태그가 필요합니다.");
+        client.global.set("limitGenreId", genre.id);
+    });
+%}
+
+### 2-1. A2 주소 A의 첫 새 기기(한도 2 직전) → 201
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-1
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpA}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("첫 새 기기는 예약한다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 2-2. A2 주소 A의 두 번째 새 기기(한도 도달) → 201
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-2
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpA}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("한도에 닿는 새 기기도 예약한다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 2-3. A2 주소 A의 세 번째 새 기기(한도 초과) → 402 GUEST_TRIAL_LIMIT_EXCEEDED
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-3
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpA}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("한도를 넘은 새 기기는 체험 소진과 같은 402다", () => {
+        client.assert(response.status === 402, `expected=402 actual=${response.status}`);
+        client.assert(response.body.code === "GUEST_TRIAL_LIMIT_EXCEEDED", `code=${response.body.code}`);
+        client.assert(response.headers.valueOf("Retry-After") === null, "402에는 Retry-After가 없다");
+    });
+%}
+
+### 2-4. A2 막힌 기기의 재시도 → 여전히 402(다시 세지 않음)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-3
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpA}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("막힌 기기는 재시도해도 402다", () => {
+        client.assert(response.status === 402, `expected=402 actual=${response.status}`);
+    });
+%}
+
+### 2-5. A2 이미 예약한 기기의 다음 예약 → 201(새 기기가 아니라 세지 않음)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-1
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpA}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("이미 체험을 시작한 기기는 기기 한도로만 판정한다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 2-6. A2 같은 주소 A의 회원 → 201(세지 않음)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-member
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpA}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("게스트가 막힌 주소에서도 회원은 계속 성공한다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 2-7. A2 다른 주소 B의 새 기기 → 201(주소별로 따로 셈)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-4
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{trialIpB}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{limitGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("다른 주소의 새 기기는 예약한다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 3-1. A4 게스트 본문 정확히 65,536바이트 → 201
+< {%
+    const json = JSON.stringify({requestId: client.global.get("uuidTemplate").replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)), genreTagIds: [Number(client.global.get("limitGenreId"))], protagonist: {}});
+    request.variables.set("exactBody", json + " ".repeat(65536 - json.length));
+%}
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-body-1
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{bodyIp}}
+
+{{exactBody}}
+
+> {%
+    client.test("64 KiB 본문은 처리한다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 3-2. A4 게스트 본문 65,537바이트 → 413 PAYLOAD_TOO_LARGE
+< {%
+    const json = JSON.stringify({requestId: client.global.get("uuidTemplate").replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)), genreTagIds: [Number(client.global.get("limitGenreId"))], protagonist: {}});
+    request.variables.set("overBody", json + " ".repeat(65537 - json.length));
+%}
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{trialDevice}}-body-2
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{bodyIp}}
+
+{{overBody}}
+
+> {%
+    client.test("64 KiB를 1바이트 넘으면 413이다", () => {
+        client.assert(response.status === 413, `expected=413 actual=${response.status}`);
+        client.assert(response.body.code === "PAYLOAD_TOO_LARGE", `code=${response.body.code}`);
+        client.assert(response.body.details.length === 0, "details는 빈 배열");
+    });
+%}
+
+### 3-3. A4 회원의 70,000바이트 본문 → 201(본문 상한 대상 아님)
+< {%
+    const json = JSON.stringify({requestId: client.global.get("uuidTemplate").replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)), genreTagIds: [Number(client.global.get("limitGenreId"))], protagonist: {}});
+    request.variables.set("memberBody", json + " ".repeat(70000 - json.length));
+%}
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{bodyIp}}
+
+{{memberBody}}
+
+> {%
+    client.test("회원 본문은 413이 아니다", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 3-4. A4 게스트 피드백 65,537바이트 → 413(인증 선택 경로)
+< {%
+    // 길이를 글자 수로 재도록 ASCII만 쓴다.
+    const json = JSON.stringify({body: "guest body limit check"});
+    request.variables.set("feedbackBody", json + " ".repeat(65537 - json.length));
+%}
+POST {{baseUrl}}/api/v1/feedbacks
+Content-Type: application/json
+X-Manyak-Bff-Secret: {{bffSecret}}
+X-Manyak-Client-Ip: {{bodyIp}}
+
+{{feedbackBody}}
+
+> {%
+    client.test("인증 선택 경로의 게스트 본문도 413이다", () => {
+        client.assert(response.status === 413, `expected=413 actual=${response.status}`);
+    });
+%}

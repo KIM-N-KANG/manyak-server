@@ -5,6 +5,9 @@ import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.binder.MeterBinder
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
+import org.springframework.web.servlet.HandlerMapping
 
 sealed interface GuestRequestLimitVerdict {
     data object Pass : GuestRequestLimitVerdict
@@ -12,6 +15,25 @@ sealed interface GuestRequestLimitVerdict {
     /** 막기 단계의 초과. [retryAfterSeconds]는 창이 끝날 때까지 남은 초를 올림한 값이다(최소 1). */
     data class Reject(val limitId: GuestRequestLimitId, val retryAfterSeconds: Long) : GuestRequestLimitVerdict
 }
+
+/**
+ * A2(BACKEND 1-8, PAYMENT 5-1-6): 새 기기의 게스트 체험 첫 예약을 요청자 주소별로 센다. 체험 예약 처리가 예약 직전에 부른다.
+ * 도메인(credit)이 이 인터페이스만 알도록 global에 둔다.
+ */
+fun interface NewDeviceTrialLimit {
+    /**
+     * 지금 처리 중인 요청에서 기기 [deviceHash]의 게스트 체험 예약을 해도 되면 true, 막기 단계의 초과라 예약하지 말아야 하면 false.
+     * [isNewDevice]는 그 기기에 게스트 체험 카운터가 하나도 없는지다. 상한이 꺼져 있거나 회원 요청이면 부르지 않는다.
+     */
+    fun admit(deviceHash: String, isNewDevice: () -> Boolean): Boolean
+
+    companion object {
+        val UNLIMITED = NewDeviceTrialLimit { _, _ -> true }
+    }
+}
+
+/** A4 판정 하나. [maxBytes]를 넘는 본문이면 초과다. */
+data class BodyLimit(val mode: RequestLimitMode, val maxBytes: Long)
 
 /**
  * 게스트 요청의 주소별 상한 판정(BACKEND 1-8).
@@ -30,7 +52,7 @@ class GuestRequestLimiter(
     private val meterRegistry: MeterRegistry,
     private val guestPolicy: GuestRequestPolicy,
     private val rules: List<GuestRequestLimitRule> = GuestRequestLimitRule.DEFAULTS,
-) {
+) : NewDeviceTrialLimit {
 
     fun check(request: HttpServletRequest): GuestRequestLimitVerdict {
         val matched = rules.mapNotNull { rule -> rule.routeFor(request)?.let { rule to it } }
@@ -59,14 +81,22 @@ class GuestRequestLimiter(
      * 요청자 [address]의 상한 [id]를 한 번 센다. 다음 상한(A2 등)이 본 처리 안에서 같은 규칙으로 판정할 때도 쓴다.
      * 끔이거나 저장소가 실패하면 [GuestRequestLimitVerdict.Pass]다.
      */
-    fun evaluate(id: GuestRequestLimitId, route: String, address: RequesterAddress): GuestRequestLimitVerdict {
+    fun evaluate(
+        id: GuestRequestLimitId,
+        route: String,
+        address: RequesterAddress,
+        member: String? = null,
+    ): GuestRequestLimitVerdict {
         val settings = properties.settings(id)
         val mode = settings.mode
         if (mode == RequestLimitMode.OFF) return GuestRequestLimitVerdict.Pass
 
         val requesterHash = hasher.hash(address)
+        val limit = settings.maxRequestsFor(address)
+        val key = "$KEY_PREFIX${id.name}:$requesterHash"
         val hit = try {
-            store.hit("$KEY_PREFIX${id.name}:$requesterHash", settings.window)
+            // member가 있으면 요청 수가 아니라 서로 다른 member의 수를 센다(A2: 같은 기기는 한 번만).
+            if (member == null) store.hit(key, settings.window) else store.hitDistinct(key, member, settings.window, limit)
         } catch (failure: Exception) {
             decisionCounter(id, mode, RESULT_STORE_ERROR).increment()
             logger.warn(
@@ -79,7 +109,6 @@ class GuestRequestLimiter(
             return GuestRequestLimitVerdict.Pass
         }
 
-        val limit = settings.maxRequestsFor(address)
         if (hit.count <= limit) {
             decisionCounter(id, mode, RESULT_ALLOWED).increment()
             return GuestRequestLimitVerdict.Pass
@@ -102,6 +131,66 @@ class GuestRequestLimiter(
         return GuestRequestLimitVerdict.Reject(id, retryAfter)
     }
 
+    /**
+     * A2. 게스트 요청이고 새 기기일 때만 요청자 주소의 새 기기 집합에 [deviceHash]를 넣어 센다. 같은 기기는 동시에 와도 한 번만 세고
+     * 같은 판정을 받는다. 상한 저장소 장애는 [evaluate]처럼 통과다. 주소 불명 BFF의 기록은 같은 요청에서 [check]가 이미 남겼다.
+     */
+    override fun admit(deviceHash: String, isNewDevice: () -> Boolean): Boolean {
+        if (properties.a2.mode == RequestLimitMode.OFF) return true
+        val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request
+        if (request == null) {
+            // 체험 예약은 요청 스레드에서만 일어난다. 요청 밖이면 주소를 알 수 없어 세지 않고 남긴다.
+            logger.warn(EVENT_NO_REQUEST, "limit_id" to GuestRequestLimitId.A2.name)
+            return true
+        }
+        if (!guestPolicy.isGuest(request) || !isNewDevice()) return true
+        val verdict = evaluate(GuestRequestLimitId.A2, routeOf(request), resolver.resolve(request), member = deviceHash)
+        return verdict !is GuestRequestLimitVerdict.Reject
+    }
+
+    /** A4 판정 대상이면 단계와 상한을 돌려준다. 끔이거나 게스트가 아니면 null이다. 대상 경로는 호출하는 필터가 정한다. */
+    fun bodyLimitFor(request: HttpServletRequest): BodyLimit? {
+        val settings = properties.a4
+        if (settings.mode == RequestLimitMode.OFF || !guestPolicy.isGuest(request)) return null
+        return BodyLimit(settings.mode, settings.maxSize.toBytes())
+    }
+
+    /**
+     * A4 판정 하나를 기록한다. [bytes]는 길이 헤더의 값이거나 읽다가 멈춘 바이트 수다. 막아야 하면 true.
+     * 초과 기록은 다른 상한과 같은 경고 로그와 지표다.
+     */
+    fun recordBody(request: HttpServletRequest, limit: BodyLimit, bytes: Long): Boolean {
+        val id = GuestRequestLimitId.A4
+        if (bytes <= limit.maxBytes) {
+            decisionCounter(id, limit.mode, RESULT_ALLOWED).increment()
+            return false
+        }
+        val blocked = limit.mode == RequestLimitMode.BLOCK
+        decisionCounter(id, limit.mode, if (blocked) RESULT_BLOCKED else RESULT_OBSERVED).increment()
+        val address = resolver.resolve(request)
+        logger.warn(
+            EVENT_EXCEEDED,
+            "limit_id" to id.name,
+            "mode" to limit.mode.tag,
+            "route" to routeOf(request),
+            "requester_hash" to hasher.hash(address),
+            "requester_source" to address.source.tag,
+            "count" to bytes,
+            "limit" to limit.maxBytes,
+        )
+        return blocked
+    }
+
+    /**
+     * 로그에 남길 경로 패턴. 컨트롤러가 정해졌으면 그 매핑 패턴, 아니면 상한 대상 경로의 패턴이다.
+     * 경로 변수 값은 사용자 입력이라 쓰지 않고 어느 패턴에도 맞지 않으면 [ROUTE_OTHER]다.
+     */
+    private fun routeOf(request: HttpServletRequest): String =
+        request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) as? String
+            ?: (rules.asSequence().map { it.routes } + sequenceOf(GuestRequestLimitRule.BODY_ROUTES))
+                .flatten().firstOrNull { it.matches(request) }?.pattern
+            ?: ROUTE_OTHER
+
     private fun decisionCounter(id: GuestRequestLimitId, mode: RequestLimitMode, result: String): Counter =
         GuestRequestLimitMeters.decision(meterRegistry, id, mode, result)
 
@@ -112,6 +201,8 @@ class GuestRequestLimiter(
         const val EVENT_EXCEEDED = "guest_request_limit_exceeded"
         const val EVENT_UNKNOWN_BFF = "guest_request_limit_unknown_bff_address"
         const val EVENT_STORE_ERROR = "guest_request_limit_store_error"
+        const val EVENT_NO_REQUEST = "guest_request_limit_no_request"
+        const val ROUTE_OTHER = "other"
 
         const val RESULT_ALLOWED = "allowed"
         const val RESULT_OBSERVED = "observed"
@@ -136,7 +227,8 @@ class GuestRequestLimitMeters : MeterBinder {
         GuestRequestLimitId.entries.forEach { id ->
             listOf(RequestLimitMode.OBSERVE, RequestLimitMode.BLOCK).forEach { mode ->
                 val overLimit = if (mode == RequestLimitMode.BLOCK) GuestRequestLimiter.RESULT_BLOCKED else GuestRequestLimiter.RESULT_OBSERVED
-                listOf(GuestRequestLimiter.RESULT_ALLOWED, overLimit, GuestRequestLimiter.RESULT_STORE_ERROR)
+                // A4는 저장소를 쓰지 않아 저장소 장애 판정이 없다.
+                listOfNotNull(GuestRequestLimiter.RESULT_ALLOWED, overLimit, GuestRequestLimiter.RESULT_STORE_ERROR.takeIf { id != GuestRequestLimitId.A4 })
                     .forEach { decision(registry, id, mode, it) }
             }
         }

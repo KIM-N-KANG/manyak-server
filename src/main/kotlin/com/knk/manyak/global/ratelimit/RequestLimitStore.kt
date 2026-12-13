@@ -17,6 +17,13 @@ data class RequestLimitHit(val count: Long, val remainingMillis: Long)
 interface RequestLimitStore {
     /** [key]의 창 안 횟수를 1 늘린다. 창은 키의 첫 요청에서 [window] 길이로 열린다. 실패하면 예외를 던진다. */
     fun hit(key: String, window: Duration): RequestLimitHit
+
+    /**
+     * [key]의 창에 [member]를 한 번만 넣고 그 member가 창에서 몇 번째인지를 [RequestLimitHit.count]로 돌려준다.
+     * 같은 member는 몇 번을 불러도 처음 받은 순번을 다시 돌려줘 두 번 세지 않는다. 창은 키의 첫 member에서 [window] 길이로 열린다.
+     * 창에 이미 [cap]개가 있으면 새 member는 넣지 않고 cap+1을 돌려준다(넘은 member로 키가 커지지 않게). 실패하면 예외를 던진다.
+     */
+    fun hitDistinct(key: String, member: String, window: Duration, cap: Long): RequestLimitHit
 }
 
 /**
@@ -59,6 +66,12 @@ class RedisRequestLimitStore(
         return RequestLimitHit(count = (result[0] as Number).toLong(), remainingMillis = (result[1] as Number).toLong())
     }
 
+    override fun hitDistinct(key: String, member: String, window: Duration, cap: Long): RequestLimitHit {
+        val result = template.execute(DISTINCT_SCRIPT, listOf(key), window.toMillis().toString(), member, cap.toString())
+            ?: error("요청 제한 스크립트가 결과를 돌려주지 않았다")
+        return RequestLimitHit(count = (result[0] as Number).toLong(), remainingMillis = (result[1] as Number).toLong())
+    }
+
     override fun destroy() {
         connectionFactory.destroy()
     }
@@ -78,6 +91,32 @@ class RedisRequestLimitStore(
                   ttl = tonumber(ARGV[1])
                 end
                 return {count, ttl}
+                """.trimIndent(),
+            )
+        }
+
+        // member의 순번을 돌려준다. 처음 보는 member는 창이 cap개 미만일 때만 다음 순번으로 넣는다. 넣은 키에 만료가 없으면
+        // 이번에 창을 연다. 넣지 않았으면(cap 도달) 키가 없을 수도 있어 남은 시간은 창 길이로 돌려준다.
+        @Suppress("UNCHECKED_CAST")
+        val DISTINCT_SCRIPT: DefaultRedisScript<List<Any>> = DefaultRedisScript<List<Any>>().apply {
+            setResultType(List::class.java as Class<List<Any>>)
+            setScriptText(
+                """
+                local order = tonumber(redis.call('HGET', KEYS[1], ARGV[2]))
+                if not order then
+                  order = redis.call('HLEN', KEYS[1]) + 1
+                  if order <= tonumber(ARGV[3]) then
+                    redis.call('HSET', KEYS[1], ARGV[2], order)
+                  end
+                end
+                local ttl = redis.call('PTTL', KEYS[1])
+                if ttl == -1 then
+                  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                  ttl = tonumber(ARGV[1])
+                elseif ttl < 0 then
+                  ttl = tonumber(ARGV[1])
+                end
+                return {order, ttl}
                 """.trimIndent(),
             )
         }

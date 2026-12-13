@@ -240,12 +240,22 @@ manyak:
       window: ${MANYAK_REQUEST_LIMIT_A1_WINDOW:1m}
       # 주소 불명 BFF 묶음의 횟수. 비우면 max-requests와 같다.
       unknown-bff-max-requests: ${MANYAK_REQUEST_LIMIT_A1_UNKNOWN_BFF_MAX_REQUESTS:}
+    a2:
+      # 새 기기(게스트 체험 카운터가 없는 기기)의 게스트 체험 첫 예약. max-requests는 기기 수이고 창은 주소의 첫 새 기기부터 열린다.
+      mode: ${MANYAK_REQUEST_LIMIT_A2_MODE:off}
+      max-requests: ${MANYAK_REQUEST_LIMIT_A2_MAX_REQUESTS:10}
+      window: ${MANYAK_REQUEST_LIMIT_A2_WINDOW:24h}
+      unknown-bff-max-requests: ${MANYAK_REQUEST_LIMIT_A2_UNKNOWN_BFF_MAX_REQUESTS:}
     a3:
       # 익명 피드백.
       mode: ${MANYAK_REQUEST_LIMIT_A3_MODE:off}
       max-requests: ${MANYAK_REQUEST_LIMIT_A3_MAX_REQUESTS:5}
       window: ${MANYAK_REQUEST_LIMIT_A3_WINDOW:1h}
       unknown-bff-max-requests: ${MANYAK_REQUEST_LIMIT_A3_UNKNOWN_BFF_MAX_REQUESTS:}
+    a4:
+      # 인증 수준이 선택이나 게스트 허용인 경로에서 유효한 앱 토큰이 없는 요청의 본문 크기. 64KB는 65,536바이트다.
+      mode: ${MANYAK_REQUEST_LIMIT_A4_MODE:off}
+      max-size: ${MANYAK_REQUEST_LIMIT_A4_MAX_SIZE:64KB}
   legal:
     # 임시 기본값. 게스트 발췌문 배포 시 웹 콘텐츠 version과 같은 릴리스에 맞춘다.
     guest-privacy-version: ${MANYAK_LEGAL_GUEST_PRIVACY_VERSION:v1.0}

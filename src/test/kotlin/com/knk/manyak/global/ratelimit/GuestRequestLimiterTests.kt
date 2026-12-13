@@ -261,6 +261,17 @@ class GuestRequestLimiterTests {
             counts[key] = count
             return RequestLimitHit(count, ttlMillis)
         }
+
+        private val members = linkedMapOf<String, MutableList<String>>()
+
+        override fun hitDistinct(key: String, member: String, window: Duration, cap: Long): RequestLimitHit {
+            hits++
+            windows += window
+            val seen = members.getOrPut(key) { mutableListOf() }
+            val order = seen.indexOf(member).takeIf { it >= 0 }?.plus(1)
+                ?: (seen.size + 1).also { if (it <= cap) seen += member }
+            return RequestLimitHit(order.toLong(), ttlMillis)
+        }
     }
 
     private class RecordingLogger : StructuredLogger() {

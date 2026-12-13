@@ -25,10 +25,10 @@ class GuestRequestLimitMetersTests {
     }
 
     companion object {
-        val EXPECTED_DECISIONS: List<String> = listOf("A1", "A3").flatMap { limit ->
+        val EXPECTED_DECISIONS: List<String> = listOf("A1", "A2", "A3").flatMap { limit ->
             listOf("allowed", "observed", "store_error").map { "$limit/observe/$it" } +
                 listOf("allowed", "blocked", "store_error").map { "$limit/block/$it" }
-        }
+        } + listOf("A4/observe/allowed", "A4/observe/observed", "A4/block/allowed", "A4/block/blocked")
 
         fun decisionSeries(registry: MeterRegistry): List<String> =
             registry.find(GuestRequestLimitMeters.DECISIONS).counters()

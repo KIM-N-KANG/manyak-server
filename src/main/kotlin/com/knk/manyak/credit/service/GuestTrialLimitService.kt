@@ -4,6 +4,7 @@ import com.knk.manyak.credit.port.ChatTurnPricing
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
 import com.knk.manyak.global.observability.DeviceIdHasher
+import com.knk.manyak.global.ratelimit.NewDeviceTrialLimit
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.dao.DataAccessException
@@ -36,6 +37,7 @@ class GuestTrialLimitService(
     private val chatTurnLimit: Long,
     @param:Value("\${manyak.guest-trial.chat-image-limit:5}")
     private val chatImageLimit: Long = 5,
+    private val newDeviceTrialLimit: NewDeviceTrialLimit = NewDeviceTrialLimit.UNLIMITED,
 ) {
 
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -61,11 +63,16 @@ class GuestTrialLimitService(
     /**
      * [counter]가 한도 미만이면 1을 예약하고 true를, 한도 소진이면 예약 없이 false를 반환한다
      * (호출부가 402로 변환). 조회+증가를 Lua 스크립트로 원자 실행해 동시 요청의 한도 초과 통과를 막는다.
+     *
+     * 게스트 체험 카운터가 하나도 없는 새 기기의 예약은 그 전에 요청자 주소별 새 기기 상한(A2, PAYMENT 5-1-6)을 거친다.
+     * 막기 단계의 초과면 예약하지 않고 false다(체험 소진과 같은 402). 이미 체험을 시작한 기기는 세지 않는다.
      */
     fun reserve(deviceId: String, counter: Counter): Boolean {
+        val deviceHash = deviceIdHasher.hash(deviceId)
+        if (!newDeviceTrialLimit.admit(deviceHash) { isNewDevice(deviceHash) }) return false
         val result = redisTemplate.execute(
             RESERVE_SCRIPT,
-            listOf(keyFor(deviceId, counter)),
+            listOf(deviceKeyFor(deviceHash, counter)),
             limitFor(counter).toString(),
         )
         return result == 1L
@@ -175,8 +182,13 @@ class GuestTrialLimitService(
         Counter.CHAT_IMAGE -> chatImageLimit
     }
 
-    private fun keyFor(deviceId: String, counter: Counter): String =
-        "guest_trial:${deviceIdHasher.hash(deviceId)}:${counter.key}"
+    private fun keyFor(deviceId: String, counter: Counter): String = deviceKeyFor(deviceIdHasher.hash(deviceId), counter)
+
+    private fun deviceKeyFor(deviceHash: String, counter: Counter): String = "guest_trial:$deviceHash:${counter.key}"
+
+    /** 게스트 체험 카운터가 하나도 없는 기기. 복원은 키를 지우지 않으므로 한 번 예약한 기기는 다시 새 기기가 되지 않는다. */
+    private fun isNewDevice(deviceHash: String): Boolean =
+        (redisTemplate.countExistingKeys(Counter.entries.map { deviceKeyFor(deviceHash, it) }) ?: 0L) == 0L
 
     // 회원 카운터는 userId 기반(디바이스 해시 아님) — 가입 시 디바이스에서 스냅샷된 계정 귀속 체험 잔여.
     private fun memberKeyFor(userId: Long, counter: Counter): String =
