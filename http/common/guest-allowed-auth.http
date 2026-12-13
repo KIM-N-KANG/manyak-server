@@ -1,0 +1,263 @@
+### 게스트 허용 인증 수준 수동 검증 (KNK-2462, CHAT 4-2-1, STORY 4-2-1)
+### IntelliJ HTTP Client 호환. 위에서부터 순서대로 실행합니다.
+###
+### 대상 여섯 경로: 이어쓰기, 재생성, 입력 수정, 선택지 생성, 간편 제작 스토리라인 생성, 간편 제작 완성.
+###   - Authorization 헤더 없음: 게스트로 처리(기기 체험 사용, X-Manyak-Device-Id 필요)
+###   - 유효한 앱 access 토큰: 회원으로 처리
+###   - 만료, 위조, 관리자 토큰, Bearer가 아닌 값: 401 UNAUTHORIZED, WWW-Authenticate: Bearer
+###     401은 SSE를 열기 전 JSON이며 체험, 이프, AI 호출을 쓰지 않습니다(아래 13번 체험 재조회로 확인).
+###   - 롤백 스위치 MANYAK_REQUEST_LIMIT_REJECT_INVALID_TOKEN=false면 무효 토큰을 401 대신 게스트로 처리합니다.
+###
+### 사전 준비:
+###   - 서버 실행(local 프로필, AI 스텁). verify-manyak-server 스킬이면 $V up <run> 뒤 $V http <run> common/guest-allowed-auth.http
+###   - 회원 토큰: accessToken(앱 토큰), adminToken(관리자 토큰). verify 스킬의 $V token <run>, $V token <run> --admin 으로 만들어
+###     accessToken=... adminToken=... 으로 넘깁니다. 넘기지 않으면 아래 자리표시 값이 위조 토큰처럼 401을 받습니다.
+###   - expiredToken은 서명은 맞고 만료된 앱 토큰입니다. 없으면 자리표시 값이 위조 토큰으로 같은 401을 확인합니다.
+
+@baseUrl = http://localhost:8080
+@accessToken = PUT_A_VALID_ACCESS_TOKEN_HERE
+@adminToken = PUT_AN_ADMIN_TOKEN_HERE
+@expiredToken = PUT_AN_EXPIRED_ACCESS_TOKEN_HERE
+@forgedToken = forged.access.token
+
+### 0. 헬스 체크와 이 실행의 게스트 기기 ID
+GET {{baseUrl}}/actuator/health
+
+> {%
+    client.test("서버가 떠 있다", () => client.assert(response.status === 200, `actual=${response.status}`));
+    // 게스트 체험 카운터는 TTL이 없어 실행마다 새 기기 ID를 쓴다.
+    client.global.set("guestDeviceId", $random.uuid);
+%}
+
+### 1. 간편 제작 태그(준비)
+GET {{baseUrl}}/api/v1/stories/simple/tags
+Accept: application/json
+
+> {%
+    client.test("태그 목록", () => client.assert(response.status === 200, `actual=${response.status}`));
+    const genre = (response.body || []).find((tag) => tag.category === "GENRE");
+    client.global.set("genreTagId", genre.id);
+%}
+
+### 2. 스토리라인 생성, 위조 토큰은 401
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{forgedToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": [{{genreTagId}}], "protagonist": {} }
+
+> {%
+    client.test("위조 토큰은 게스트로 내리지 않고 401", () => {
+        client.assert(response.status === 401, `actual=${response.status}`);
+        client.assert(response.body.code === "UNAUTHORIZED", `code=${response.body.code}`);
+        client.assert(response.headers.valueOf("WWW-Authenticate") === "Bearer", `challenge=${response.headers.valueOf("WWW-Authenticate")}`);
+    });
+%}
+
+### 3. 스토리라인 생성, 만료 토큰은 401
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{expiredToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": [{{genreTagId}}], "protagonist": {} }
+
+> {%
+    client.test("만료 토큰은 401", () => client.assert(response.status === 401 && response.body.code === "UNAUTHORIZED", `actual=${response.status}`));
+%}
+
+### 4. 스토리라인 생성, 관리자 토큰은 401
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{adminToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": [{{genreTagId}}], "protagonist": {} }
+
+> {%
+    client.test("관리자 토큰은 401", () => client.assert(response.status === 401 && response.body.code === "UNAUTHORIZED", `actual=${response.status}`));
+%}
+
+### 5. 스토리라인 생성, Bearer가 아닌 Authorization 헤더도 401
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Basic dXNlcjpwYXNz
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": [{{genreTagId}}], "protagonist": {} }
+
+> {%
+    client.test("Bearer가 아닌 헤더는 401", () => client.assert(response.status === 401 && response.body.code === "UNAUTHORIZED", `actual=${response.status}`));
+%}
+
+### 6. 스토리라인 생성, 토큰 없음은 게스트로 201
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": [{{genreTagId}}], "protagonist": {} }
+
+> {%
+    client.test("게스트 스토리라인 생성", () => client.assert(response.status === 201, `actual=${response.status} body=${JSON.stringify(response.body)}`));
+    client.global.set("simpleCreationId", response.body.simpleCreationId);
+    client.global.set("storylineId", response.body.storylines[0].id);
+%}
+
+### 7. 간편 제작 완성, 위조 토큰은 401
+POST {{baseUrl}}/api/v1/stories/simple
+Authorization: Bearer {{forgedToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "simpleCreationId": {{simpleCreationId}}, "storylineId": {{storylineId}}, "additionalInfos": [] }
+
+> {%
+    client.test("완성 위조 토큰은 401", () => client.assert(response.status === 401 && response.body.code === "UNAUTHORIZED", `actual=${response.status}`));
+%}
+
+### 8. 간편 제작 완성, 토큰 없음은 게스트로 201
+POST {{baseUrl}}/api/v1/stories/simple
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "simpleCreationId": {{simpleCreationId}}, "storylineId": {{storylineId}}, "additionalInfos": [] }
+
+> {%
+    client.test("게스트 완성", () => client.assert(response.status === 201, `actual=${response.status} body=${JSON.stringify(response.body)}`));
+    client.global.set("guestStoryId", response.body.id);
+%}
+
+### 9. 게스트 채팅 생성(준비, 선택 인증 경로)
+POST {{baseUrl}}/api/v1/chats
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "storyId": "{{guestStoryId}}" }
+
+> {%
+    client.test("게스트 채팅 생성", () => client.assert(response.status === 201, `actual=${response.status} body=${JSON.stringify(response.body)}`));
+    client.global.set("guestChatId", response.body.id);
+%}
+
+### 10-1. 이어쓰기, 위조 토큰은 스트림을 열지 않고 JSON 401
+POST {{baseUrl}}/api/v1/chats/{{guestChatId}}/turns/stream
+Authorization: Bearer {{forgedToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: text/event-stream, application/json
+
+{ "userInput": "주변을 살핀다." }
+
+> {%
+    client.test("이어쓰기 위조 토큰 401", () => {
+        client.assert(response.status === 401, `actual=${response.status}`);
+        client.assert(String(response.contentType.mimeType).indexOf("application/json") === 0, `contentType=${response.contentType.mimeType}`);
+    });
+%}
+
+### 10-2. 이어쓰기, 관리자 토큰은 401
+POST {{baseUrl}}/api/v1/chats/{{guestChatId}}/turns/stream
+Authorization: Bearer {{adminToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: text/event-stream, application/json
+
+{ "userInput": "주변을 살핀다." }
+
+> {%
+    client.test("이어쓰기 관리자 토큰 401", () => client.assert(response.status === 401, `actual=${response.status}`));
+%}
+
+### 10-3. 이어쓰기, 토큰 없음은 게스트로 SSE completed
+POST {{baseUrl}}/api/v1/chats/{{guestChatId}}/turns/stream
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: text/event-stream, application/json
+
+{ "userInput": "주변을 살핀다." }
+
+> {%
+    client.test("게스트 이어쓰기 200", () => client.assert(response.status === 200, `actual=${response.status}`));
+%}
+
+### 11. 재생성, 입력 수정, 선택지 생성의 위조 토큰은 401
+POST {{baseUrl}}/api/v1/chats/{{guestChatId}}/turns/regenerate/stream
+Authorization: Bearer {{forgedToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: text/event-stream, application/json
+
+{ "turnId": 1 }
+
+> {%
+    client.test("재생성 위조 토큰 401", () => client.assert(response.status === 401, `actual=${response.status}`));
+%}
+
+###
+POST {{baseUrl}}/api/v1/chats/{{guestChatId}}/turns/edit/stream
+Authorization: Bearer {{forgedToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: text/event-stream, application/json
+
+{ "turnId": 1, "userInput": "다시 살핀다." }
+
+> {%
+    client.test("입력 수정 위조 토큰 401", () => client.assert(response.status === 401, `actual=${response.status}`));
+%}
+
+###
+POST {{baseUrl}}/api/v1/chats/{{guestChatId}}/turns/1/choices
+Authorization: Bearer {{forgedToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Accept: application/json
+
+> {%
+    client.test("선택지 위조 토큰 401", () => client.assert(response.status === 401, `actual=${response.status}`));
+%}
+
+### 12. 같은 주소의 회원 토큰은 회원으로 처리(스토리라인 생성 201)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{accessToken}}
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": [{{genreTagId}}], "protagonist": {} }
+
+> {%
+    client.test("회원 스토리라인 생성 201", () => client.assert(response.status === 201, `actual=${response.status} body=${JSON.stringify(response.body)}`));
+%}
+
+### 13. 게스트 체험 재조회: 401 요청과 회원 요청은 기기 체험을 쓰지 않음
+# 이 기기로 성공한 게스트 요청은 6번 스토리라인 1회, 8번 완성 1회, 10-3번 턴 1회뿐이다.
+GET {{baseUrl}}/api/v1/users/me/trials
+X-Manyak-Device-Id: {{guestDeviceId}}
+Accept: application/json
+
+> {%
+    client.test("체험 사용량은 성공한 게스트 요청 수와 같다", () => {
+        client.assert(response.status === 200, `actual=${response.status}`);
+        const b = response.body;
+        client.assert(b.storylineGeneration.used === 1, `storylineGeneration=${JSON.stringify(b.storylineGeneration)}`);
+        client.assert(b.storyCreation.used === 1, `storyCreation=${JSON.stringify(b.storyCreation)}`);
+        client.assert(b.chatTurn.used === 1, `chatTurn=${JSON.stringify(b.chatTurn)}`);
+    });
+%}
+
+### 14. 자유 조회: 원하는 채팅과 토큰으로 이어쓰기
+POST {{baseUrl}}/api/v1/chats/PUT_A_CHAT_ID_HERE/turns/stream
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+Accept: text/event-stream, application/json
+
+{ "userInput": "주변을 살핀다." }

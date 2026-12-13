@@ -223,6 +223,9 @@ manyak:
       queue-capacity: ${MANYAK_CHAT_SSE_QUEUE_CAPACITY:100}
   internal:
     shared-secret: ${MANYAK_INTERNAL_SHARED_SECRET:}
+  request-limit:
+    # 게스트 허용 경로(CHAT·STORY 4-2-1)의 무효 토큰 거절(백엔드 설정 3-7). false면 무효 토큰을 익명으로 처리하는 롤백 스위치다.
+    reject-invalid-token: ${MANYAK_REQUEST_LIMIT_REJECT_INVALID_TOKEN:true}
   legal:
     # 임시 기본값. 게스트 발췌문 배포 시 웹 콘텐츠 version과 같은 릴리스에 맞춘다.
     guest-privacy-version: ${MANYAK_LEGAL_GUEST_PRIVACY_VERSION:v1.0}
