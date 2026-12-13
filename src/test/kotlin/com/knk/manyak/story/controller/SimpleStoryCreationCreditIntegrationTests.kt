@@ -323,6 +323,7 @@ class SimpleStoryCreationCreditIntegrationTests : ScriptedAiIntegrationTest() {
         val storyline = persistStoryline()
 
         postSimpleStory(storyline, "Bearer not-a-real-jwt.forged.token").expectStatus().isUnauthorized
+            .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
 
         assertThat(creditTransactionRepository.findAll()).isEmpty()
         assertThat(compileStoryCalls.get()).isZero()

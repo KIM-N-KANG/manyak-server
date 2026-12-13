@@ -270,6 +270,7 @@ class OptionalAuthAttributionIntegrationTests : ScriptedAiIntegrationTest() {
         val storyline = persistStoryline()
 
         postSimpleStory(storyline, "Bearer ${expiredToken(user)}").expectStatus().isUnauthorized
+            .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
 
         assertThat(compileStoryCalls.get()).isZero()
         assertThat(storyRepository.findAll()).isEmpty()

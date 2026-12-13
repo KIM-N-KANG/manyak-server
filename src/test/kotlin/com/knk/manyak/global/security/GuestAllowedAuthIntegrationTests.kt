@@ -117,7 +117,7 @@ class GuestAllowedAuthIntegrationTests : IntegrationTest() {
         )) {
             for (chat in listOf(guestChat, memberChat)) {
                 val result = streamTurn(chat, authorization)
-                assertThat(result.status.value()).isEqualTo(401)
+                assertSecurityRejection(result)
                 // 스트림을 열지 않는다.
                 assertThat(result.responseHeaders.contentType?.isCompatibleWith(MediaType.TEXT_EVENT_STREAM)).isFalse()
             }
@@ -161,8 +161,8 @@ class GuestAllowedAuthIntegrationTests : IntegrationTest() {
         val sessionsBefore = sessions.count()
 
         for (authorization in listOf("Bearer ${expiredToken(member)}", "Bearer ${tokens.issueAdminToken(member.publicId)}")) {
-            assertThat(post(STORYLINES, storylinesBody(genre.id), authorization).status.value()).isEqualTo(401)
-            assertThat(post(SIMPLE, simpleStoryBody(session.id, storyline.id), authorization).status.value()).isEqualTo(401)
+            assertSecurityRejection(post(STORYLINES, storylinesBody(genre.id), authorization))
+            assertSecurityRejection(post(SIMPLE, simpleStoryBody(session.id, storyline.id), authorization))
         }
 
         assertThat(sessions.count()).isEqualTo(sessionsBefore)
@@ -196,6 +196,66 @@ class GuestAllowedAuthIntegrationTests : IntegrationTest() {
         // 회원 요청은 기기 체험 카운터를 쓰지 않는다.
         assertThat(trials.usage(null, DEVICE_ID, Counter.STORYLINE_GENERATION).used).isEqualTo(3)
     }
+
+    /**
+     * 만료 경계를 경로 사이에서 맞춘다. 앱 토큰 검증기는 시계 오차 60초를 허용하고 리소스 서버(필수 경로)와 선택, 게스트 허용 필터가
+     * 같은 JwtDecoder 빈을 쓴다. 그래서 exp 뒤 60초 안의 토큰은 세 수준 모두 회원이고, 60초를 넘은 토큰은 필수와 게스트 허용 경로에서
+     * 401, 선택 경로에서 익명이다. 정확한 59, 60, 61초 경계는 시계를 고정한 OptionalJwtAuthenticationFilterTest가 본다.
+     * 여기서는 실행 시간에 흔들리지 않게 30초와 90초를 쓴다.
+     */
+    @Test
+    fun `만료 직후 60초 안의 토큰은 모든 인증 수준에서 회원이고 60초를 넘으면 필수와 게스트 허용은 401, 선택은 익명이다`() {
+        val member = users.save(User(nickname = "만료 경계 회원"))
+        val genre = tags.save(
+            StoryCreationTag(category = SimpleStoryTagCategory.GENRE, name = "판타지", tagSource = StoryCreationTagSource.PREDEFINED, sortOrder = 1),
+        )
+        val withinSkew = "Bearer ${expiredSecondsAgo(member, 30)}"
+        val beyondSkew = "Bearer ${expiredSecondsAgo(member, 90)}"
+
+        // 시계 오차 안: 필수 경로 200, 게스트 허용 경로는 회원으로 처리되어 회원 세션이 생기고 기기 체험을 쓰지 않는다.
+        assertThat(get("/api/v1/users/me/credits", withinSkew).status.value()).isEqualTo(200)
+        assertThat(post(STORYLINES, storylinesBody(genre.id), withinSkew).status.value()).isEqualTo(201)
+        assertThat(sessions.findAll().single().userId).isEqualTo(member.id)
+        assertThat(trials.usage(null, DEVICE_ID, Counter.STORYLINE_GENERATION).used).isZero()
+
+        // 시계 오차 밖: 필수 401, 게스트 허용 401, 선택 경로는 익명으로 200.
+        assertSecurityRejection(get("/api/v1/users/me/credits", beyondSkew))
+        assertSecurityRejection(post(STORYLINES, storylinesBody(genre.id), beyondSkew))
+        assertThat(get("/api/v1/stories", beyondSkew).status.value()).isEqualTo(200)
+        assertThat(sessions.count()).isEqualTo(1)
+        assertThat(trials.usage(null, DEVICE_ID, Counter.STORYLINE_GENERATION).used).isZero()
+    }
+
+    @Test
+    fun `소문자 bearer 접두어도 같은 규칙이다 유효하면 회원 위조면 401`() {
+        val member = users.save(User(nickname = "소문자 접두어 회원"))
+        val genre = tags.save(
+            StoryCreationTag(category = SimpleStoryTagCategory.GENRE, name = "판타지", tagSource = StoryCreationTagSource.PREDEFINED, sortOrder = 1),
+        )
+
+        assertSecurityRejection(post(STORYLINES, storylinesBody(genre.id), "bearer forged.access.token"))
+        assertThat(post(STORYLINES, storylinesBody(genre.id), "bearer ${tokens.issueAccessToken(member.publicId)}").status.value()).isEqualTo(201)
+        assertThat(sessions.findAll().single().userId).isEqualTo(member.id)
+        // 필수 경로의 리소스 서버도 소문자 접두어를 같은 토큰으로 받는다.
+        assertThat(get("/api/v1/users/me/credits", "bearer ${tokens.issueAccessToken(member.publicId)}").status.value()).isEqualTo(200)
+    }
+
+    /** 인증 단계의 거절: 401, `WWW-Authenticate: Bearer`, 공통 오류 본문 `UNAUTHORIZED`(백엔드 1-8 초과 응답 표). */
+    private fun assertSecurityRejection(result: EntityExchangeResult<String>) {
+        assertThat(result.status.value()).isEqualTo(401)
+        assertThat(result.responseHeaders.getFirst(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer")
+        assertThat(mapper.readTree(result.responseBody)["code"].asText()).isEqualTo("UNAUTHORIZED")
+    }
+
+    private fun get(path: String, authorization: String?): EntityExchangeResult<String> =
+        client.get().uri(path)
+            .apply { if (authorization != null) header(HttpHeaders.AUTHORIZATION, authorization) }
+            .exchange().returnResult(String::class.java)
+
+    /** exp가 지금보다 [seconds]초 전인 앱 토큰. */
+    private fun expiredSecondsAgo(user: User, seconds: Long): String =
+        JwtTokenProvider(authProperties, Clock.fixed(Instant.now().minus(authProperties.accessTtl).minusSeconds(seconds), ZoneOffset.UTC))
+            .issueAccessToken(user.publicId)
 
     private fun streamTurn(chat: StoryChat, authorization: String?): EntityExchangeResult<String> =
         client.post().uri("/api/v1/chats/${chat.publicId}/turns/stream")

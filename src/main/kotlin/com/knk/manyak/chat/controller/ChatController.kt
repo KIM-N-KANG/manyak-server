@@ -508,6 +508,32 @@ class ChatController(
                 description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다. SSE를 열기 전 동기 JSON으로 응답합니다.",
                 content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
             ),
+            ApiResponse(
+                responseCode = "400",
+                description = "요청 값이 올바르지 않음(turnId 누락·0 이하, userInput 공백·3,001자 이상, userSource 허용값 밖, 게스트의 X-Manyak-Device-Id 헤더 누락)",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "402",
+                description = "INSUFFICIENT_CREDIT: 회원의 이프 부족, GUEST_TRIAL_LIMIT_EXCEEDED: 게스트의 턴 체험 소진. SSE를 열기 전 동기 JSON으로 응답합니다.",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "403",
+                description = "정지 계정 또는 채팅 소유자가 아님",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "404",
+                description = "채팅이 없거나 삭제됨, 턴이 없거나 숨긴 턴",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "CHAT_TURN_IN_PROGRESS: 같은 채팅의 이어쓰기, 재생성, 입력 수정이 생성 중",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE: 생성 상태 Redis 획득 오류. 과금 없음", content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))]),
         ],
     )
     @PostMapping(
