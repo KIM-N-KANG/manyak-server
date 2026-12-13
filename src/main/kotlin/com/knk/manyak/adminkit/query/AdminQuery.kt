@@ -64,6 +64,11 @@ internal class AdminQuery {
                 OR EXISTS (SELECT 1 FROM story_creation_session_tags ct
                     WHERE ct.character_id=$alias.id AND ct.creation_session_id=$alias.creation_session_id)))"""
         }
+        /**
+         * 관리자 화면의 "가입"으로 세는 회원. 연동 행이 하나도 없는 회원은 재가입으로 연동을 새 계정에 넘긴 예전 계정이라 뺀다.
+         * 탈퇴 tombstone 연동 행도 행으로 센다. EXISTS라 연동이 여럿인 회원도 한 번 센다. 회원 총수에는 쓰지 않는다.
+         */
+        fun signedUpMember(userId: String) = "EXISTS (SELECT 1 FROM social_accounts sa WHERE sa.user_id=$userId)"
         fun normalized(column: String) = "LOWER(TRIM(REGEXP_REPLACE($column, '\\s+', ' ', 'g')))"
         /** 복사한 AI 응답은 새 메시지 ID의 앞 forked_from_turn개다. 숨긴 행도 남으므로 수정 후에도 식별이 유지된다. */
         fun generatedAssistant(message: String = "m", chat: String = "c"): String =

@@ -44,6 +44,11 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
     private fun member(name: String, status: UserStatus = UserStatus.ACTIVE, id: UUID = UUID.randomUUID(),
                        created: Instant = Instant.parse("2026-01-01T00:00:00Z")) =
         users.save(User(nickname = name, status = status, publicId = id, createdAt = created))
+    /** 관리자 화면의 "가입"은 연동 행이 있는 회원만 센다(KNK-2465). 가입 수를 보는 테스트의 회원에 연동을 붙인다. */
+    private fun linked(user: User) = user.also {
+        jdbc.update("INSERT INTO social_accounts(user_id,provider,provider_user_id,connected_at,created_at,updated_at) VALUES (?,'GOOGLE',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            it.id, "linked-${it.id}")
+    }
 
     @Autowired private lateinit var audits: com.knk.manyak.adminkit.audit.AdminAuditService
     @Autowired private lateinit var transactionManager: org.springframework.transaction.PlatformTransactionManager
@@ -231,9 +236,9 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
     }
 
     @Test fun `대시보드는 KST 경계와 사유별 합계를 지키고 팀과 게스트를 구분한다`() {
-        val ordinary = member("일반", created = midnight.plusSeconds(60))
-        val team = member("팀", created = midnight.plusSeconds(60))
-        val before = member("어제", created = midnight.minusSeconds(60))
+        val ordinary = linked(member("일반", created = midnight.plusSeconds(60)))
+        val team = linked(member("팀", created = midnight.plusSeconds(60)))
+        val before = linked(member("어제", created = midnight.minusSeconds(60)))
         // 테스트 관리자도 일반 집계에서 제외해 각 집계의 기대값을 명확히 한다.
         val excluded = listOf(team.id, admin.id)
         for (owner in listOf<Long?>(ordinary.id, team.id, null)) {
@@ -1196,9 +1201,9 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
     }
 
     @Test fun `기간 합계는 범위 안 일별 여덟 지표의 합이고 출석은 포함하지 않는다`() {
-        repeat(9) { member("첫날$it", created = Instant.parse("2026-10-14T15:00:00Z")) }
-        repeat(11) { member("둘째날$it", created = midnight) }
-        repeat(3) { member("범위 밖$it", created = Instant.parse("2026-10-13T15:00:00Z")) }
+        repeat(9) { linked(member("첫날$it", created = Instant.parse("2026-10-14T15:00:00Z"))) }
+        repeat(11) { linked(member("둘째날$it", created = midnight)) }
+        repeat(3) { linked(member("범위 밖$it", created = Instant.parse("2026-10-13T15:00:00Z"))) }
         val owner = member("활동 회원")
         val target = story(owner)
         jdbc.update("UPDATE stories SET created_at=? WHERE id=?", java.sql.Timestamp.from(midnight), target.id)
@@ -1222,11 +1227,11 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
 
     @Test fun `직전 기간은 days와 직접 기간 모두 같은 길이이며 팀과 KST 범위 밖을 제외한다`() {
         val start = Instant.parse("2026-10-07T15:00:00Z") // 직전 기간 첫날 10-08 KST
-        repeat(4) { member("직전 가입$it", created = start) }
-        member("직전 마지막", created = Instant.parse("2026-10-14T14:59:59.999999Z"))
-        repeat(2) { member("직전 전날$it", created = start.minusSeconds(1)) }
-        member("현재 첫날", created = Instant.parse("2026-10-14T15:00:00Z"))
-        val team = member("팀", created = start)
+        repeat(4) { linked(member("직전 가입$it", created = start)) }
+        linked(member("직전 마지막", created = Instant.parse("2026-10-14T14:59:59.999999Z")))
+        repeat(2) { linked(member("직전 전날$it", created = start.minusSeconds(1))) }
+        linked(member("현재 첫날", created = Instant.parse("2026-10-14T15:00:00Z")))
+        val team = linked(member("팀", created = start))
         val owner = member("활동 회원")
         for (user in listOf(owner, team)) {
             val target = story(user)
@@ -1274,7 +1279,7 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
     }
 
     @Test fun `직접 기간은 KST 양끝을 포함하고 링크와 빈 날짜를 같은 범위로 만든다`() {
-        for (at in listOf(midnight.minusSeconds(86400), midnight.minusSeconds(1), midnight)) users.save(User(nickname = "경계", createdAt = at))
+        for (at in listOf(midnight.minusSeconds(86400), midnight.minusSeconds(1), midnight)) linked(users.save(User(nickname = "경계", createdAt = at)))
         val body = json(get("/dashboard/charts?from=2026-10-20&to=2026-10-20").expectStatus().isOk)
         assertThat(body["from"].asText()).isEqualTo("2026-10-20")
         assertThat(body["to"].asText()).isEqualTo("2026-10-20")
@@ -1478,9 +1483,9 @@ class AdminReadApiIntegrationTests : AdminMetricsIntegrationTest() {
     @Autowired private lateinit var submissionRepository: com.knk.manyak.story.submission.StorySubmissionRepository
 
     @Test fun `일별 지표는 팀을 모든 소유 활동에서 제외하고 삭제 행과 게스트와 KST 경계를 포함한다`() {
-        val ordinary = member("일반 가입", created = midnight)
-        val team = member("팀 가입", created = midnight)
-        val before = member("이전 가입", created = midnight.minusSeconds(1))
+        val ordinary = linked(member("일반 가입", created = midnight))
+        val team = linked(member("팀 가입", created = midnight))
+        val before = linked(member("이전 가입", created = midnight.minusSeconds(1)))
         for (owner in listOf(ordinary, team)) {
             val story = story(owner)
             val chat = chat(story, owner)

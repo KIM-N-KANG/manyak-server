@@ -24,7 +24,7 @@ class AdminDashboardRepository(private val jdbc: NamedParameterJdbcTemplate) {
         val members = sums("""COUNT(*) AS total,
             SUM(CASE WHEN status <> 'DELETED' THEN 1 ELSE 0 END) AS active,
             SUM(CASE WHEN status = 'DELETED' THEN 1 ELSE 0 END) AS withdrawn,
-            SUM(CASE WHEN ${during("created_at")} THEN 1 ELSE 0 END) AS today""", "FROM users WHERE ${owner("id")}")
+            SUM(CASE WHEN ${during("u.created_at")} AND ${AdminQuery.signedUpMember("u.id")} THEN 1 ELSE 0 END) AS today""", "FROM users u WHERE ${owner("u.id")}")
         val chats = counts("story_chats", "user_id")
         val turns = counts("story_messages m JOIN story_chats c ON c.id = m.chat_id", "c.user_id", "m.role = 'ASSISTANT' AND ${AdminQuery.generatedAssistant()}", "m.created_at")
         val stories = counts("stories", "user_id")
