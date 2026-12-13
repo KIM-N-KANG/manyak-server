@@ -28,7 +28,9 @@ class GuestRequestLimitMetersTests {
         val EXPECTED_DECISIONS: List<String> = listOf("A1", "A2", "A3").flatMap { limit ->
             listOf("allowed", "observed", "store_error").map { "$limit/observe/$it" } +
                 listOf("allowed", "blocked", "store_error").map { "$limit/block/$it" }
-        } + listOf("A4/observe/allowed", "A4/observe/observed", "A4/block/allowed", "A4/block/blocked")
+        } +
+            // A4는 상한 저장소를 쓰지 않아(본문 크기만 잼) 저장소 장애 판정이 생길 수 없으므로 store_error 계열이 없다.
+            listOf("A4/observe/allowed", "A4/observe/observed", "A4/block/allowed", "A4/block/blocked")
 
         fun decisionSeries(registry: MeterRegistry): List<String> =
             registry.find(GuestRequestLimitMeters.DECISIONS).counters()
