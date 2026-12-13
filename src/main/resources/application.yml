@@ -481,6 +481,10 @@ manyak:
       # 그룹의 마지막 charge가 이 시간보다 오래됐을 때만 대사한다(in-flight 경합 배제).
       charge-age-threshold: ${MANYAK_CREDIT_RECONCILIATION_CHARGE_AGE_THRESHOLD:PT15M}
   guest-trial:
+    # 게스트 체험 스위치. false면 게스트 체험 예약 네 가지를 카운터를 건드리지 않고 402(GUEST_TRIAL_LIMIT_EXCEEDED)로 거절하고,
+    # 체험 조회의 게스트 응답을 소진(used = limit)으로 준다. 회원 체험과 가입 스냅샷은 그대로다. 아래 한도를 0으로 내리면
+    # 회원 체험까지 사라지므로 게스트만 닫을 때는 이 값을 쓴다. 되돌리면 남아 있던 기기 카운터로 이어진다.
+    enabled: ${MANYAK_GUEST_TRIAL_ENABLED:true}
     # 게스트 체험 한도(스펙 §4-3-7, KNK-477 확정 → KNK-480 축소). 디바이스 ID별 Redis 카운터 4종, TTL 없음(Phase 1).
     storyline-generation-limit: ${MANYAK_GUEST_TRIAL_STORYLINE_LIMIT:5}
     story-creation-limit: ${MANYAK_GUEST_TRIAL_STORY_CREATION_LIMIT:1}
