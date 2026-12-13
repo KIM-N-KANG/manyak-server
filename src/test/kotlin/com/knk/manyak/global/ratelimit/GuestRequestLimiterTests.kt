@@ -272,6 +272,9 @@ class GuestRequestLimiterTests {
                 ?: (seen.size + 1).also { if (it <= cap) seen += member }
             return RequestLimitHit(order.toLong(), ttlMillis)
         }
+
+        override fun releaseDistinct(key: String, member: String, guardKeys: List<String>): Boolean =
+            members[key]?.remove(member) ?: false
     }
 
     private class RecordingLogger : StructuredLogger() {

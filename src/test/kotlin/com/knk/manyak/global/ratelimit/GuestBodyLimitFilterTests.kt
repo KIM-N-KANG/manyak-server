@@ -32,6 +32,7 @@ class GuestBodyLimitFilterTests {
         store = object : RequestLimitStore {
             override fun hit(key: String, window: Duration) = error("A4는 저장소를 쓰지 않는다")
             override fun hitDistinct(key: String, member: String, window: Duration, cap: Long) = error("A4는 저장소를 쓰지 않는다")
+            override fun releaseDistinct(key: String, member: String, guardKeys: List<String>) = error("A4는 저장소를 쓰지 않는다")
         },
         hasher = RequesterAddressHasher("test-pepper"),
         logger = logger,

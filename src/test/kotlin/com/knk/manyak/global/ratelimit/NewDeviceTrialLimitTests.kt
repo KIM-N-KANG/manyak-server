@@ -46,10 +46,10 @@ class NewDeviceTrialLimitTests {
         RequestContextHolder.setRequestAttributes(ServletRequestAttributes(request))
     }
 
-    private fun GuestRequestLimiter.admitNew(device: String, isNew: Boolean = true) = admit(device) {
+    private fun GuestRequestLimiter.admitNew(device: String, isNew: Boolean = true) = admit(device, emptyList()) {
         newDeviceChecks++
         isNew
-    }
+    }.allowed
 
     private fun count(mode: String, result: String): Double =
         meters.find(GuestRequestLimitMeters.DECISIONS).tags("limit", "A2", "mode", mode, "result", result).counter()?.count() ?: 0.0
@@ -183,7 +183,42 @@ class NewDeviceTrialLimitTests {
         }
     }
 
-    /** member 순번만 흉내 내는 가짜 저장소. */
+    @Test
+    fun `이 요청이 넣은 기기만 보상으로 빼고 한 번만 뺀다`() {
+        properties.a2.mode = RequestLimitMode.BLOCK
+        inRequest()
+        val limiter = limiter()
+        val first = limiter.admit("device-1", emptyList()) { true }
+        val again = limiter.admit("device-1", emptyList()) { true }
+
+        again.release()
+        assertThat(store.members.values.single()).containsExactly("device-1")
+        first.release()
+        assertThat(store.members.values.single()).isEmpty()
+        limiter.admit("device-2", emptyList()) { true }
+        first.release()
+
+        assertThat(store.members.values.single()).containsExactly("device-2")
+    }
+
+    @Test
+    fun `막힌 기기와 세지 않은 요청의 보상은 아무것도 하지 않는다`() {
+        properties.a2.mode = RequestLimitMode.BLOCK
+        properties.a2.maxRequests = 1
+        inRequest()
+        val limiter = limiter()
+        limiter.admit("device-1", emptyList()) { true }
+
+        val blocked = limiter.admit("device-2", emptyList()) { true }
+        val existing = limiter.admit("started", emptyList()) { false }
+        blocked.release()
+        existing.release()
+
+        assertThat(blocked.allowed).isFalse()
+        assertThat(store.members.values.single()).containsExactly("device-1")
+    }
+
+    /** member 순번과 보상만 흉내 내는 가짜 저장소(지킴 키는 보지 않는다). */
     private class DistinctFakeStore : RequestLimitStore {
         val members = linkedMapOf<String, MutableList<String>>()
         val windows = mutableSetOf<Duration>()
@@ -195,10 +230,16 @@ class NewDeviceTrialLimitTests {
             hits++
             windows += window
             val seen = members.getOrPut(key) { mutableListOf() }
-            val order = seen.indexOf(member).takeIf { it >= 0 }?.plus(1)
-                ?: (seen.size + 1).also { if (it <= cap) seen += member }
-            return RequestLimitHit(order.toLong(), 1_000)
+            val existing = seen.indexOf(member)
+            if (existing >= 0) return RequestLimitHit(existing + 1L, 1_000)
+            val order = seen.size + 1L
+            val added = order <= cap
+            if (added) seen += member
+            return RequestLimitHit(order, 1_000, added)
         }
+
+        override fun releaseDistinct(key: String, member: String, guardKeys: List<String>): Boolean =
+            members[key]?.remove(member) ?: false
     }
 
     private class RecordingLogger : StructuredLogger() {

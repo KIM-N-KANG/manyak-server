@@ -111,4 +111,28 @@ class RedisRequestLimitStoreDistinctTests {
             pool.shutdownNow()
         }
     }
+
+    @Test
+    fun `처음 넣은 호출만 added이고 다시 오거나 cap을 넘으면 added가 아니다`() {
+        assertThat(store.hitDistinct(key, "device-1", Duration.ofHours(24), 1).added).isTrue()
+        assertThat(store.hitDistinct(key, "device-1", Duration.ofHours(24), 1).added).isFalse()
+        assertThat(store.hitDistinct(key, "device-2", Duration.ofHours(24), 1).added).isFalse()
+    }
+
+    @Test
+    fun `보상은 지킴 키가 하나도 없을 때만 member를 뺀다`() {
+        val guard = "guest_trial:TEST:${UUID.randomUUID()}"
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10)
+        store.hitDistinct(key, "device-2", Duration.ofHours(24), 10)
+        redis.opsForValue().set(guard, "1")
+        try {
+            assertThat(store.releaseDistinct(key, "device-1", listOf(guard, "$guard:other"))).isFalse()
+            assertThat(store.releaseDistinct(key, "device-2", listOf("$guard:none"))).isTrue()
+
+            assertThat(redis.opsForHash<String, String>().keys(key)).containsExactly("device-1")
+            assertThat(store.hitDistinct(key, "device-3", Duration.ofHours(24), 10).count).isEqualTo(2)
+        } finally {
+            redis.delete(guard)
+        }
+    }
 }

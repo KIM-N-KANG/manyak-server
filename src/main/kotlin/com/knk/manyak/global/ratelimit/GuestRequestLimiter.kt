@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.binder.MeterBinder
 import jakarta.servlet.http.HttpServletRequest
+import java.util.concurrent.atomic.AtomicBoolean
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.ServletRequestAttributes
 import org.springframework.web.servlet.HandlerMapping
@@ -22,13 +23,33 @@ sealed interface GuestRequestLimitVerdict {
  */
 fun interface NewDeviceTrialLimit {
     /**
-     * 지금 처리 중인 요청에서 기기 [deviceHash]의 게스트 체험 예약을 해도 되면 true, 막기 단계의 초과라 예약하지 말아야 하면 false.
+     * 지금 처리 중인 요청에서 기기 [deviceHash]의 게스트 체험 예약을 해도 되는지 판정한다.
      * [isNewDevice]는 그 기기에 게스트 체험 카운터가 하나도 없는지다. 상한이 꺼져 있거나 회원 요청이면 부르지 않는다.
+     * [deviceKeys]는 그 기기의 게스트 체험 카운터 키 전부다. 예약이 일어나지 않아 [NewDeviceAdmission.release]할 때 지킴 키로 쓴다.
      */
-    fun admit(deviceHash: String, isNewDevice: () -> Boolean): Boolean
+    fun admit(deviceHash: String, deviceKeys: List<String>, isNewDevice: () -> Boolean): NewDeviceAdmission
 
     companion object {
-        val UNLIMITED = NewDeviceTrialLimit { _, _ -> true }
+        val UNLIMITED = NewDeviceTrialLimit { _, _, _ -> NewDeviceAdmission.PASS }
+    }
+}
+
+/**
+ * A2 판정 결과. [allowed]가 false면 예약하지 않는다(막기 단계의 초과).
+ *
+ * 허용됐는데 체험 예약이 일어나지 않으면(예약 실패, 예약 거절) 호출부가 [release]를 부른다. 이 요청이 집합에 넣은 기기만,
+ * 그 기기에 체험 카운터가 없을 때만, 한 번만 뺀다. "새 기기의 첫 예약"만 세기 위한 보상이다.
+ */
+class NewDeviceAdmission(val allowed: Boolean, private val onRelease: (() -> Unit)? = null) {
+    private val released = AtomicBoolean(false)
+
+    fun release() {
+        if (onRelease != null && released.compareAndSet(false, true)) onRelease.invoke()
+    }
+
+    companion object {
+        val PASS = NewDeviceAdmission(true)
+        val REJECT = NewDeviceAdmission(false)
     }
 }
 
@@ -86,10 +107,18 @@ class GuestRequestLimiter(
         route: String,
         address: RequesterAddress,
         member: String? = null,
-    ): GuestRequestLimitVerdict {
+    ): GuestRequestLimitVerdict = evaluateHit(id, route, address, member).first
+
+    /** [evaluate]와 같고 저장소 결과도 돌려준다. 꺼져 있거나 저장소가 실패하면 결과는 null이다. */
+    private fun evaluateHit(
+        id: GuestRequestLimitId,
+        route: String,
+        address: RequesterAddress,
+        member: String?,
+    ): Pair<GuestRequestLimitVerdict, RequestLimitHit?> {
         val settings = properties.settings(id)
         val mode = settings.mode
-        if (mode == RequestLimitMode.OFF) return GuestRequestLimitVerdict.Pass
+        if (mode == RequestLimitMode.OFF) return GuestRequestLimitVerdict.Pass to null
 
         val requesterHash = hasher.hash(address)
         val limit = settings.maxRequestsFor(address)
@@ -106,12 +135,12 @@ class GuestRequestLimiter(
                 "route" to route,
                 "error" to failure.javaClass.simpleName,
             )
-            return GuestRequestLimitVerdict.Pass
+            return GuestRequestLimitVerdict.Pass to null
         }
 
         if (hit.count <= limit) {
             decisionCounter(id, mode, RESULT_ALLOWED).increment()
-            return GuestRequestLimitVerdict.Pass
+            return GuestRequestLimitVerdict.Pass to hit
         }
 
         val blocked = mode == RequestLimitMode.BLOCK
@@ -126,26 +155,49 @@ class GuestRequestLimiter(
             "count" to hit.count,
             "limit" to limit,
         )
-        if (!blocked) return GuestRequestLimitVerdict.Pass
+        if (!blocked) return GuestRequestLimitVerdict.Pass to hit
         val retryAfter = ((hit.remainingMillis + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND).coerceAtLeast(1)
-        return GuestRequestLimitVerdict.Reject(id, retryAfter)
+        return GuestRequestLimitVerdict.Reject(id, retryAfter) to hit
     }
 
     /**
      * A2. 게스트 요청이고 새 기기일 때만 요청자 주소의 새 기기 집합에 [deviceHash]를 넣어 센다. 같은 기기는 동시에 와도 한 번만 세고
      * 같은 판정을 받는다. 상한 저장소 장애는 [evaluate]처럼 통과다. 주소 불명 BFF의 기록은 같은 요청에서 [check]가 이미 남겼다.
+     * 이 요청이 기기를 넣었으면 돌려주는 판정의 [NewDeviceAdmission.release]가 그 기기를 뺀다(관측 단계도 같음).
      */
-    override fun admit(deviceHash: String, isNewDevice: () -> Boolean): Boolean {
-        if (properties.a2.mode == RequestLimitMode.OFF) return true
+    override fun admit(deviceHash: String, deviceKeys: List<String>, isNewDevice: () -> Boolean): NewDeviceAdmission {
+        val mode = properties.a2.mode
+        if (mode == RequestLimitMode.OFF) return NewDeviceAdmission.PASS
         val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request
         if (request == null) {
             // 체험 예약은 요청 스레드에서만 일어난다. 요청 밖이면 주소를 알 수 없어 세지 않고 남긴다.
             logger.warn(EVENT_NO_REQUEST, "limit_id" to GuestRequestLimitId.A2.name)
-            return true
+            return NewDeviceAdmission.PASS
         }
-        if (!guestPolicy.isGuest(request) || !isNewDevice()) return true
-        val verdict = evaluate(GuestRequestLimitId.A2, routeOf(request), resolver.resolve(request), member = deviceHash)
-        return verdict !is GuestRequestLimitVerdict.Reject
+        if (!guestPolicy.isGuest(request) || !isNewDevice()) return NewDeviceAdmission.PASS
+        val route = routeOf(request)
+        val address = resolver.resolve(request)
+        val (verdict, hit) = evaluateHit(GuestRequestLimitId.A2, route, address, deviceHash)
+        if (verdict is GuestRequestLimitVerdict.Reject) return NewDeviceAdmission.REJECT
+        if (hit?.added != true) return NewDeviceAdmission.PASS
+        val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:${hasher.hash(address)}"
+        return NewDeviceAdmission(allowed = true) { releaseNewDevice(key, deviceHash, deviceKeys, mode, route) }
+    }
+
+    /** 보상이 실패해도 요청 결과는 바꾸지 않고 경고와 저장소 장애 지표만 남긴다. */
+    private fun releaseNewDevice(key: String, deviceHash: String, deviceKeys: List<String>, mode: RequestLimitMode, route: String) {
+        try {
+            store.releaseDistinct(key, deviceHash, deviceKeys)
+        } catch (failure: Exception) {
+            decisionCounter(GuestRequestLimitId.A2, mode, RESULT_STORE_ERROR).increment()
+            logger.warn(
+                EVENT_RELEASE_ERROR,
+                "limit_id" to GuestRequestLimitId.A2.name,
+                "mode" to mode.tag,
+                "route" to route,
+                "error" to failure.javaClass.simpleName,
+            )
+        }
     }
 
     /** A4 판정 대상이면 단계와 상한을 돌려준다. 끔이거나 게스트가 아니면 null이다. 대상 경로는 호출하는 필터가 정한다. */
@@ -202,6 +254,7 @@ class GuestRequestLimiter(
         const val EVENT_UNKNOWN_BFF = "guest_request_limit_unknown_bff_address"
         const val EVENT_STORE_ERROR = "guest_request_limit_store_error"
         const val EVENT_NO_REQUEST = "guest_request_limit_no_request"
+        const val EVENT_RELEASE_ERROR = "guest_request_limit_release_error"
         const val ROUTE_OTHER = "other"
 
         const val RESULT_ALLOWED = "allowed"

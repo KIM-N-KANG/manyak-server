@@ -66,16 +66,21 @@ class GuestTrialLimitService(
      *
      * 게스트 체험 카운터가 하나도 없는 새 기기의 예약은 그 전에 요청자 주소별 새 기기 상한(A2, PAYMENT 5-1-6)을 거친다.
      * 막기 단계의 초과면 예약하지 않고 false다(체험 소진과 같은 402). 이미 체험을 시작한 기기는 세지 않는다.
+     * 센 뒤 예약이 일어나지 않으면(예약 실패, 예약 거절) 센 것을 되돌린다. 첫 예약이 실제로 일어난 기기만 센다.
      */
     fun reserve(deviceId: String, counter: Counter): Boolean {
         val deviceHash = deviceIdHasher.hash(deviceId)
-        if (!newDeviceTrialLimit.admit(deviceHash) { isNewDevice(deviceHash) }) return false
-        val result = redisTemplate.execute(
-            RESERVE_SCRIPT,
-            listOf(deviceKeyFor(deviceHash, counter)),
-            limitFor(counter).toString(),
-        )
-        return result == 1L
+        val deviceKeys = Counter.entries.map { deviceKeyFor(deviceHash, it) }
+        val admission = newDeviceTrialLimit.admit(deviceHash, deviceKeys) { isNewDevice(deviceKeys) }
+        if (!admission.allowed) return false
+        val reserved = try {
+            redisTemplate.execute(RESERVE_SCRIPT, listOf(deviceKeyFor(deviceHash, counter)), limitFor(counter).toString()) == 1L
+        } catch (failure: Throwable) {
+            admission.release()
+            throw failure
+        }
+        if (!reserved) admission.release()
+        return reserved
     }
 
     /** 실패·미완료 트리거로 예약을 되돌린다. 0 아래로는 내려가지 않는다(중복 복원·경합 방지). */
@@ -187,8 +192,7 @@ class GuestTrialLimitService(
     private fun deviceKeyFor(deviceHash: String, counter: Counter): String = "guest_trial:$deviceHash:${counter.key}"
 
     /** 게스트 체험 카운터가 하나도 없는 기기. 복원은 키를 지우지 않으므로 한 번 예약한 기기는 다시 새 기기가 되지 않는다. */
-    private fun isNewDevice(deviceHash: String): Boolean =
-        (redisTemplate.countExistingKeys(Counter.entries.map { deviceKeyFor(deviceHash, it) }) ?: 0L) == 0L
+    private fun isNewDevice(deviceKeys: List<String>): Boolean = (redisTemplate.countExistingKeys(deviceKeys) ?: 0L) == 0L
 
     // 회원 카운터는 userId 기반(디바이스 해시 아님) — 가입 시 디바이스에서 스냅샷된 계정 귀속 체험 잔여.
     private fun memberKeyFor(userId: Long, counter: Counter): String =
