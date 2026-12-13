@@ -76,4 +76,21 @@ class OpenApiErrorResponseDocsTests : IntegrationTest() {
         assertThat(errorSchemaRef(root, "/api/v1/stories/simple", "post", "404"))
             .isEqualTo("#/components/schemas/ApiErrorResponse")
     }
+
+    @Test
+    fun `게스트 허용 경로 여섯 곳의 무효 토큰 401이 ApiErrorResponse로 문서화된다`() {
+        val root = apiDocs()
+
+        for (path in listOf(
+            "/api/v1/chats/{chatId}/turns/stream",
+            "/api/v1/chats/{chatId}/turns/regenerate/stream",
+            "/api/v1/chats/{chatId}/turns/edit/stream",
+            "/api/v1/chats/{chatId}/turns/{turnId}/choices",
+            "/api/v1/stories/simple/storylines",
+            "/api/v1/stories/simple",
+        )) {
+            assertThat(errorSchemaRef(root, path, "post", "401")).`as`(path)
+                .isEqualTo("#/components/schemas/ApiErrorResponse")
+        }
+    }
 }

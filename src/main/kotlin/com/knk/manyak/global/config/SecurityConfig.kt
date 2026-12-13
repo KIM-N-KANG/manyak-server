@@ -38,6 +38,8 @@ class SecurityConfig {
         accountAccess: AccountAccessPort,
         objectMapper: ObjectMapper,
         @Value("\${manyak.internal.shared-secret:}") internalSharedSecret: String,
+        // 게스트 허용 경로의 무효 토큰 거절(백엔드 설정 3-7, KNK-2462). 끄면 무효 토큰을 익명으로 처리하는 롤백 스위치다.
+        @Value("\${manyak.request-limit.reject-invalid-token:true}") rejectInvalidGuestAllowedToken: Boolean,
     ): SecurityFilterChain {
         val authenticationEntryPoint = ApiAuthenticationEntryPoint(objectMapper)
         return http
@@ -89,7 +91,7 @@ class SecurityConfig {
                     .requestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/stream")).permitAll()
                     .requestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/regenerate/stream")).permitAll()
                     .requestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/edit/stream")).permitAll()
-                    // 선택지 생성(§4-3-3). 인증 선택(회원 소유 검증은 서비스가 403). turnId는 숫자.
+                    // 선택지 생성(§4-3-3). 인증 게스트 허용(회원 소유 검증은 서비스가 403). turnId는 숫자.
                     .requestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/{turnId:\\d+}/choices")).permitAll()
                     // 로어북 카탈로그는 인증 없이 조회하는 공개 목록이다(일반 제작 참조용). {storyId} 매처보다 앞에 둬 명시적으로 허용한다.
                     .requestMatchers(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/lorebooks")).permitAll()
@@ -138,14 +140,22 @@ class SecurityConfig {
                 InternalSecretAuthenticationFilter(internalSharedSecret, INTERNAL_API_MATCHER, objectMapper),
                 BearerTokenAuthenticationFilter::class.java,
             )
-            // optional 인증 필터. 익명 허용(permitAll) 도메인 경로(OPTIONAL_AUTH_MATCHERS)에서만 동작하며,
-            // 유효 access 토큰이면 principal(Jwt)을 채우고 토큰이 없거나 만료·위조면 익명으로 통과시킨다(401 없음).
+            // 선택 인증과 게스트 허용 인증 필터. 익명 허용(permitAll) 도메인 경로에서만 동작한다.
+            // - 선택(OPTIONAL_AUTH_MATCHERS): 유효 access 토큰이면 principal(Jwt)을 채우고 토큰이 없거나 만료·위조면 익명으로 통과(401 없음).
+            // - 게스트 허용(GUEST_ALLOWED_MATCHERS): 토큰이 없으면 게스트, 유효한 앱 토큰이면 회원, 그 밖의 토큰은 401.
+            // 두 수준 모두 판정 결과를 요청 속성(AppRequester)으로 남겨 게스트 요청 제한이 읽는다.
             // 이 경로들은 아래 bearerTokenResolver에서 토큰 resolve를 건너뛰므로 RS 필터(BearerTokenAuthenticationFilter)가
             // 401을 내지 않고, 인증 시도는 이 필터만 수행한다. RS 필터보다 앞에 둬 동일 요청에서 principal을 먼저 확정한다.
             .addFilterBefore(
-                OptionalJwtAuthenticationFilter(jwtDecoder, { request ->
-                    OPTIONAL_AUTH_MATCHERS.any { it.matches(request) } && BEARER_SKIP_MATCHERS.none { it.matches(request) }
-                }),
+                OptionalJwtAuthenticationFilter(
+                    jwtDecoder = jwtDecoder,
+                    requestMatcher = { request ->
+                        OPTIONAL_AUTH_MATCHERS.any { it.matches(request) } && BEARER_SKIP_MATCHERS.none { it.matches(request) }
+                    },
+                    guestAllowedMatcher = { request -> GUEST_ALLOWED_MATCHERS.any { it.matches(request) } },
+                    rejectInvalidGuestAllowedToken = rejectInvalidGuestAllowedToken,
+                    authenticationEntryPoint = authenticationEntryPoint,
+                ),
                 BearerTokenAuthenticationFilter::class.java,
             )
             // 탈퇴(DELETED) 계정의 잔여 access 토큰 전면 거부(KNK-1019). optional 필터·RS 필터 둘 다의
@@ -182,11 +192,12 @@ class SecurityConfig {
                 INTERNAL_API_MATCHER.matches(request) ||
                 BEARER_SKIP_MATCHERS.any { it.matches(request) } ||
                 OPTIONAL_AUTH_MATCHERS.any { it.matches(request) } ||
+                GUEST_ALLOWED_MATCHERS.any { it.matches(request) } ||
                 PUBLIC_STATIC_MATCHERS.any { it.matches(request) }
             ) {
                 // 공개 인증 경로(BEARER_SKIP) 또는 optional 인증 도메인 경로(OPTIONAL_AUTH)에서는
                 // RS 필터가 토큰을 resolve하지 않게 해 만료/위조 헤더로 401이 나지 않게 한다.
-                // OPTIONAL_AUTH 경로의 유효 토큰 귀속은 OptionalJwtAuthenticationFilter가 별도로 처리한다.
+                // OPTIONAL_AUTH와 GUEST_ALLOWED 경로의 토큰 판정은 OptionalJwtAuthenticationFilter가 별도로 처리한다.
                 null
             } else {
                 delegate.resolve(request)
@@ -231,6 +242,18 @@ class SecurityConfig {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/logout"),
         )
 
+        // 게스트 허용 경로(CHAT 4-2-1, STORY 4-2-1). AI를 부르는 게스트 경로이고 authorizeHttpRequests의 permitAll 매처와
+        // 동일한 method·path로 맞춘다. 토큰이 없으면 게스트, 유효한 앱 토큰이면 회원, 그 밖의 토큰은 401이다.
+        // 공개 입구는 Authorization 헤더 유무로 게스트를 가르므로 무효 토큰을 익명으로 내리면 가짜 헤더로 입구 상한을 피한다(BE-062).
+        val GUEST_ALLOWED_MATCHERS = arrayOf(
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/stream"),
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/regenerate/stream"),
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/edit/stream"),
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/{turnId:\\d+}/choices"),
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple/storylines"),
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple"),
+        )
+
         // optional 인증 도메인 경로. authorizeHttpRequests의 permitAll 매처와 동일한 method·path로 맞춘다.
         // 이 경로들은 (1) RS 필터의 토큰 resolve를 건너뛰어 만료/위조 헤더로 401이 나지 않게 하고(아래 resolver),
         // (2) OptionalJwtAuthenticationFilter가 유효 access 토큰이면 principal(Jwt)을 채워 user_id 귀속을 가능하게 한다.
@@ -246,10 +269,6 @@ class SecurityConfig {
             // 공유 열람은 신원을 쓰지 않지만(무인증), 클라이언트가 자동 첨부한 만료·위조 access 헤더가
             // 리소스 서버 필터에 걸려 401이 나지 않도록 여기 함께 둬 토큰 resolve를 건너뛴다.
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/shares/{shareId}"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/regenerate/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/edit/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/{turnId:\\d+}/choices"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/lorebooks"),
             // 공개 스토리 목록(KNK-149)도 요청자 신원을 쓰지 않지만(무인증), 클라이언트가 자동 첨부한
             // 만료·위조 access 헤더가 리소스 서버 필터에 걸려 401이 나지 않도록 여기 함께 둬 토큰 resolve를
@@ -263,8 +282,6 @@ class SecurityConfig {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/{storyId}/edit"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/art-styles"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/simple/tags"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple/storylines"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PUT, "/api/v1/stories/simple/storylines/{storylineId:\\d+}/rating"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.DELETE, "/api/v1/stories/simple/storylines/{storylineId:\\d+}/rating"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET, "/api/v1/stories/simple/creation-requests/{requestId}"),
