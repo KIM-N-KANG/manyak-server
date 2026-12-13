@@ -61,6 +61,7 @@ class GuestAllowedRollbackIntegrationTests : AlternateConfigIntegrationTest() {
             .header(HttpHeaders.AUTHORIZATION, "Bearer forged.access.token")
             .exchange().returnResult(String::class.java)
         assertThat(required.status.value()).isEqualTo(401)
+        assertThat(required.responseHeaders.getFirst(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer")
     }
 
     private fun postStorylines(genreId: Long, authorization: String): Int =
