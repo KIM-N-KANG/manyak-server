@@ -32,6 +32,19 @@ class GuestRequestLimitRule(val id: GuestRequestLimitId, val routes: List<GuestR
                 listOf(GuestRequestLimitRoute(HttpMethod.POST, "/api/v1/feedbacks")),
             ),
         )
+
+        /**
+         * A4 경고 로그의 경로 이름표. A1, A3 경로 밖에서 본문을 받는 선택 인증 경로의 패턴이다.
+         * A4의 대상 판정은 SecurityConfig의 인증 수준 매처가 하고, 이 목록은 로그에 경로 변수 값 대신 패턴을 쓰려고만 둔다.
+         */
+        val BODY_ROUTES: List<GuestRequestLimitRoute> = listOf(
+            GuestRequestLimitRoute(HttpMethod.POST, "/api/v1/chats"),
+            GuestRequestLimitRoute(HttpMethod.POST, "/api/v1/chats/batch"),
+            GuestRequestLimitRoute(HttpMethod.PATCH, "/api/v1/chats/{chatId}"),
+            GuestRequestLimitRoute(HttpMethod.POST, "/api/v1/chats/{chatId}/shares"),
+            GuestRequestLimitRoute(HttpMethod.PUT, "/api/v1/stories/simple/storylines/{storylineId}/rating"),
+            GuestRequestLimitRoute(HttpMethod.POST, "/api/v1/stories/batch"),
+        )
     }
 }
 

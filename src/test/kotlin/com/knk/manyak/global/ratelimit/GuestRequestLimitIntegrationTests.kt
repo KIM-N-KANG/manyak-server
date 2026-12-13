@@ -149,6 +149,8 @@ class GuestRequestLimitIntegrationTests : IntegrationTest() {
         // 같은 컨텍스트의 다른 시험이 값을 올렸을 수 있어 계열의 존재만 본다. 0에서 시작하는지는 GuestRequestLimitMetersTests가 본다.
         assertThat(GuestRequestLimitMetersTests.decisionSeries(meterRegistry))
             .containsAll(GuestRequestLimitMetersTests.EXPECTED_DECISIONS)
+            .contains("A2/observe/observed", "A2/block/blocked", "A4/observe/observed", "A4/block/blocked")
+            .doesNotContain("A4/observe/store_error", "A4/block/store_error")
         assertThat(GuestRequestLimitMetersTests.unknownBffSeries(meterRegistry)).contains("missing", "invalid")
     }
 

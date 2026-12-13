@@ -1,6 +1,7 @@
 package com.knk.manyak.global.config
 
 import com.knk.manyak.global.observability.RequestCorrelationFilter
+import com.knk.manyak.global.ratelimit.GuestBodyLimitFilter
 import com.knk.manyak.global.ratelimit.GuestRequestLimitFilter
 import com.knk.manyak.global.ratelimit.GuestRequestLimiter
 import com.knk.manyak.global.security.AccountAccessPort
@@ -169,11 +170,17 @@ class SecurityConfig {
                 DeletedAccountRejectionFilter(accountAccess, objectMapper),
                 BearerTokenAuthenticationFilter::class.java,
             )
+            // 게스트 본문 상한 A4(BACKEND 1-8). 인증 수준이 선택이나 게스트 허용인 경로(인증 필터가 AppRequester를 남긴 요청)의
+            // 게스트 요청만 잰다. 판정 순서가 무효 토큰 거절, A4, A1과 A3이라 탈퇴 계정 거절 뒤, 주소별 상한 앞에 둔다.
+            .addFilterAfter(
+                GuestBodyLimitFilter(guestRequestLimiter, objectMapper),
+                DeletedAccountRejectionFilter::class.java,
+            )
             // 게스트 요청의 주소별 상한(BACKEND 1-8). 인증이 확정되고 탈퇴 계정을 거른 뒤에 둬야 유효한 회원 토큰 요청을
             // 게스트로 세지 않는다. 컨트롤러 앞이라 초과 요청은 체험, 이프, AI 호출, 스트림에 닿지 않는다.
             .addFilterAfter(
                 GuestRequestLimitFilter(guestRequestLimiter, objectMapper),
-                DeletedAccountRejectionFilter::class.java,
+                GuestBodyLimitFilter::class.java,
             )
             // Bearer access 토큰(HS256 JWT) 검증은 리소스 서버가 JwtDecoder 빈(AuthConfig)으로 수행한다.
             // 토큰 없음·만료·위조는 공통 JSON과 고정 문구로 401 응답한다.
