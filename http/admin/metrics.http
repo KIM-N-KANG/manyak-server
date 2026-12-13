@@ -247,6 +247,8 @@ client.test("신규 가입자와 서비스 시작부터 누계", () => {
     if (i > 0) client.assert(d.cumulativeSignups === b.daily[i - 1].cumulativeSignups + d.signups.total, `일별 누계 actual=${JSON.stringify(d)}`);
   });
   client.global.set("membersSignupLastTotal", b.daily[b.daily.length - 1].cumulativeSignups);
+  client.global.set("membersSignupToday", b.daily[b.daily.length - 1].signups.total);
+  client.global.set("membersSignupByDate", JSON.stringify(Object.fromEntries(b.daily.map(d => [d.date, d.signups.total]))));
 });
 %}
 
@@ -262,6 +264,21 @@ client.test("마지막 가입 누계와 요약 일치", () => {
   const m = response.body.members;
   client.assert(m.total === m.active + m.withdrawn, `actual=${JSON.stringify(m)}`);
   client.assert(m.total >= Number(client.global.get("membersSignupLastTotal")), `요약=${m.total}, 가입 누계=${client.global.get("membersSignupLastTotal")}`);
+  // 관리자 화면의 "가입"은 모두 신규 가입자다. 오늘 가입은 가입 탭의 오늘 값과 같다(KNK-2465).
+  client.assert(m.joinedToday === Number(client.global.get("membersSignupToday")), `요약 오늘=${m.joinedToday}, 가입 탭 오늘=${client.global.get("membersSignupToday")}`);
+});
+%}
+
+### 차트 일별 가입과 가입 탭 비교 · 위 신규 가입자 요청 다음에 실행
+# 차트 joined도 연동 행이 없는 재가입 예전 계정을 빼고 연동이 여럿인 회원은 한 번 센다.
+GET {{baseUrl}}/api/v1/admin/dashboard/charts?days=7
+Authorization: Bearer {{adminToken}}
+
+> {%
+client.test("차트 일별 가입과 가입 탭 일치", () => {
+  client.assert(response.status === 200, `actual=${response.status}`);
+  const signups = JSON.parse(client.global.get("membersSignupByDate"));
+  response.body.daily.forEach(d => client.assert(d.joined === signups[d.date], `date=${d.date} chart=${d.joined} signups=${signups[d.date]}`));
 });
 %}
 
