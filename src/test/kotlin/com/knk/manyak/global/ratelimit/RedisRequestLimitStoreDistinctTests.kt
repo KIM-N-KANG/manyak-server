@@ -120,32 +120,34 @@ class RedisRequestLimitStoreDistinctTests {
     }
 
     @Test
-    fun `진행 중 수는 집합에 있는 member를 허가할 때마다 오르고 만료가 붙는다`() {
+    fun `진행 중 토큰은 집합에 있는 member를 허가할 때마다 들어가고 키 만료는 토큰 만료의 두 배다`() {
         val inflight = "$key:inflight:device-1"
 
-        store.hitDistinct(key, "device-1", Duration.ofHours(24), 1, inflight, Duration.ofMinutes(5))
-        store.hitDistinct(key, "device-1", Duration.ofHours(24), 1, inflight, Duration.ofMinutes(5))
-        store.hitDistinct(key, "device-2", Duration.ofHours(24), 1, "$key:inflight:device-2", Duration.ofMinutes(5))
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 1, inflight, Duration.ofMinutes(5), "t1")
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 1, inflight, Duration.ofMinutes(5), "t2")
+        store.hitDistinct(key, "device-2", Duration.ofHours(24), 1, "$key:inflight:device-2", Duration.ofMinutes(5), "t3")
 
-        assertThat(redis.opsForValue().get(inflight)).isEqualTo("2")
-        assertThat(redis.getExpire(inflight, TimeUnit.SECONDS)).isBetween(290L, 300L)
+        assertThat(redis.opsForZSet().range(inflight, 0, -1)).containsExactlyInAnyOrder("t1", "t2")
+        assertThat(redis.getExpire(inflight, TimeUnit.SECONDS)).isBetween(590L, 600L)
         assertThat(redis.hasKey("$key:inflight:device-2")).isFalse()
         redis.delete(inflight)
     }
 
     @Test
-    fun `정리는 진행 중 수를 내리고 0이 되고 지킴 키가 없을 때만 member를 뺀다`() {
+    fun `정리는 자기 토큰만 빼고 남은 토큰이 없고 지킴 키가 없을 때만 member를 뺀다`() {
         val guard = "guest_trial:TEST:${UUID.randomUUID()}"
         val inflight1 = "$key:inflight:device-1"
         val inflight2 = "$key:inflight:device-2"
-        repeat(2) { store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight1, Duration.ofMinutes(5)) }
-        store.hitDistinct(key, "device-2", Duration.ofHours(24), 10, inflight2, Duration.ofMinutes(5))
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight1, Duration.ofMinutes(5), "a")
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight1, Duration.ofMinutes(5), "b")
+        store.hitDistinct(key, "device-2", Duration.ofHours(24), 10, inflight2, Duration.ofMinutes(5), "c")
         try {
-            assertThat(store.releaseDistinct(key, "device-1", inflight1, listOf(guard))).isFalse()
+            assertThat(store.releaseDistinct(key, "device-1", inflight1, "a", listOf(guard))).isFalse()
+            assertThat(store.releaseDistinct(key, "device-1", inflight1, "a", listOf(guard))).isFalse()
             assertThat(redis.opsForHash<String, String>().keys(key)).contains("device-1")
-            assertThat(store.releaseDistinct(key, "device-1", inflight1, listOf(guard))).isTrue()
+            assertThat(store.releaseDistinct(key, "device-1", inflight1, "b", listOf(guard))).isTrue()
             redis.opsForValue().set(guard, "1")
-            assertThat(store.releaseDistinct(key, "device-2", inflight2, listOf(guard))).isFalse()
+            assertThat(store.releaseDistinct(key, "device-2", inflight2, "c", listOf(guard))).isFalse()
 
             assertThat(redis.opsForHash<String, String>().keys(key)).containsExactly("device-2")
             assertThat(redis.hasKey(inflight1)).isFalse()
@@ -156,14 +158,27 @@ class RedisRequestLimitStoreDistinctTests {
     }
 
     @Test
-    fun `진행 중 키가 만료된 뒤의 정리는 0으로 보고 지킴 키가 없으면 뺀다`() {
+    fun `만료된 토큰은 다른 요청의 정리가 치우고 지킴 키가 없으면 member를 뺀다`() {
         val inflight = "$key:inflight:device-1"
-        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight, Duration.ofMillis(50))
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight, Duration.ofMillis(50), "stuck")
 
         Thread.sleep(150)
 
+        assertThat(store.releaseDistinct(key, "device-1", inflight, "other", emptyList())).isTrue()
         assertThat(redis.hasKey(inflight)).isFalse()
-        assertThat(store.releaseDistinct(key, "device-1", inflight, emptyList())).isTrue()
-        assertThat(redis.hasKey(inflight)).isFalse()
+    }
+
+    @Test
+    fun `만료 뒤 늦게 온 정리는 자기 토큰만 건드려 다른 요청의 토큰과 member를 남긴다`() {
+        val inflight = "$key:inflight:device-1"
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight, Duration.ofMillis(50), "late")
+        Thread.sleep(150)
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight, Duration.ofMinutes(5), "fresh")
+
+        assertThat(store.releaseDistinct(key, "device-1", inflight, "late", emptyList())).isFalse()
+
+        assertThat(redis.opsForZSet().range(inflight, 0, -1)).containsExactly("fresh")
+        assertThat(redis.opsForHash<String, String>().keys(key)).containsExactly("device-1")
+        redis.delete(inflight)
     }
 }

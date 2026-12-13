@@ -37,8 +37,8 @@ fun interface NewDeviceTrialLimit {
 /**
  * A2 판정 결과. [allowed]가 false면 예약하지 않는다(막기 단계의 초과).
  *
- * 허용되면 호출부는 체험 예약이 성공하든 실패하든 끝난 뒤 [release]를 한 번 부른다(finally). 허가 때 올린 그 기기의 진행 중 요청 수를
- * 내리고, 진행 중 요청이 더 없고 그 기기에 체험 카운터가 없을 때만 기기를 집합에서 뺀다. "새 기기의 첫 예약"만 세기 위한 보상이다.
+ * 허용되면 호출부는 체험 예약이 성공하든 실패하든 끝난 뒤 [release]를 한 번 부른다(finally). 허가 때 넣은 이 요청의 토큰을 빼고,
+ * 만료되지 않은 같은 기기의 토큰이 더 없고 그 기기에 체험 카운터가 없을 때만 기기를 집합에서 뺀다. "새 기기의 첫 예약"만 세기 위한 보상이다.
  */
 class NewDeviceAdmission(val allowed: Boolean, private val onRelease: (() -> Unit)? = null) {
     private val released = AtomicBoolean(false)
@@ -73,6 +73,7 @@ class GuestRequestLimiter(
     private val meterRegistry: MeterRegistry,
     private val guestPolicy: GuestRequestPolicy,
     private val rules: List<GuestRequestLimitRule> = GuestRequestLimitRule.DEFAULTS,
+    private val inflightTtl: java.time.Duration = INFLIGHT_TTL,
 ) : NewDeviceTrialLimit {
 
     fun check(request: HttpServletRequest): GuestRequestLimitVerdict {
@@ -116,6 +117,7 @@ class GuestRequestLimiter(
         address: RequesterAddress,
         member: String?,
         inflightKey: String? = null,
+        inflightToken: String? = null,
     ): Pair<GuestRequestLimitVerdict, RequestLimitHit?> {
         val settings = properties.settings(id)
         val mode = settings.mode
@@ -129,7 +131,7 @@ class GuestRequestLimiter(
             if (member == null) {
                 store.hit(key, settings.window)
             } else {
-                store.hitDistinct(key, member, settings.window, limit, inflightKey, INFLIGHT_TTL)
+                store.hitDistinct(key, member, settings.window, limit, inflightKey, inflightTtl, inflightToken)
             }
         } catch (failure: Exception) {
             decisionCounter(id, mode, RESULT_STORE_ERROR).increment()
@@ -184,24 +186,27 @@ class GuestRequestLimiter(
         val address = resolver.resolve(request)
         val requesterHash = hasher.hash(address)
         val inflightKey = "$KEY_PREFIX${GuestRequestLimitId.A2.name}$INFLIGHT_INFIX$requesterHash:$deviceHash"
-        val (verdict, hit) = evaluateHit(GuestRequestLimitId.A2, route, address, deviceHash, inflightKey)
+        // 요청마다 다른 토큰이라 늦게 온 정리도 자기 몫만 뺀다.
+        val token = java.util.UUID.randomUUID().toString()
+        val (verdict, hit) = evaluateHit(GuestRequestLimitId.A2, route, address, deviceHash, inflightKey, token)
         if (verdict is GuestRequestLimitVerdict.Reject) return NewDeviceAdmission.REJECT
         if (hit?.tracked != true) return NewDeviceAdmission.PASS
         val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:$requesterHash"
-        return NewDeviceAdmission(allowed = true) { releaseNewDevice(key, inflightKey, deviceHash, deviceKeys, mode, route) }
+        return NewDeviceAdmission(allowed = true) { releaseNewDevice(key, inflightKey, token, deviceHash, deviceKeys, mode, route) }
     }
 
     /** 보상이 실패해도 요청 결과는 바꾸지 않고 경고와 저장소 장애 지표만 남긴다. */
     private fun releaseNewDevice(
         key: String,
         inflightKey: String,
+        token: String,
         deviceHash: String,
         deviceKeys: List<String>,
         mode: RequestLimitMode,
         route: String,
     ) {
         try {
-            store.releaseDistinct(key, deviceHash, inflightKey, deviceKeys)
+            store.releaseDistinct(key, deviceHash, inflightKey, token, deviceKeys)
         } catch (failure: Exception) {
             decisionCounter(GuestRequestLimitId.A2, mode, RESULT_STORE_ERROR).increment()
             logger.warn(
@@ -271,13 +276,13 @@ class GuestRequestLimiter(
         const val EVENT_RELEASE_ERROR = "guest_request_limit_release_error"
         const val ROUTE_OTHER = "other"
 
-        /** A2 진행 중 요청 수 키. 새 기기 집합 키(`request_limit:A2:<주소>`)와 겹치지 않게 다른 접두를 쓴다. */
+        /** A2 진행 중 요청 토큰 키(ZSET). 새 기기 집합 키(`request_limit:A2:<주소>`)와 겹치지 않게 다른 접두를 쓴다. */
         const val INFLIGHT_INFIX = "_inflight:"
 
         /**
-         * A2 진행 중 요청 수 키의 만료. 허가부터 정리까지는 체험 카운터 예약 한 번(Redis 명령, 운영 명령 제한 시간 2초)뿐이라
-         * 그보다 훨씬 넉넉하게 5분으로 둔다. 서버가 그 사이에 죽어 정리가 오지 않아도 키는 5분 뒤 사라지고, 그 기기의 다음 정리는
-         * 진행 중 수를 0으로 본다. 너무 짧으면 진행 중인 요청이 있는데 다른 요청의 정리가 기기를 빼므로 짧게 두지 않는다.
+         * A2 진행 중 요청 토큰의 만료. 허가부터 정리까지는 체험 카운터 예약 한 번(Redis 명령, 운영 명령 제한 시간 2초)뿐이라
+         * 그보다 훨씬 넉넉하게 5분으로 둔다. 서버가 그 사이에 죽어 정리가 오지 않아도 토큰은 5분 뒤 다른 요청의 정리가 치운다.
+         * 5분 넘게 멈춘 요청의 늦은 정리는 자기 토큰만 빼므로 다른 요청의 몫을 지우지 않는다. 키 자체는 이 값의 두 배로 만료된다.
          */
         val INFLIGHT_TTL: java.time.Duration = java.time.Duration.ofMinutes(5)
 

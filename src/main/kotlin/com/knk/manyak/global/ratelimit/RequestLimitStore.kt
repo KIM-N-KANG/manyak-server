@@ -24,8 +24,9 @@ interface RequestLimitStore {
      * 창에 이미 [cap]개가 있으면 새 member는 넣지 않고 cap+1을 돌려준다(넘은 member로 키가 커지지 않게). 실패하면 예외를 던진다.
      * 이번 호출이 member를 넣었으면 [RequestLimitHit.added], 호출 뒤 member가 창에 있고 순번이 cap 안이면 [RequestLimitHit.tracked]가 true다.
      *
-     * [inflightKey]를 주면 tracked일 때 그 키(이 member의 진행 중 요청 수)를 1 올리고 만료를 [inflightTtl]로 다시 건다.
-     * 판정, 추가, 진행 중 수 증가가 한 스크립트라 같은 member의 요청이 동시에 와도 수가 어긋나지 않는다.
+     * [inflightKey]와 [inflightToken]을 주면 tracked일 때 그 키(이 member의 진행 중 요청 토큰 ZSET)에 토큰을 점수=만료 시각
+     * (Redis 서버 시각 + [inflightTtl])으로 넣고 키 만료를 [inflightTtl]의 두 배로 다시 건다. 판정, 추가, 토큰 등록이 한 스크립트라
+     * 같은 member의 요청이 동시에 와도 어긋나지 않는다.
      */
     fun hitDistinct(
         key: String,
@@ -34,14 +35,16 @@ interface RequestLimitStore {
         cap: Long,
         inflightKey: String? = null,
         inflightTtl: Duration = Duration.ZERO,
+        inflightToken: String? = null,
     ): RequestLimitHit
 
     /**
-     * [hitDistinct]가 올린 [inflightKey]를 1 내린다. 0이 되면(키가 만료돼 없던 경우 포함) 키를 지우고, 그때 [guardKeys]가 하나도
-     * 없으면 [member]를 창에서 뺀다. 진행 중인 같은 member의 다른 요청이 있거나 이미 쓴 대상(A2: 체험 카운터가 생긴 기기)은 그대로 둔다.
+     * [hitDistinct]가 넣은 자기 [inflightToken]만 [inflightKey]에서 빼고 만료 시각이 지난 토큰을 치운다. 남은 토큰이 없으면 키를 지우고,
+     * 그때 [guardKeys]가 하나도 없으면 [member]를 창에서 뺀다. 늦게 온 정리는 이미 없는 자기 토큰만 건드리므로 다른 요청의 토큰을
+     * 지우지 못한다. 진행 중인 같은 member의 다른 요청이 있거나 이미 쓴 대상(A2: 체험 카운터가 생긴 기기)은 그대로 둔다.
      * 한 스크립트라 확인과 삭제 사이에 다른 요청이 끼지 않는다. 뺐으면 true. 모든 키는 같은 Redis 서버에 있어야 한다. 실패하면 예외를 던진다.
      */
-    fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean
+    fun releaseDistinct(key: String, member: String, inflightKey: String, inflightToken: String, guardKeys: List<String>): Boolean
 }
 
 /**
@@ -91,14 +94,16 @@ class RedisRequestLimitStore(
         cap: Long,
         inflightKey: String?,
         inflightTtl: Duration,
+        inflightToken: String?,
     ): RequestLimitHit {
         val result = template.execute(
             DISTINCT_SCRIPT,
-            listOfNotNull(key, inflightKey),
+            listOfNotNull(key, inflightKey.takeIf { inflightToken != null }),
             window.toMillis().toString(),
             member,
             cap.toString(),
             inflightTtl.toMillis().coerceAtLeast(1).toString(),
+            inflightToken.orEmpty(),
         ) ?: error("요청 제한 스크립트가 결과를 돌려주지 않았다")
         return RequestLimitHit(
             count = (result[0] as Number).toLong(),
@@ -108,8 +113,13 @@ class RedisRequestLimitStore(
         )
     }
 
-    override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean =
-        template.execute(RELEASE_SCRIPT, listOf(key, inflightKey) + guardKeys, member) == 1L
+    override fun releaseDistinct(
+        key: String,
+        member: String,
+        inflightKey: String,
+        inflightToken: String,
+        guardKeys: List<String>,
+    ): Boolean = template.execute(RELEASE_SCRIPT, listOf(key, inflightKey) + guardKeys, member, inflightToken) == 1L
 
     override fun destroy() {
         connectionFactory.destroy()
@@ -155,8 +165,11 @@ class RedisRequestLimitStore(
                   end
                 end
                 if tracked == 1 and #KEYS > 1 then
-                  redis.call('INCR', KEYS[2])
-                  redis.call('PEXPIRE', KEYS[2], ARGV[4])
+                  local now = redis.call('TIME')
+                  local nowMillis = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+                  local ttlMillis = tonumber(ARGV[4])
+                  redis.call('ZADD', KEYS[2], nowMillis + ttlMillis, ARGV[5])
+                  redis.call('PEXPIRE', KEYS[2], ttlMillis * 2)
                 end
                 local ttl = redis.call('PTTL', KEYS[1])
                 if ttl == -1 then
@@ -170,12 +183,17 @@ class RedisRequestLimitStore(
             )
         }
 
-        // 진행 중 수(KEYS[2])를 내리고 0 이하가 되면 지운다. 그때 지킴 키(KEYS[3..])가 하나도 없으면 member를 뺀다. 뺐으면 1.
+        // 자기 토큰(ARGV[2])을 진행 중 ZSET(KEYS[2])에서 빼고 만료 시각이 지난 토큰을 치운다. 남은 토큰이 없으면 키를 지우고,
+        // 지킴 키(KEYS[3..])가 하나도 없으면 member를 뺀다. 뺐으면 1. 시각은 Redis 서버 시각(TIME) 하나만 쓴다.
         val RELEASE_SCRIPT: DefaultRedisScript<Long> = DefaultRedisScript<Long>().apply {
             setResultType(Long::class.java)
             setScriptText(
                 """
-                if redis.call('DECR', KEYS[2]) > 0 then return 0 end
+                redis.call('ZREM', KEYS[2], ARGV[2])
+                local now = redis.call('TIME')
+                local nowMillis = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+                redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', nowMillis)
+                if redis.call('ZCARD', KEYS[2]) > 0 then return 0 end
                 redis.call('DEL', KEYS[2])
                 if #KEYS > 2 and redis.call('EXISTS', unpack(KEYS, 3)) > 0 then return 0 end
                 return redis.call('HDEL', KEYS[1], ARGV[1])

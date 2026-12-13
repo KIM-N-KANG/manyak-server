@@ -23,6 +23,7 @@ import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.ServletRequestAttributes
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -191,6 +192,65 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     }
 
     @Test
+    fun `R1 허가 뒤 토큰 만료가 지나 R2가 허가되고 R1의 늦은 정리가 와도 R2가 예약하면 기기는 남고 11번째 새 기기는 막힌다`() {
+        val store = realStore()
+        val shortLimiter = GuestRequestLimiter(
+            properties = properties,
+            resolver = RequesterAddressResolver(properties),
+            store = store,
+            hasher = RequesterAddressHasher("short-ttl"),
+            logger = structuredLogger,
+            meterRegistry = meterRegistry,
+            guestPolicy = { true },
+            inflightTtl = Duration.ofMillis(300),
+        )
+        val shortTrials = GuestTrialLimitService(template, deviceIdHasher, mock(ChatTurnPricing::class.java), 5, 1, 5, 5, shortLimiter)
+        (1..9).forEach { assertThat(shortTrials.reserve("seed-$it", Counter.STORYLINE_GENERATION)).isTrue() }
+        val r1AtReserve = CountDownLatch(1)
+        val r1Go = CountDownLatch(1)
+        val r2AtReserve = CountDownLatch(1)
+        val r2Go = CountDownLatch(1)
+        template.onReserve(
+            {
+                r1AtReserve.countDown()
+                r1Go.await(10, TimeUnit.SECONDS)
+                throw RedisSystemException("시험용 예약 실패", null)
+            },
+            {
+                r2AtReserve.countDown()
+                r2Go.await(10, TimeUnit.SECONDS)
+            },
+        )
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val r1 = pool.submit<Result<Boolean>> {
+                inRequest()
+                runCatching { shortTrials.reserve("D", Counter.STORYLINE_GENERATION) }
+            }
+            assertThat(r1AtReserve.await(10, TimeUnit.SECONDS)).isTrue()
+            Thread.sleep(600)
+            val r2 = pool.submit<Result<Boolean>> {
+                inRequest()
+                runCatching { shortTrials.reserve("D", Counter.STORYLINE_GENERATION) }
+            }
+            assertThat(r2AtReserve.await(10, TimeUnit.SECONDS)).isTrue()
+
+            r1Go.countDown()
+            assertThat(r1.get(10, TimeUnit.SECONDS).exceptionOrNull()).isInstanceOf(RedisSystemException::class.java)
+            assertThat(newDevices()).contains(deviceIdHasher.hash("D"))
+            r2Go.countDown()
+            assertThat(r2.get(10, TimeUnit.SECONDS).getOrThrow()).isTrue()
+            assertThat(newDevices()).hasSize(10).contains(deviceIdHasher.hash("D"))
+            assertThat(inflightKeys()).isEmpty()
+            assertThat(shortTrials.reserve("eleventh", Counter.STORYLINE_GENERATION)).isFalse()
+            assertThat(newDevices()).hasSize(10)
+        } finally {
+            pool.shutdownNow()
+            (store as RedisRequestLimitStore).destroy()
+        }
+    }
+
+    @Test
     fun `R1이 넣고 R2가 허가된 뒤 R2가 실패하고 R1이 예약해도 기기는 남는다`() {
         val r1AtReserve = CountDownLatch(1)
         val r2Done = CountDownLatch(1)
@@ -242,7 +302,7 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     }
 
     @Test
-    fun `예약 중인 기기의 진행 중 키는 5분 만료가 붙고 예약이 끝나면 지워진다`() {
+    fun `예약 중인 기기의 진행 중 토큰 키는 10분 만료가 붙고 예약이 끝나면 지워진다`() {
         val atReserve = CountDownLatch(1)
         val proceed = CountDownLatch(1)
         template.onReserve({
@@ -258,8 +318,8 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
             assertThat(atReserve.await(10, TimeUnit.SECONDS)).isTrue()
 
             val key = inflightKeys().single()
-            assertThat(redis.opsForValue().get(key)).isEqualTo("1")
-            assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isBetween(290L, 300L)
+            assertThat(redis.opsForZSet().size(key)).isEqualTo(1)
+            assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isBetween(590L, 600L)
             proceed.countDown()
             assertThat(pending.get(10, TimeUnit.SECONDS)).isTrue()
         } finally {
@@ -283,7 +343,7 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     fun `보상이 실패해도 원래 예외를 바꾸지 않고 경고와 저장소 장애 지표만 남긴다`() {
         val before = storeErrors()
         val brokenStore = object : RequestLimitStore by realStore() {
-            override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean =
+            override fun releaseDistinct(key: String, member: String, inflightKey: String, inflightToken: String, guardKeys: List<String>): Boolean =
                 throw RedisSystemException("시험용 보상 실패", null)
         }
         val brokenLimiter = GuestRequestLimiter(

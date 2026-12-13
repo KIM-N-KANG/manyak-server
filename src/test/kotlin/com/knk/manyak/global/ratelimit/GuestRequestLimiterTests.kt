@@ -264,7 +264,7 @@ class GuestRequestLimiterTests {
 
         private val members = linkedMapOf<String, MutableList<String>>()
 
-        override fun hitDistinct(key: String, member: String, window: Duration, cap: Long, inflightKey: String?, inflightTtl: Duration): RequestLimitHit {
+        override fun hitDistinct(key: String, member: String, window: Duration, cap: Long, inflightKey: String?, inflightTtl: Duration, inflightToken: String?): RequestLimitHit {
             hits++
             windows += window
             val seen = members.getOrPut(key) { mutableListOf() }
@@ -273,7 +273,7 @@ class GuestRequestLimiterTests {
             return RequestLimitHit(order.toLong(), ttlMillis)
         }
 
-        override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean =
+        override fun releaseDistinct(key: String, member: String, inflightKey: String, inflightToken: String, guardKeys: List<String>): Boolean =
             members[key]?.remove(member) ?: false
     }
 

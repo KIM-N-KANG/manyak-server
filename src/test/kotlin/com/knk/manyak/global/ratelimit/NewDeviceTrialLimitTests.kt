@@ -218,7 +218,7 @@ class NewDeviceTrialLimitTests {
         assertThat(store.members.values.single()).containsExactly("device-1")
     }
 
-    /** member 순번, 진행 중 수와 정리만 흉내 내는 가짜 저장소(지킴 키는 보지 않는다). */
+    /** member 순번, 진행 중 토큰과 정리만 흉내 내는 가짜 저장소(만료와 지킴 키는 보지 않는다). */
     private class DistinctFakeStore : RequestLimitStore {
         val members = linkedMapOf<String, MutableList<String>>()
         val windows = mutableSetOf<Duration>()
@@ -226,7 +226,7 @@ class NewDeviceTrialLimitTests {
 
         override fun hit(key: String, window: Duration): RequestLimitHit = error("A2는 횟수가 아니라 기기를 센다")
 
-        val inflight = mutableMapOf<String, Int>()
+        val inflight = mutableMapOf<String, MutableSet<String>>()
 
         override fun hitDistinct(
             key: String,
@@ -235,6 +235,7 @@ class NewDeviceTrialLimitTests {
             cap: Long,
             inflightKey: String?,
             inflightTtl: Duration,
+            inflightToken: String?,
         ): RequestLimitHit {
             hits++
             windows += window
@@ -244,16 +245,20 @@ class NewDeviceTrialLimitTests {
             val added = existing < 0 && order <= cap
             if (added) seen += member
             val tracked = order <= cap
-            if (tracked && inflightKey != null) inflight.merge(inflightKey, 1, Int::plus)
+            if (tracked && inflightKey != null && inflightToken != null) inflight.getOrPut(inflightKey) { mutableSetOf() } += inflightToken
             return RequestLimitHit(order, 1_000, added, tracked)
         }
 
-        override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean {
-            val left = (inflight[inflightKey] ?: 0) - 1
-            if (left > 0) {
-                inflight[inflightKey] = left
-                return false
-            }
+        override fun releaseDistinct(
+            key: String,
+            member: String,
+            inflightKey: String,
+            inflightToken: String,
+            guardKeys: List<String>,
+        ): Boolean {
+            val tokens = inflight[inflightKey]
+            tokens?.remove(inflightToken)
+            if (!tokens.isNullOrEmpty()) return false
             inflight.remove(inflightKey)
             return members[key]?.remove(member) ?: false
         }
