@@ -39,8 +39,18 @@ fun interface NewDeviceTrialLimit {
  *
  * 허용되면 호출부는 체험 예약이 성공하든 실패하든 끝난 뒤 [release]를 한 번 부른다(finally). 허가 때 넣은 이 요청의 토큰을 빼고,
  * 만료되지 않은 같은 기기의 토큰이 더 없고 그 기기에 체험 카운터가 없을 때만 기기를 집합에서 뺀다. "새 기기의 첫 예약"만 세기 위한 보상이다.
+ *
+ * [inflightKey]가 있으면 호출부는 체험 예약 스크립트 안에서 [token]이 그 키에 있고 만료되지 않았는지 함께 확인하고, 아니면 예약하지 않고
+ * 허가부터 다시 받는다. 토큰이 만료돼 다른 요청의 정리가 기기를 뺀 뒤 늦게 예약해 집계 밖 기기가 생기는 일을 막는다.
+ * 두 키는 같은 Redis 서버에 있다(요청 제한 저장소는 앱 Redis의 standalone 설정을 그대로 쓴다).
  */
-class NewDeviceAdmission(val allowed: Boolean, private val onRelease: (() -> Unit)? = null) {
+class NewDeviceAdmission(
+    val allowed: Boolean,
+    /** 이 요청의 진행 중 토큰 ZSET 키와 토큰. 체험 예약 스크립트가 예약 순간에 토큰이 살아 있는지 함께 확인할 때 쓴다. 세지 않은 요청은 null. */
+    val inflightKey: String? = null,
+    val token: String? = null,
+    private val onRelease: (() -> Unit)? = null,
+) {
     private val released = AtomicBoolean(false)
 
     fun release() {
@@ -192,7 +202,9 @@ class GuestRequestLimiter(
         if (verdict is GuestRequestLimitVerdict.Reject) return NewDeviceAdmission.REJECT
         if (hit?.tracked != true) return NewDeviceAdmission.PASS
         val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:$requesterHash"
-        return NewDeviceAdmission(allowed = true) { releaseNewDevice(key, inflightKey, token, deviceHash, deviceKeys, mode, route) }
+        return NewDeviceAdmission(allowed = true, inflightKey = inflightKey, token = token) {
+            releaseNewDevice(key, inflightKey, token, deviceHash, deviceKeys, mode, route)
+        }
     }
 
     /** 보상이 실패해도 요청 결과는 바꾸지 않고 경고와 저장소 장애 지표만 남긴다. */

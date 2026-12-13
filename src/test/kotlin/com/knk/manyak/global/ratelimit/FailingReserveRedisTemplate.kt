@@ -56,11 +56,13 @@ class FailingReserveRedisTemplate(factory: RedisConnectionFactory) : StringRedis
             },
         )
 
+    // 예약 스크립트: 첫 키가 기기 체험 카운터이고 인자가 있다(A2 토큰 확인이 붙으면 키 둘, 인자 둘). 복원 스크립트는 인자가 없다.
     private fun isReserve(args: Array<Any?>?): Boolean {
-        if (args == null || args.size != 4 || args[2] != 1) return false
+        if (args == null || args.size != 4) return false
+        val numKeys = args[2] as? Int ?: return false
         val keysAndArgs = args[3] as? Array<*> ?: return false
         val key = (keysAndArgs.firstOrNull() as? ByteArray)?.toString(Charsets.UTF_8) ?: return false
-        return keysAndArgs.size == 2 && key.startsWith("guest_trial:")
+        return key.startsWith("guest_trial:") && keysAndArgs.size > numKeys
     }
 
     private fun failIfAsked() {

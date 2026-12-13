@@ -4,6 +4,7 @@ import com.knk.manyak.credit.port.ChatTurnPricing
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
 import com.knk.manyak.global.observability.DeviceIdHasher
+import com.knk.manyak.global.ratelimit.NewDeviceAdmission
 import com.knk.manyak.global.ratelimit.NewDeviceTrialLimit
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -72,12 +73,29 @@ class GuestTrialLimitService(
     fun reserve(deviceId: String, counter: Counter): Boolean {
         val deviceHash = deviceIdHasher.hash(deviceId)
         val deviceKeys = Counter.entries.map { deviceKeyFor(deviceHash, it) }
-        val admission = newDeviceTrialLimit.admit(deviceHash, deviceKeys) { isNewDevice(deviceKeys) }
-        if (!admission.allowed) return false
-        try {
-            return redisTemplate.execute(RESERVE_SCRIPT, listOf(deviceKeyFor(deviceHash, counter)), limitFor(counter).toString()) == 1L
-        } finally {
-            admission.release()
+        repeat(MAX_ADMISSIONS) {
+            val admission = newDeviceTrialLimit.admit(deviceHash, deviceKeys) { isNewDevice(deviceKeys) }
+            if (!admission.allowed) return false
+            try {
+                val result = reserveWith(admission, deviceKeyFor(deviceHash, counter), counter)
+                if (result != TOKEN_EXPIRED) return result == 1L
+            } finally {
+                admission.release()
+            }
+            // 허가 토큰이 예약 전에 만료됐다. 그사이 다른 요청의 정리가 기기를 집합에서 뺐을 수 있으니 허가부터 다시 받는다.
+        }
+        logger.warn("게스트 체험 예약의 A2 허가 토큰이 연달아 만료돼 예약하지 않음: counter={}", counter)
+        return false
+    }
+
+    /** A2 허가 토큰이 있으면 예약 스크립트가 같은 원자 실행 안에서 토큰이 살아 있는지 확인한다. 만료면 [TOKEN_EXPIRED]. */
+    private fun reserveWith(admission: NewDeviceAdmission, counterKey: String, counter: Counter): Long? {
+        val inflightKey = admission.inflightKey
+        val token = admission.token
+        return if (inflightKey != null && token != null) {
+            redisTemplate.execute(GUARDED_RESERVE_SCRIPT, listOf(counterKey, inflightKey), limitFor(counter).toString(), token)
+        } else {
+            redisTemplate.execute(RESERVE_SCRIPT, listOf(counterKey), limitFor(counter).toString())
         }
     }
 
@@ -205,6 +223,31 @@ class GuestTrialLimitService(
             setResultType(Long::class.java)
             setScriptText(
                 """
+                local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+                local limit = tonumber(ARGV[1])
+                if current >= limit then return 0 end
+                redis.call('INCR', KEYS[1])
+                return 1
+                """.trimIndent(),
+            )
+        }
+
+        // 예약 결과: 1 예약, 0 한도 소진, -1 A2 허가 토큰 만료(예약 안 함).
+        const val TOKEN_EXPIRED = -1L
+
+        // 토큰 만료로 허가를 다시 받는 횟수의 상한. 새 토큰은 몇 분 동안 살아 있어 두 번째에서 만료될 일은 사실상 없다.
+        const val MAX_ADMISSIONS = 2
+
+        // RESERVE_SCRIPT 앞에 A2 허가 토큰 확인을 붙인 것. KEYS[2]는 요청 제한 저장소의 진행 중 토큰 ZSET(같은 Redis 서버),
+        // ARGV[2]는 이 요청의 토큰. 토큰이 없거나 만료 시각(점수)이 Redis 서버 시각 이하면 예약하지 않고 -1.
+        val GUARDED_RESERVE_SCRIPT = DefaultRedisScript<Long>().apply {
+            setResultType(Long::class.java)
+            setScriptText(
+                """
+                local expiry = tonumber(redis.call('ZSCORE', KEYS[2], ARGV[2]))
+                local now = redis.call('TIME')
+                local nowMillis = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+                if not expiry or expiry <= nowMillis then return -1 end
                 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
                 local limit = tonumber(ARGV[1])
                 if current >= limit then return 0 end

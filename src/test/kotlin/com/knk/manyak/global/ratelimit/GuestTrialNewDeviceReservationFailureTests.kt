@@ -251,6 +251,36 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     }
 
     @Test
+    fun `만료된 토큰으로 멈췄던 R1은 R2의 정리로 D가 빠진 뒤 예약하지 않고 다시 허가받아 D를 세고 11번째 새 기기는 막힌다`() {
+        withShortTokens { shortTrials ->
+            (1..9).forEach { assertThat(shortTrials.reserve("seed-$it", Counter.STORYLINE_GENERATION)).isTrue() }
+            val r1 = stallFirstThenExpire(shortTrials, "D")
+
+            assertThat(r1.get(10, TimeUnit.SECONDS).getOrThrow()).isTrue()
+
+            assertThat(newDevices()).hasSize(10).contains(deviceIdHasher.hash("D"))
+            assertThat(redis.opsForValue().get(trialKey("D", Counter.STORYLINE_GENERATION))).isEqualTo("1")
+            assertThat(shortTrials.reserve("eleventh", Counter.STORYLINE_GENERATION)).isFalse()
+            assertThat(newDevices()).hasSize(10)
+        }
+    }
+
+    @Test
+    fun `만료된 토큰으로 멈췄던 R1이 깨어났을 때 다른 새 기기로 상한이 찼으면 다시 허가에서 막혀 예약하지 않는다`() {
+        withShortTokens { shortTrials ->
+            (1..9).forEach { assertThat(shortTrials.reserve("seed-$it", Counter.STORYLINE_GENERATION)).isTrue() }
+            val r1 = stallFirstThenExpire(shortTrials, "D") {
+                assertThat(shortTrials.reserve("E", Counter.STORYLINE_GENERATION)).isTrue()
+            }
+
+            assertThat(r1.get(10, TimeUnit.SECONDS).getOrThrow()).isFalse()
+
+            assertThat(newDevices()).hasSize(10).doesNotContain(deviceIdHasher.hash("D"))
+            assertThat(trialKeys("D")).isEmpty()
+        }
+    }
+
+    @Test
     fun `R1이 넣고 R2가 허가된 뒤 R2가 실패하고 R1이 예약해도 기기는 남는다`() {
         val r1AtReserve = CountDownLatch(1)
         val r2Done = CountDownLatch(1)
@@ -389,6 +419,59 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     /** 시험 주소 하나의 새 기기 집합. */
     private fun newDevices(): Set<String> =
         redis.keys("request_limit:A2:*").orEmpty().flatMap { redis.opsForHash<String, String>().keys(it) }.toSet()
+
+    /** 토큰 수명이 300 ms인 요청 제한기로 [block]을 돌린다. */
+    private fun withShortTokens(block: (GuestTrialLimitService) -> Unit) {
+        val store = realStore()
+        val shortLimiter = GuestRequestLimiter(
+            properties = properties,
+            resolver = RequesterAddressResolver(properties),
+            store = store,
+            hasher = RequesterAddressHasher("short-ttl"),
+            logger = structuredLogger,
+            meterRegistry = meterRegistry,
+            guestPolicy = { true },
+            inflightTtl = Duration.ofMillis(300),
+        )
+        try {
+            block(GuestTrialLimitService(template, deviceIdHasher, mock(ChatTurnPricing::class.java), 5, 1, 5, 5, shortLimiter))
+        } finally {
+            (store as RedisRequestLimitStore).destroy()
+        }
+    }
+
+    /**
+     * QA 순서. R1이 [device]를 허가받고 예약 직전에 멈춘다. 토큰 수명이 지난 뒤 R2가 같은 기기로 허가받고 예약에 실패해 정리하면
+     * 만료된 R1 토큰까지 치워져 기기가 집합에서 빠진다. [beforeWake]를 돌린 뒤 R1을 깨운다. R1의 결과를 돌려준다.
+     */
+    private fun stallFirstThenExpire(
+        shortTrials: GuestTrialLimitService,
+        device: String,
+        beforeWake: () -> Unit = {},
+    ): java.util.concurrent.Future<Result<Boolean>> {
+        val r1AtReserve = CountDownLatch(1)
+        val r1Go = CountDownLatch(1)
+        template.onReserve(
+            {
+                r1AtReserve.countDown()
+                r1Go.await(10, TimeUnit.SECONDS)
+            },
+            { throw RedisSystemException("시험용 예약 실패", null) },
+        )
+        val pool = Executors.newSingleThreadExecutor()
+        val r1 = pool.submit<Result<Boolean>> {
+            inRequest()
+            runCatching { shortTrials.reserve(device, Counter.STORYLINE_GENERATION) }
+        }
+        pool.shutdown()
+        assertThat(r1AtReserve.await(10, TimeUnit.SECONDS)).isTrue()
+        Thread.sleep(600)
+        assertThatThrownBy { shortTrials.reserve(device, Counter.STORYLINE_GENERATION) }.isInstanceOf(RedisSystemException::class.java)
+        assertThat(newDevices()).doesNotContain(deviceIdHasher.hash(device))
+        beforeWake()
+        r1Go.countDown()
+        return r1
+    }
 
     private fun inflightKeys(): Set<String> = redis.keys("request_limit:A2_inflight:*").orEmpty()
 
