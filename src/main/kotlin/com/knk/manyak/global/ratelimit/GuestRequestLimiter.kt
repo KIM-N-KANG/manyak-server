@@ -29,6 +29,12 @@ fun interface NewDeviceTrialLimit {
      */
     fun admit(deviceHash: String, deviceKeys: List<String>, isNewDevice: () -> Boolean): NewDeviceAdmission
 
+    /**
+     * 허가 토큰이 연달아 만료돼 재허가 횟수를 다 썼을 때 부른다. 호출부는 A2 판정 없이 일반 체험 예약으로 진행하고,
+     * 이 상한은 상한 저장소 장애와 같게 기록만 한다.
+     */
+    fun admissionExpired() {}
+
     companion object {
         val UNLIMITED = NewDeviceTrialLimit { _, _, _ -> NewDeviceAdmission.PASS }
     }
@@ -198,13 +204,33 @@ class GuestRequestLimiter(
         val inflightKey = "$KEY_PREFIX${GuestRequestLimitId.A2.name}$INFLIGHT_INFIX$requesterHash:$deviceHash"
         // 요청마다 다른 토큰이라 늦게 온 정리도 자기 몫만 뺀다.
         val token = java.util.UUID.randomUUID().toString()
+        val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:$requesterHash"
         val (verdict, hit) = evaluateHit(GuestRequestLimitId.A2, route, address, deviceHash, inflightKey, token)
         if (verdict is GuestRequestLimitVerdict.Reject) return NewDeviceAdmission.REJECT
-        if (hit?.tracked != true) return NewDeviceAdmission.PASS
-        val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:$requesterHash"
+        if (hit == null) {
+            // 저장소 오류(응답 시간 초과 포함). 스크립트가 실제로는 기기와 토큰을 기록했을 수 있으므로 판정 없이 예약하게 하되
+            // 예약이 끝나면 같은 정리를 부른다. 기록이 없었으면 없는 토큰의 정리라 아무것도 바뀌지 않는다.
+            return NewDeviceAdmission(allowed = true) {
+                releaseNewDevice(key, inflightKey, token, deviceHash, deviceKeys, mode, route, countFailure = false)
+            }
+        }
+        if (!hit.tracked) return NewDeviceAdmission.PASS
         return NewDeviceAdmission(allowed = true, inflightKey = inflightKey, token = token) {
             releaseNewDevice(key, inflightKey, token, deviceHash, deviceKeys, mode, route)
         }
+    }
+
+    override fun admissionExpired() {
+        val mode = properties.a2.mode
+        if (mode == RequestLimitMode.OFF) return
+        val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request
+        decisionCounter(GuestRequestLimitId.A2, mode, RESULT_STORE_ERROR).increment()
+        logger.warn(
+            EVENT_ADMISSION_EXPIRED,
+            "limit_id" to GuestRequestLimitId.A2.name,
+            "mode" to mode.tag,
+            "route" to (request?.let(::routeOf) ?: ROUTE_OTHER),
+        )
     }
 
     /** 보상이 실패해도 요청 결과는 바꾸지 않고 경고와 저장소 장애 지표만 남긴다. */
@@ -216,11 +242,13 @@ class GuestRequestLimiter(
         deviceKeys: List<String>,
         mode: RequestLimitMode,
         route: String,
+        countFailure: Boolean = true,
     ) {
         try {
             store.releaseDistinct(key, deviceHash, inflightKey, token, deviceKeys)
         } catch (failure: Exception) {
-            decisionCounter(GuestRequestLimitId.A2, mode, RESULT_STORE_ERROR).increment()
+            // 허가가 이미 저장소 오류로 기록된 요청의 정리 실패는 지표를 두 번 올리지 않고 경고만 남긴다.
+            if (countFailure) decisionCounter(GuestRequestLimitId.A2, mode, RESULT_STORE_ERROR).increment()
             logger.warn(
                 EVENT_RELEASE_ERROR,
                 "limit_id" to GuestRequestLimitId.A2.name,
@@ -286,6 +314,7 @@ class GuestRequestLimiter(
         const val EVENT_STORE_ERROR = "guest_request_limit_store_error"
         const val EVENT_NO_REQUEST = "guest_request_limit_no_request"
         const val EVENT_RELEASE_ERROR = "guest_request_limit_release_error"
+        const val EVENT_ADMISSION_EXPIRED = "guest_request_limit_admission_expired"
         const val ROUTE_OTHER = "other"
 
         /** A2 진행 중 요청 토큰 키(ZSET). 새 기기 집합 키(`request_limit:A2:<주소>`)와 겹치지 않게 다른 접두를 쓴다. */

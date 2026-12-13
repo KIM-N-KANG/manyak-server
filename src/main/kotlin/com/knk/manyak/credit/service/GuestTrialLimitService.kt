@@ -84,8 +84,10 @@ class GuestTrialLimitService(
             }
             // 허가 토큰이 예약 전에 만료됐다. 그사이 다른 요청의 정리가 기기를 집합에서 뺐을 수 있으니 허가부터 다시 받는다.
         }
-        logger.warn("게스트 체험 예약의 A2 허가 토큰이 연달아 만료돼 예약하지 않음: counter={}", counter)
-        return false
+        // 허가 토큰이 연달아 만료됐다. 상한 저장소 장애와 같게 A2 판정 없이 일반 예약으로 진행하고 기록만 남긴다.
+        // 402는 재허가가 실제로 상한(막기 단계)일 때만 위에서 난다.
+        newDeviceTrialLimit.admissionExpired()
+        return redisTemplate.execute(RESERVE_SCRIPT, listOf(deviceKeyFor(deviceHash, counter)), limitFor(counter).toString()) == 1L
     }
 
     /** A2 허가 토큰이 있으면 예약 스크립트가 같은 원자 실행 안에서 토큰이 살아 있는지 확인한다. 만료면 [TOKEN_EXPIRED]. */
@@ -235,7 +237,8 @@ class GuestTrialLimitService(
         // 예약 결과: 1 예약, 0 한도 소진, -1 A2 허가 토큰 만료(예약 안 함).
         const val TOKEN_EXPIRED = -1L
 
-        // 토큰 만료로 허가를 다시 받는 횟수의 상한. 새 토큰은 몇 분 동안 살아 있어 두 번째에서 만료될 일은 사실상 없다.
+        // 토큰 만료로 허가를 받는 횟수의 상한. 다 쓰면 A2 판정 없이 예약한다(저장소 장애와 같게). 새 토큰은 몇 분 동안 살아 있어
+        // 두 번째에서도 만료될 일은 사실상 없다.
         const val MAX_ADMISSIONS = 2
 
         // RESERVE_SCRIPT 앞에 A2 허가 토큰 확인을 붙인 것. KEYS[2]는 요청 제한 저장소의 진행 중 토큰 ZSET(같은 Redis 서버),

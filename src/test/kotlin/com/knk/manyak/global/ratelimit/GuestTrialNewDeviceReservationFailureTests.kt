@@ -281,6 +281,59 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     }
 
     @Test
+    fun `관측 단계에서 허가 토큰이 두 번 연속 만료되면 A2 판정 없이 예약하고 저장소 장애로 남긴다`() {
+        properties.a2.mode = RequestLimitMode.OBSERVE
+        val before = storeErrors("observe")
+        withShortTokens { shortTrials ->
+            template.onReserve({ Thread.sleep(600) }, { Thread.sleep(600) })
+
+            assertThat(shortTrials.reserve("slow", Counter.STORYLINE_GENERATION)).isTrue()
+
+            assertThat(redis.opsForValue().get(trialKey("slow", Counter.STORYLINE_GENERATION))).isEqualTo("1")
+        }
+        assertThat(storeErrors("observe") - before).isEqualTo(1.0)
+        assertThat(warnings(GuestRequestLimiter.EVENT_ADMISSION_EXPIRED)).isEqualTo(1)
+    }
+
+    @Test
+    fun `막기 단계에서 허가 토큰이 두 번 연속 만료돼도 재허가가 상한 안이면 예약한다`() {
+        val before = storeErrors("block")
+        withShortTokens { shortTrials ->
+            (1..9).forEach { assertThat(shortTrials.reserve("seed-$it", Counter.STORYLINE_GENERATION)).isTrue() }
+            template.onReserve({ Thread.sleep(600) }, { Thread.sleep(600) })
+
+            assertThat(shortTrials.reserve("slow", Counter.STORYLINE_GENERATION)).isTrue()
+
+            assertThat(redis.opsForValue().get(trialKey("slow", Counter.STORYLINE_GENERATION))).isEqualTo("1")
+        }
+        assertThat(storeErrors("block") - before).isEqualTo(1.0)
+    }
+
+    @Test
+    fun `A2 스크립트는 실행됐는데 응답이 시간 초과되고 예약도 실패하면 기기를 집합에서 뺀다`() {
+        withTimingOutAdmission { trialsWithTimeout ->
+            template.failNext = true
+
+            assertThatThrownBy { trialsWithTimeout.reserve("timeout", Counter.STORYLINE_GENERATION) }
+                .isInstanceOf(RedisSystemException::class.java)
+
+            assertThat(newDevices()).isEmpty()
+            assertThat(inflightKeys()).isEmpty()
+            assertThat(trialKeys("timeout")).isEmpty()
+        }
+    }
+
+    @Test
+    fun `A2 스크립트는 실행됐는데 응답이 시간 초과되고 예약이 성공하면 기기는 남는다`() {
+        withTimingOutAdmission { trialsWithTimeout ->
+            assertThat(trialsWithTimeout.reserve("timeout-ok", Counter.STORYLINE_GENERATION)).isTrue()
+
+            assertThat(newDevices()).containsExactly(deviceIdHasher.hash("timeout-ok"))
+            assertThat(inflightKeys()).isEmpty()
+        }
+    }
+
+    @Test
     fun `R1이 넣고 R2가 허가된 뒤 R2가 실패하고 R1이 예약해도 기기는 남는다`() {
         val r1AtReserve = CountDownLatch(1)
         val r2Done = CountDownLatch(1)
@@ -503,7 +556,45 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
         }
     }
 
-    private fun storeErrors(): Double =
-        meterRegistry.find(GuestRequestLimitMeters.DECISIONS).tags("limit", "A2", "mode", "block", "result", "store_error")
+    private fun storeErrors(mode: String = "block"): Double =
+        meterRegistry.find(GuestRequestLimitMeters.DECISIONS).tags("limit", "A2", "mode", mode, "result", "store_error")
             .counter()?.count() ?: 0.0
+
+    private fun warnings(event: String): Int =
+        mockingDetails(structuredLogger).invocations.count {
+            it.method.name == "warn" && it.arguments.size == 2 && it.arguments[1] is Map<*, *> && it.arguments[0] == event
+        }
+
+    /** A2 스크립트를 실제로 실행한 뒤 응답 시간 초과처럼 예외를 던지는 저장소로 [block]을 돌린다. */
+    private fun withTimingOutAdmission(block: (GuestTrialLimitService) -> Unit) {
+        val real = realStore()
+        val timingOut = object : RequestLimitStore by real {
+            override fun hitDistinct(
+                key: String,
+                member: String,
+                window: Duration,
+                cap: Long,
+                inflightKey: String?,
+                inflightTtl: Duration,
+                inflightToken: String?,
+            ): RequestLimitHit {
+                real.hitDistinct(key, member, window, cap, inflightKey, inflightTtl, inflightToken)
+                throw org.springframework.dao.QueryTimeoutException("시험용 응답 시간 초과")
+            }
+        }
+        val timingOutLimiter = GuestRequestLimiter(
+            properties = properties,
+            resolver = RequesterAddressResolver(properties),
+            store = timingOut,
+            hasher = RequesterAddressHasher("timeout"),
+            logger = structuredLogger,
+            meterRegistry = meterRegistry,
+            guestPolicy = { true },
+        )
+        try {
+            block(GuestTrialLimitService(template, deviceIdHasher, mock(ChatTurnPricing::class.java), 5, 1, 5, 5, timingOutLimiter))
+        } finally {
+            (real as RedisRequestLimitStore).destroy()
+        }
+    }
 }
