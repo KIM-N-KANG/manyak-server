@@ -1,0 +1,117 @@
+### 게스트 체험 닫기 스위치 수동 검증
+### 하네스 PAYMENT 4-1-4, 4-2(체험 조회), 백엔드 3-CONFIGURATION. IntelliJ HTTP Client 호환. 위에서부터 순서대로 실행한다.
+###
+### 사전 준비: 게스트 체험을 닫고 서버를 띄운다. MANYAK_GUEST_TRIAL_ENABLED=false ./gradlew bootRun
+###   verify-manyak-server 스킬은 같은 변수를 셸에 두고 `$V up`하면 넘긴다. 회원 토큰은 `$V token`으로 만들어 accessToken에 준다.
+###   열린 상태(기본값)는 trials.http와 guest-trial-and-body-limit.http가 확인한다.
+###
+### 닫혀 있으면 게스트 체험 예약 네 가지(스토리라인 생성, 간편 제작, 채팅 턴, 채팅 이미지)가 카운터를 건드리지 않고
+### 402 GUEST_TRIAL_LIMIT_EXCEEDED로 끝나고, 게스트 체험 조회는 네 카운터 모두 used가 limit과 같다. 회원 체험은 그대로다.
+### 간편 제작 완성과 채팅 턴의 게스트 402는 게스트 세션과 공개 스토리가 필요해 verify 스킬 기능 문서의 curl 절차로 확인한다.
+
+@baseUrl = http://localhost:8080
+@accessToken = paste-member-access-token
+
+### 0. 백엔드 상태 확인, 이번 실행의 기기 고르기
+GET {{baseUrl}}/actuator/health
+
+> {%
+    client.test("서버가 떠 있다", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+    });
+    client.global.set("closedDevice", `closed-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
+%}
+
+### 1. 게스트 체험 조회 → 네 카운터 모두 소진 모양(used = limit), 필드는 열린 상태와 같다
+GET {{baseUrl}}/api/v1/users/me/trials
+X-Manyak-Device-Id: {{closedDevice}}
+
+> {%
+    client.test("닫힘 조회는 소진 모양", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        const b = response.body;
+        ["chatTurn", "chatImage", "storyCreation", "storylineGeneration"].forEach(key => {
+            client.assert(b[key].limit !== null && b[key].used === b[key].limit, `${key}: actual=${JSON.stringify(b[key])}`);
+            client.assert(!("remaining" in b[key]), `${key}에 remaining이 있음`);
+        });
+        client.assert(b.chatTurn.limit === 5 && b.chatImage.limit === 5, JSON.stringify(b));
+        client.assert(b.storyCreation.limit === 1 && b.storylineGeneration.limit === 5, JSON.stringify(b));
+    });
+%}
+
+### 2. 기기 헤더 없는 게스트 체험 조회 → 400이 먼저
+GET {{baseUrl}}/api/v1/users/me/trials
+
+> {%
+    client.test("닫혀 있어도 기기 헤더 검사가 먼저", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+    });
+%}
+
+### 3. 간편 제작 장르 준비
+GET {{baseUrl}}/api/v1/stories/simple/tags
+
+> {%
+    client.test("장르 태그 준비", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        const genre = response.body.find(t => t.category === "GENRE");
+        client.assert(Boolean(genre), "GENRE 태그가 필요합니다.");
+        client.global.set("closedGenreId", genre.id);
+    });
+%}
+
+### 4. 게스트 스토리라인 생성 → 402 GUEST_TRIAL_LIMIT_EXCEEDED(AI 호출 없음)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+X-Manyak-Device-Id: {{closedDevice}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{closedGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("닫힘 게스트 스토리라인은 체험 소진 402", () => {
+        client.assert(response.status === 402, `expected=402 actual=${response.status}`);
+        client.assert(response.body.code === "GUEST_TRIAL_LIMIT_EXCEEDED", `actual=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 5. 기기 헤더 없는 게스트 스토리라인 생성 → 400이 먼저
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{closedGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("닫혀 있어도 기기 헤더 검사가 먼저", () => {
+        client.assert(response.status === 400, `expected=400 actual=${response.status}`);
+    });
+%}
+
+### 6. 회원 스토리라인 생성 → 201(회원은 스위치와 무관)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Content-Type: application/json
+Authorization: Bearer {{accessToken}}
+
+{"requestId": "{{$random.uuid}}", "genreTagIds": [{{closedGenreId}}], "protagonist": {}}
+
+> {%
+    client.test("회원 스토리라인은 그대로 201", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status}`);
+    });
+%}
+
+### 7. 회원 체험 조회 → 회원 카운터 그대로(소진 모양이 아님, 스토리라인은 무제한)
+GET {{baseUrl}}/api/v1/users/me/trials
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("회원 체험 조회는 그대로", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        const b = response.body;
+        client.assert(b.storylineGeneration.used === 0 && b.storylineGeneration.limit === null, JSON.stringify(b));
+        client.assert(b.storyCreation.used < b.storyCreation.limit, JSON.stringify(b));
+    });
+%}
+
+### 8. 자유 조회: 같은 기기를 다시 조회해 카운터가 늘지 않았는지 본다(여전히 used = limit)
+GET {{baseUrl}}/api/v1/users/me/trials
+X-Manyak-Device-Id: {{closedDevice}}

@@ -1,11 +1,14 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.credit.config.GuestTrialProperties
 import com.knk.manyak.credit.port.ChatTurnPricing
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
 import com.knk.manyak.global.observability.DeviceIdHasher
 import com.knk.manyak.global.ratelimit.NewDeviceAdmission
 import com.knk.manyak.global.ratelimit.NewDeviceTrialLimit
+import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.dao.DataAccessException
@@ -39,9 +42,16 @@ class GuestTrialLimitService(
     @param:Value("\${manyak.guest-trial.chat-image-limit:5}")
     private val chatImageLimit: Long = 5,
     private val newDeviceTrialLimit: NewDeviceTrialLimit = NewDeviceTrialLimit.UNLIMITED,
+    private val properties: GuestTrialProperties = GuestTrialProperties(),
+    private val meterRegistry: MeterRegistry = SimpleMeterRegistry(),
 ) {
 
     private val logger = LoggerFactory.getLogger(javaClass)
+
+    init {
+        // 알림 규칙이 첫 거절을 놓치지 않도록 기동 때 0으로 등록해 둔다(요청 제한 지표와 같은 이유).
+        Counter.entries.forEach { closedRejections(it) }
+    }
 
     enum class Counter(val key: String) {
         STORYLINE_GENERATION("storyline_generation"),
@@ -69,8 +79,17 @@ class GuestTrialLimitService(
      * 막기 단계의 초과면 예약하지 않고 false다(체험 소진과 같은 402). 이미 체험을 시작한 기기는 세지 않는다.
      * 예약이 끝나면(성공, 실패, 거절 모두) 판정을 정리한다. 같은 기기의 진행 중 요청이 더 없고 체험 카운터도 없으면, 즉 예약이
      * 일어나지 않았으면 센 것을 되돌린다. 첫 예약이 실제로 일어난 기기만 센다.
+     *
+     * 게스트 체험이 닫혀 있으면([GuestTrialProperties.enabled]가 false) 카운터와 A2 판정을 건드리지 않고 false다(체험 소진과 같은 402).
+     * 게스트 예약은 모두 이 함수를 거치므로 여기서 막는다.
      */
     fun reserve(deviceId: String, counter: Counter): Boolean {
+        if (!properties.enabled) {
+            // 일반 체험 소진(402)과 구분하는 기록. 기기 식별자와 주소는 남기지 않는다.
+            logger.info("게스트 체험 닫힘으로 예약 거절: counter={}", counter.key)
+            closedRejections(counter).increment()
+            return false
+        }
         val deviceHash = deviceIdHasher.hash(deviceId)
         val deviceKeys = Counter.entries.map { deviceKeyFor(deviceHash, it) }
         repeat(MAX_ADMISSIONS) {
@@ -190,6 +209,12 @@ class GuestTrialLimitService(
         if (userId != null && counter == Counter.STORYLINE_GENERATION) {
             return com.knk.manyak.credit.dto.TrialUsage(0, null)
         }
+        if (userId == null && !properties.enabled) {
+            // 닫혀 있으면 게스트를 소진 상태로 보여 준다. 웹은 이 모양을 보고 요청 없이 로그인으로 넘긴다. 카운터는 읽지도 바꾸지도 않는다.
+            requireDeviceId(deviceId)
+            val limit = limitFor(counter)
+            return com.knk.manyak.credit.dto.TrialUsage(limit, limit)
+        }
         val key = if (userId != null) memberKeyFor(userId, counter)
             else keyFor(requireDeviceId(deviceId), counter)
         // 조회 실패를 0으로 위장하면 이미 소진한 체험을 화면에 다시 제공하므로 오류를 전파한다.
@@ -197,6 +222,12 @@ class GuestTrialLimitService(
         val limit = if (userId != null && counter == Counter.CHAT_TURN && chatTurnPricing.litePromotionFree()) null else limitFor(counter)
         return com.knk.manyak.credit.dto.TrialUsage(used, limit)
     }
+
+    private fun closedRejections(counter: Counter): io.micrometer.core.instrument.Counter =
+        io.micrometer.core.instrument.Counter.builder(METRIC_CLOSED)
+            .description("게스트 체험이 닫혀 거절한 게스트 체험 예약")
+            .tag("counter", counter.key)
+            .register(meterRegistry)
 
     private fun limitFor(counter: Counter): Long = when (counter) {
         Counter.STORYLINE_GENERATION -> storylineGenerationLimit
@@ -217,6 +248,9 @@ class GuestTrialLimitService(
         "member_trial:$userId:${counter.key}"
 
     private companion object {
+        /** 게스트 체험 닫힘 거절 횟수(`counter`: 체험 카운터 키). 일반 체험 소진 거절은 세지 않는다. */
+        const val METRIC_CLOSED = "manyak.guest.trial.closed"
+
         // 회원이 크레딧 대신 소비하는 체험 카운터. 스토리라인 생성은 회원 무료라 제외한다.
         val MEMBER_SHARED_COUNTERS = listOf(Counter.STORY_CREATION, Counter.CHAT_TURN, Counter.CHAT_IMAGE)
 
