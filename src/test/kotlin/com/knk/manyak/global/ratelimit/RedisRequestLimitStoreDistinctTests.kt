@@ -120,19 +120,50 @@ class RedisRequestLimitStoreDistinctTests {
     }
 
     @Test
-    fun `보상은 지킴 키가 하나도 없을 때만 member를 뺀다`() {
-        val guard = "guest_trial:TEST:${UUID.randomUUID()}"
-        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10)
-        store.hitDistinct(key, "device-2", Duration.ofHours(24), 10)
-        redis.opsForValue().set(guard, "1")
-        try {
-            assertThat(store.releaseDistinct(key, "device-1", listOf(guard, "$guard:other"))).isFalse()
-            assertThat(store.releaseDistinct(key, "device-2", listOf("$guard:none"))).isTrue()
+    fun `진행 중 수는 집합에 있는 member를 허가할 때마다 오르고 만료가 붙는다`() {
+        val inflight = "$key:inflight:device-1"
 
-            assertThat(redis.opsForHash<String, String>().keys(key)).containsExactly("device-1")
-            assertThat(store.hitDistinct(key, "device-3", Duration.ofHours(24), 10).count).isEqualTo(2)
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 1, inflight, Duration.ofMinutes(5))
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 1, inflight, Duration.ofMinutes(5))
+        store.hitDistinct(key, "device-2", Duration.ofHours(24), 1, "$key:inflight:device-2", Duration.ofMinutes(5))
+
+        assertThat(redis.opsForValue().get(inflight)).isEqualTo("2")
+        assertThat(redis.getExpire(inflight, TimeUnit.SECONDS)).isBetween(290L, 300L)
+        assertThat(redis.hasKey("$key:inflight:device-2")).isFalse()
+        redis.delete(inflight)
+    }
+
+    @Test
+    fun `정리는 진행 중 수를 내리고 0이 되고 지킴 키가 없을 때만 member를 뺀다`() {
+        val guard = "guest_trial:TEST:${UUID.randomUUID()}"
+        val inflight1 = "$key:inflight:device-1"
+        val inflight2 = "$key:inflight:device-2"
+        repeat(2) { store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight1, Duration.ofMinutes(5)) }
+        store.hitDistinct(key, "device-2", Duration.ofHours(24), 10, inflight2, Duration.ofMinutes(5))
+        try {
+            assertThat(store.releaseDistinct(key, "device-1", inflight1, listOf(guard))).isFalse()
+            assertThat(redis.opsForHash<String, String>().keys(key)).contains("device-1")
+            assertThat(store.releaseDistinct(key, "device-1", inflight1, listOf(guard))).isTrue()
+            redis.opsForValue().set(guard, "1")
+            assertThat(store.releaseDistinct(key, "device-2", inflight2, listOf(guard))).isFalse()
+
+            assertThat(redis.opsForHash<String, String>().keys(key)).containsExactly("device-2")
+            assertThat(redis.hasKey(inflight1)).isFalse()
+            assertThat(redis.hasKey(inflight2)).isFalse()
         } finally {
             redis.delete(guard)
         }
+    }
+
+    @Test
+    fun `진행 중 키가 만료된 뒤의 정리는 0으로 보고 지킴 키가 없으면 뺀다`() {
+        val inflight = "$key:inflight:device-1"
+        store.hitDistinct(key, "device-1", Duration.ofHours(24), 10, inflight, Duration.ofMillis(50))
+
+        Thread.sleep(150)
+
+        assertThat(redis.hasKey(inflight)).isFalse()
+        assertThat(store.releaseDistinct(key, "device-1", inflight, emptyList())).isTrue()
+        assertThat(redis.hasKey(inflight)).isFalse()
     }
 }

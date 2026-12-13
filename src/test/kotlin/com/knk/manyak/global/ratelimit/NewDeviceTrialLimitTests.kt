@@ -218,7 +218,7 @@ class NewDeviceTrialLimitTests {
         assertThat(store.members.values.single()).containsExactly("device-1")
     }
 
-    /** member 순번과 보상만 흉내 내는 가짜 저장소(지킴 키는 보지 않는다). */
+    /** member 순번, 진행 중 수와 정리만 흉내 내는 가짜 저장소(지킴 키는 보지 않는다). */
     private class DistinctFakeStore : RequestLimitStore {
         val members = linkedMapOf<String, MutableList<String>>()
         val windows = mutableSetOf<Duration>()
@@ -226,20 +226,37 @@ class NewDeviceTrialLimitTests {
 
         override fun hit(key: String, window: Duration): RequestLimitHit = error("A2는 횟수가 아니라 기기를 센다")
 
-        override fun hitDistinct(key: String, member: String, window: Duration, cap: Long): RequestLimitHit {
+        val inflight = mutableMapOf<String, Int>()
+
+        override fun hitDistinct(
+            key: String,
+            member: String,
+            window: Duration,
+            cap: Long,
+            inflightKey: String?,
+            inflightTtl: Duration,
+        ): RequestLimitHit {
             hits++
             windows += window
             val seen = members.getOrPut(key) { mutableListOf() }
             val existing = seen.indexOf(member)
-            if (existing >= 0) return RequestLimitHit(existing + 1L, 1_000)
-            val order = seen.size + 1L
-            val added = order <= cap
+            val order = if (existing >= 0) existing + 1L else seen.size + 1L
+            val added = existing < 0 && order <= cap
             if (added) seen += member
-            return RequestLimitHit(order, 1_000, added)
+            val tracked = order <= cap
+            if (tracked && inflightKey != null) inflight.merge(inflightKey, 1, Int::plus)
+            return RequestLimitHit(order, 1_000, added, tracked)
         }
 
-        override fun releaseDistinct(key: String, member: String, guardKeys: List<String>): Boolean =
-            members[key]?.remove(member) ?: false
+        override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean {
+            val left = (inflight[inflightKey] ?: 0) - 1
+            if (left > 0) {
+                inflight[inflightKey] = left
+                return false
+            }
+            inflight.remove(inflightKey)
+            return members[key]?.remove(member) ?: false
+        }
     }
 
     private class RecordingLogger : StructuredLogger() {

@@ -11,7 +11,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript
 import java.time.Duration
 
 /** 고정 창 한 번의 결과. [count]는 이번 요청을 더한 창 안의 횟수, [remainingMillis]는 창이 끝날 때까지 남은 시간이다. */
-data class RequestLimitHit(val count: Long, val remainingMillis: Long, val added: Boolean = false)
+data class RequestLimitHit(val count: Long, val remainingMillis: Long, val added: Boolean = false, val tracked: Boolean = false)
 
 /** 상한 저장소. 서버 여러 대가 같은 값을 보도록 프로세스 밖에 둔다. */
 interface RequestLimitStore {
@@ -22,16 +22,26 @@ interface RequestLimitStore {
      * [key]의 창에 [member]를 한 번만 넣고 그 member가 창에서 몇 번째인지를 [RequestLimitHit.count]로 돌려준다.
      * 같은 member는 몇 번을 불러도 처음 받은 순번을 다시 돌려줘 두 번 세지 않는다. 창은 키의 첫 member에서 [window] 길이로 열린다.
      * 창에 이미 [cap]개가 있으면 새 member는 넣지 않고 cap+1을 돌려준다(넘은 member로 키가 커지지 않게). 실패하면 예외를 던진다.
-     * 이번 호출이 member를 넣었으면 [RequestLimitHit.added]가 true다.
+     * 이번 호출이 member를 넣었으면 [RequestLimitHit.added], 호출 뒤 member가 창에 있고 순번이 cap 안이면 [RequestLimitHit.tracked]가 true다.
+     *
+     * [inflightKey]를 주면 tracked일 때 그 키(이 member의 진행 중 요청 수)를 1 올리고 만료를 [inflightTtl]로 다시 건다.
+     * 판정, 추가, 진행 중 수 증가가 한 스크립트라 같은 member의 요청이 동시에 와도 수가 어긋나지 않는다.
      */
-    fun hitDistinct(key: String, member: String, window: Duration, cap: Long): RequestLimitHit
+    fun hitDistinct(
+        key: String,
+        member: String,
+        window: Duration,
+        cap: Long,
+        inflightKey: String? = null,
+        inflightTtl: Duration = Duration.ZERO,
+    ): RequestLimitHit
 
     /**
-     * [hitDistinct]로 넣은 [member]를 뺀다(보상). [guardKeys]가 하나라도 있으면 빼지 않는다. 확인과 삭제를 한 번에 해서,
-     * 그 사이에 다른 요청이 같은 대상을 이미 쓴 경우(A2: 같은 기기의 다른 요청이 체험을 예약함)는 그대로 둔다. 뺐으면 true.
-     * [guardKeys]는 [key]와 같은 Redis 서버에 있어야 한다. 실패하면 예외를 던진다.
+     * [hitDistinct]가 올린 [inflightKey]를 1 내린다. 0이 되면(키가 만료돼 없던 경우 포함) 키를 지우고, 그때 [guardKeys]가 하나도
+     * 없으면 [member]를 창에서 뺀다. 진행 중인 같은 member의 다른 요청이 있거나 이미 쓴 대상(A2: 체험 카운터가 생긴 기기)은 그대로 둔다.
+     * 한 스크립트라 확인과 삭제 사이에 다른 요청이 끼지 않는다. 뺐으면 true. 모든 키는 같은 Redis 서버에 있어야 한다. 실패하면 예외를 던진다.
      */
-    fun releaseDistinct(key: String, member: String, guardKeys: List<String>): Boolean
+    fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean
 }
 
 /**
@@ -74,18 +84,32 @@ class RedisRequestLimitStore(
         return RequestLimitHit(count = (result[0] as Number).toLong(), remainingMillis = (result[1] as Number).toLong())
     }
 
-    override fun hitDistinct(key: String, member: String, window: Duration, cap: Long): RequestLimitHit {
-        val result = template.execute(DISTINCT_SCRIPT, listOf(key), window.toMillis().toString(), member, cap.toString())
-            ?: error("요청 제한 스크립트가 결과를 돌려주지 않았다")
+    override fun hitDistinct(
+        key: String,
+        member: String,
+        window: Duration,
+        cap: Long,
+        inflightKey: String?,
+        inflightTtl: Duration,
+    ): RequestLimitHit {
+        val result = template.execute(
+            DISTINCT_SCRIPT,
+            listOfNotNull(key, inflightKey),
+            window.toMillis().toString(),
+            member,
+            cap.toString(),
+            inflightTtl.toMillis().coerceAtLeast(1).toString(),
+        ) ?: error("요청 제한 스크립트가 결과를 돌려주지 않았다")
         return RequestLimitHit(
             count = (result[0] as Number).toLong(),
             remainingMillis = (result[1] as Number).toLong(),
             added = (result[2] as Number).toLong() == 1L,
+            tracked = (result[3] as Number).toLong() == 1L,
         )
     }
 
-    override fun releaseDistinct(key: String, member: String, guardKeys: List<String>): Boolean =
-        template.execute(RELEASE_SCRIPT, listOf(key) + guardKeys, member) == 1L
+    override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean =
+        template.execute(RELEASE_SCRIPT, listOf(key, inflightKey) + guardKeys, member) == 1L
 
     override fun destroy() {
         connectionFactory.destroy()
@@ -118,13 +142,21 @@ class RedisRequestLimitStore(
             setScriptText(
                 """
                 local added = 0
+                local tracked = 0
                 local order = tonumber(redis.call('HGET', KEYS[1], ARGV[2]))
-                if not order then
+                if order then
+                  if order <= tonumber(ARGV[3]) then tracked = 1 end
+                else
                   order = redis.call('HLEN', KEYS[1]) + 1
                   if order <= tonumber(ARGV[3]) then
                     redis.call('HSET', KEYS[1], ARGV[2], order)
                     added = 1
+                    tracked = 1
                   end
+                end
+                if tracked == 1 and #KEYS > 1 then
+                  redis.call('INCR', KEYS[2])
+                  redis.call('PEXPIRE', KEYS[2], ARGV[4])
                 end
                 local ttl = redis.call('PTTL', KEYS[1])
                 if ttl == -1 then
@@ -133,17 +165,19 @@ class RedisRequestLimitStore(
                 elseif ttl < 0 then
                   ttl = tonumber(ARGV[1])
                 end
-                return {order, ttl, added}
+                return {order, ttl, added, tracked}
                 """.trimIndent(),
             )
         }
 
-        // 지킴 키(KEYS[2..])가 하나도 없을 때만 member를 뺀다. 뺐으면 1.
+        // 진행 중 수(KEYS[2])를 내리고 0 이하가 되면 지운다. 그때 지킴 키(KEYS[3..])가 하나도 없으면 member를 뺀다. 뺐으면 1.
         val RELEASE_SCRIPT: DefaultRedisScript<Long> = DefaultRedisScript<Long>().apply {
             setResultType(Long::class.java)
             setScriptText(
                 """
-                if #KEYS > 1 and redis.call('EXISTS', unpack(KEYS, 2)) > 0 then return 0 end
+                if redis.call('DECR', KEYS[2]) > 0 then return 0 end
+                redis.call('DEL', KEYS[2])
+                if #KEYS > 2 and redis.call('EXISTS', unpack(KEYS, 3)) > 0 then return 0 end
                 return redis.call('HDEL', KEYS[1], ARGV[1])
                 """.trimIndent(),
             )

@@ -158,6 +158,118 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     }
 
     @Test
+    fun `R1이 넣고 R2가 허가된 뒤 R1이 실패하고 R2가 예약하면 기기는 남고 11번째 새 기기는 막힌다`() {
+        (1..9).forEach { assertThat(trials.reserve("seed-$it", Counter.STORYLINE_GENERATION)).isTrue() }
+        val r1AtReserve = CountDownLatch(1)
+        val r2AtReserve = CountDownLatch(1)
+        val r1Done = CountDownLatch(1)
+        template.onReserve(
+            {
+                r1AtReserve.countDown()
+                r2AtReserve.await(10, TimeUnit.SECONDS)
+                throw RedisSystemException("시험용 예약 실패", null)
+            },
+            {
+                r2AtReserve.countDown()
+                r1Done.await(10, TimeUnit.SECONDS)
+            },
+        )
+
+        val (r1, r2) = runConcurrently(
+            first = { trials.reserve("D", Counter.STORYLINE_GENERATION).also { r1Done.countDown() } },
+            firstReachedReserve = r1AtReserve,
+            second = { trials.reserve("D", Counter.STORYLINE_GENERATION) },
+            afterFirst = { r1Done.countDown() },
+        )
+
+        assertThat(r1.exceptionOrNull()).isInstanceOf(RedisSystemException::class.java)
+        assertThat(r2.getOrThrow()).isTrue()
+        assertThat(newDevices()).hasSize(10).contains(deviceIdHasher.hash("D"))
+        assertThat(inflightKeys()).isEmpty()
+        assertThat(trials.reserve("eleventh", Counter.STORYLINE_GENERATION)).isFalse()
+        assertThat(newDevices()).hasSize(10)
+    }
+
+    @Test
+    fun `R1이 넣고 R2가 허가된 뒤 R2가 실패하고 R1이 예약해도 기기는 남는다`() {
+        val r1AtReserve = CountDownLatch(1)
+        val r2Done = CountDownLatch(1)
+        template.onReserve(
+            {
+                r1AtReserve.countDown()
+                r2Done.await(10, TimeUnit.SECONDS)
+            },
+            { throw RedisSystemException("시험용 예약 실패", null) },
+        )
+
+        val (r1, r2) = runConcurrently(
+            first = { trials.reserve("D", Counter.STORYLINE_GENERATION) },
+            firstReachedReserve = r1AtReserve,
+            second = { trials.reserve("D", Counter.STORYLINE_GENERATION) },
+            afterSecond = { r2Done.countDown() },
+        )
+
+        assertThat(r1.getOrThrow()).isTrue()
+        assertThat(r2.exceptionOrNull()).isInstanceOf(RedisSystemException::class.java)
+        assertThat(newDevices()).containsExactly(deviceIdHasher.hash("D"))
+        assertThat(inflightKeys()).isEmpty()
+    }
+
+    @Test
+    fun `R1과 R2가 동시에 허가된 뒤 둘 다 실패하면 기기는 빠진다`() {
+        val r1AtReserve = CountDownLatch(1)
+        val r2Done = CountDownLatch(1)
+        template.onReserve(
+            {
+                r1AtReserve.countDown()
+                r2Done.await(10, TimeUnit.SECONDS)
+                throw RedisSystemException("시험용 예약 실패", null)
+            },
+            { throw RedisSystemException("시험용 예약 실패", null) },
+        )
+
+        val (r1, r2) = runConcurrently(
+            first = { trials.reserve("D", Counter.STORYLINE_GENERATION) },
+            firstReachedReserve = r1AtReserve,
+            second = { trials.reserve("D", Counter.STORYLINE_GENERATION) },
+            afterSecond = { r2Done.countDown() },
+        )
+
+        assertThat(r1.exceptionOrNull()).isInstanceOf(RedisSystemException::class.java)
+        assertThat(r2.exceptionOrNull()).isInstanceOf(RedisSystemException::class.java)
+        assertThat(newDevices()).isEmpty()
+        assertThat(inflightKeys()).isEmpty()
+    }
+
+    @Test
+    fun `예약 중인 기기의 진행 중 키는 5분 만료가 붙고 예약이 끝나면 지워진다`() {
+        val atReserve = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        template.onReserve({
+            atReserve.countDown()
+            proceed.await(10, TimeUnit.SECONDS)
+        })
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val pending = pool.submit<Boolean> {
+                inRequest()
+                trials.reserve("D", Counter.STORYLINE_GENERATION)
+            }
+            assertThat(atReserve.await(10, TimeUnit.SECONDS)).isTrue()
+
+            val key = inflightKeys().single()
+            assertThat(redis.opsForValue().get(key)).isEqualTo("1")
+            assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isBetween(290L, 300L)
+            proceed.countDown()
+            assertThat(pending.get(10, TimeUnit.SECONDS)).isTrue()
+        } finally {
+            pool.shutdownNow()
+        }
+        assertThat(inflightKeys()).isEmpty()
+        assertThat(newDevices()).containsExactly(deviceIdHasher.hash("D"))
+    }
+
+    @Test
     fun `같은 기기의 동시 요청이 모두 실패하면 기기는 빠진다`() {
         template.failNext = true
         assertThatThrownBy { trials.reserve("both", Counter.STORYLINE_GENERATION) }.isInstanceOf(RedisSystemException::class.java)
@@ -171,7 +283,7 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     fun `보상이 실패해도 원래 예외를 바꾸지 않고 경고와 저장소 장애 지표만 남긴다`() {
         val before = storeErrors()
         val brokenStore = object : RequestLimitStore by realStore() {
-            override fun releaseDistinct(key: String, member: String, guardKeys: List<String>): Boolean =
+            override fun releaseDistinct(key: String, member: String, inflightKey: String, guardKeys: List<String>): Boolean =
                 throw RedisSystemException("시험용 보상 실패", null)
         }
         val brokenLimiter = GuestRequestLimiter(
@@ -217,6 +329,36 @@ class GuestTrialNewDeviceReservationFailureTests : IntegrationTest() {
     /** 시험 주소 하나의 새 기기 집합. */
     private fun newDevices(): Set<String> =
         redis.keys("request_limit:A2:*").orEmpty().flatMap { redis.opsForHash<String, String>().keys(it) }.toSet()
+
+    private fun inflightKeys(): Set<String> = redis.keys("request_limit:A2_inflight:*").orEmpty()
+
+    /**
+     * [first]를 다른 스레드에서 돌려 예약 직전([firstReachedReserve])까지 보낸 뒤 [second]를 또 다른 스레드에서 돌린다.
+     * 각 결과가 나오면 [afterFirst], [afterSecond]를 부른다(상대를 멈춘 래치를 푸는 데 쓴다).
+     */
+    private fun runConcurrently(
+        first: () -> Boolean,
+        firstReachedReserve: CountDownLatch,
+        second: () -> Boolean,
+        afterFirst: () -> Unit = {},
+        afterSecond: () -> Unit = {},
+    ): Pair<Result<Boolean>, Result<Boolean>> {
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val r1 = pool.submit<Result<Boolean>> {
+                inRequest()
+                runCatching(first).also { afterFirst() }
+            }
+            assertThat(firstReachedReserve.await(10, TimeUnit.SECONDS)).isTrue()
+            val r2 = pool.submit<Result<Boolean>> {
+                inRequest()
+                runCatching(second).also { afterSecond() }
+            }
+            return r1.get(20, TimeUnit.SECONDS) to r2.get(20, TimeUnit.SECONDS)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 
     private fun storeErrors(): Double =
         meterRegistry.find(GuestRequestLimitMeters.DECISIONS).tags("limit", "A2", "mode", "block", "result", "store_error")

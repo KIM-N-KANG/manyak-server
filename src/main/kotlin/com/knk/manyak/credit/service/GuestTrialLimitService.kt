@@ -66,21 +66,19 @@ class GuestTrialLimitService(
      *
      * 게스트 체험 카운터가 하나도 없는 새 기기의 예약은 그 전에 요청자 주소별 새 기기 상한(A2, PAYMENT 5-1-6)을 거친다.
      * 막기 단계의 초과면 예약하지 않고 false다(체험 소진과 같은 402). 이미 체험을 시작한 기기는 세지 않는다.
-     * 센 뒤 예약이 일어나지 않으면(예약 실패, 예약 거절) 센 것을 되돌린다. 첫 예약이 실제로 일어난 기기만 센다.
+     * 예약이 끝나면(성공, 실패, 거절 모두) 판정을 정리한다. 같은 기기의 진행 중 요청이 더 없고 체험 카운터도 없으면, 즉 예약이
+     * 일어나지 않았으면 센 것을 되돌린다. 첫 예약이 실제로 일어난 기기만 센다.
      */
     fun reserve(deviceId: String, counter: Counter): Boolean {
         val deviceHash = deviceIdHasher.hash(deviceId)
         val deviceKeys = Counter.entries.map { deviceKeyFor(deviceHash, it) }
         val admission = newDeviceTrialLimit.admit(deviceHash, deviceKeys) { isNewDevice(deviceKeys) }
         if (!admission.allowed) return false
-        val reserved = try {
-            redisTemplate.execute(RESERVE_SCRIPT, listOf(deviceKeyFor(deviceHash, counter)), limitFor(counter).toString()) == 1L
-        } catch (failure: Throwable) {
+        try {
+            return redisTemplate.execute(RESERVE_SCRIPT, listOf(deviceKeyFor(deviceHash, counter)), limitFor(counter).toString()) == 1L
+        } finally {
             admission.release()
-            throw failure
         }
-        if (!reserved) admission.release()
-        return reserved
     }
 
     /** 실패·미완료 트리거로 예약을 되돌린다. 0 아래로는 내려가지 않는다(중복 복원·경합 방지). */

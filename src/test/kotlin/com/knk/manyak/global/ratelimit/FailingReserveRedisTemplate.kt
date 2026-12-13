@@ -7,6 +7,7 @@ import org.springframework.data.redis.connection.RedisScriptingCommands
 import org.springframework.data.redis.core.StringRedisTemplate
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -25,9 +26,19 @@ class FailingReserveRedisTemplate(factory: RedisConnectionFactory) : StringRedis
         afterPropertiesSet()
     }
 
+    private val hooks = ConcurrentLinkedQueue<() -> Unit>()
+
     /** 다음 예약 한 번을 [atReserve]를 내린 뒤 [release]까지 멈췄다가 실패시킨다. */
     fun pauseNextThenFail(atReserve: CountDownLatch, release: CountDownLatch) {
         pause = atReserve to release
+    }
+
+    /**
+     * 예약이 들어오는 순서대로 하나씩 꺼내 예약 직전에 실행한다. 멈추거나(래치) 예외를 던져 실패시킬 수 있다.
+     * 예외를 던지지 않으면 예약을 그대로 보낸다.
+     */
+    fun onReserve(vararg hook: () -> Unit) {
+        hooks += hook
     }
 
     private fun <C : Any> intercept(target: C, type: Class<C>): C =
@@ -53,6 +64,7 @@ class FailingReserveRedisTemplate(factory: RedisConnectionFactory) : StringRedis
     }
 
     private fun failIfAsked() {
+        hooks.poll()?.invoke()
         pause?.let { (atReserve, release) ->
             pause = null
             atReserve.countDown()

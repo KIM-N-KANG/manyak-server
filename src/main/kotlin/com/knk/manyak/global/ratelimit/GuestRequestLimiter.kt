@@ -37,8 +37,8 @@ fun interface NewDeviceTrialLimit {
 /**
  * A2 판정 결과. [allowed]가 false면 예약하지 않는다(막기 단계의 초과).
  *
- * 허용됐는데 체험 예약이 일어나지 않으면(예약 실패, 예약 거절) 호출부가 [release]를 부른다. 이 요청이 집합에 넣은 기기만,
- * 그 기기에 체험 카운터가 없을 때만, 한 번만 뺀다. "새 기기의 첫 예약"만 세기 위한 보상이다.
+ * 허용되면 호출부는 체험 예약이 성공하든 실패하든 끝난 뒤 [release]를 한 번 부른다(finally). 허가 때 올린 그 기기의 진행 중 요청 수를
+ * 내리고, 진행 중 요청이 더 없고 그 기기에 체험 카운터가 없을 때만 기기를 집합에서 뺀다. "새 기기의 첫 예약"만 세기 위한 보상이다.
  */
 class NewDeviceAdmission(val allowed: Boolean, private val onRelease: (() -> Unit)? = null) {
     private val released = AtomicBoolean(false)
@@ -115,6 +115,7 @@ class GuestRequestLimiter(
         route: String,
         address: RequesterAddress,
         member: String?,
+        inflightKey: String? = null,
     ): Pair<GuestRequestLimitVerdict, RequestLimitHit?> {
         val settings = properties.settings(id)
         val mode = settings.mode
@@ -125,7 +126,11 @@ class GuestRequestLimiter(
         val key = "$KEY_PREFIX${id.name}:$requesterHash"
         val hit = try {
             // member가 있으면 요청 수가 아니라 서로 다른 member의 수를 센다(A2: 같은 기기는 한 번만).
-            if (member == null) store.hit(key, settings.window) else store.hitDistinct(key, member, settings.window, limit)
+            if (member == null) {
+                store.hit(key, settings.window)
+            } else {
+                store.hitDistinct(key, member, settings.window, limit, inflightKey, INFLIGHT_TTL)
+            }
         } catch (failure: Exception) {
             decisionCounter(id, mode, RESULT_STORE_ERROR).increment()
             logger.warn(
@@ -177,17 +182,26 @@ class GuestRequestLimiter(
         if (!guestPolicy.isGuest(request) || !isNewDevice()) return NewDeviceAdmission.PASS
         val route = routeOf(request)
         val address = resolver.resolve(request)
-        val (verdict, hit) = evaluateHit(GuestRequestLimitId.A2, route, address, deviceHash)
+        val requesterHash = hasher.hash(address)
+        val inflightKey = "$KEY_PREFIX${GuestRequestLimitId.A2.name}$INFLIGHT_INFIX$requesterHash:$deviceHash"
+        val (verdict, hit) = evaluateHit(GuestRequestLimitId.A2, route, address, deviceHash, inflightKey)
         if (verdict is GuestRequestLimitVerdict.Reject) return NewDeviceAdmission.REJECT
-        if (hit?.added != true) return NewDeviceAdmission.PASS
-        val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:${hasher.hash(address)}"
-        return NewDeviceAdmission(allowed = true) { releaseNewDevice(key, deviceHash, deviceKeys, mode, route) }
+        if (hit?.tracked != true) return NewDeviceAdmission.PASS
+        val key = "$KEY_PREFIX${GuestRequestLimitId.A2.name}:$requesterHash"
+        return NewDeviceAdmission(allowed = true) { releaseNewDevice(key, inflightKey, deviceHash, deviceKeys, mode, route) }
     }
 
     /** 보상이 실패해도 요청 결과는 바꾸지 않고 경고와 저장소 장애 지표만 남긴다. */
-    private fun releaseNewDevice(key: String, deviceHash: String, deviceKeys: List<String>, mode: RequestLimitMode, route: String) {
+    private fun releaseNewDevice(
+        key: String,
+        inflightKey: String,
+        deviceHash: String,
+        deviceKeys: List<String>,
+        mode: RequestLimitMode,
+        route: String,
+    ) {
         try {
-            store.releaseDistinct(key, deviceHash, deviceKeys)
+            store.releaseDistinct(key, deviceHash, inflightKey, deviceKeys)
         } catch (failure: Exception) {
             decisionCounter(GuestRequestLimitId.A2, mode, RESULT_STORE_ERROR).increment()
             logger.warn(
@@ -256,6 +270,16 @@ class GuestRequestLimiter(
         const val EVENT_NO_REQUEST = "guest_request_limit_no_request"
         const val EVENT_RELEASE_ERROR = "guest_request_limit_release_error"
         const val ROUTE_OTHER = "other"
+
+        /** A2 진행 중 요청 수 키. 새 기기 집합 키(`request_limit:A2:<주소>`)와 겹치지 않게 다른 접두를 쓴다. */
+        const val INFLIGHT_INFIX = "_inflight:"
+
+        /**
+         * A2 진행 중 요청 수 키의 만료. 허가부터 정리까지는 체험 카운터 예약 한 번(Redis 명령, 운영 명령 제한 시간 2초)뿐이라
+         * 그보다 훨씬 넉넉하게 5분으로 둔다. 서버가 그 사이에 죽어 정리가 오지 않아도 키는 5분 뒤 사라지고, 그 기기의 다음 정리는
+         * 진행 중 수를 0으로 본다. 너무 짧으면 진행 중인 요청이 있는데 다른 요청의 정리가 기기를 빼므로 짧게 두지 않는다.
+         */
+        val INFLIGHT_TTL: java.time.Duration = java.time.Duration.ofMinutes(5)
 
         const val RESULT_ALLOWED = "allowed"
         const val RESULT_OBSERVED = "observed"
