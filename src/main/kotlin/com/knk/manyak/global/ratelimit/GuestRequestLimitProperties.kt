@@ -23,9 +23,33 @@ class GuestRequestLimitProperties {
     /** A3: 익명 피드백, 요청자 주소별 1시간 고정 창 5회. */
     var a3: LimitSettings = LimitSettings.of(maxRequests = 5, window = Duration.ofHours(1))
 
+    /**
+     * 켠 상한(관측, 막기)의 창, 횟수, 주소 불명 BFF 횟수(값이 있을 때)와 저장소 제한 시간이 양수인지 본다. 기동 때 부른다.
+     * 창이 0이면 키가 바로 만료돼 막지 못하고, 음수면 저장소 오류로 늘 통과하므로 잘못된 값으로 뜨지 않게 한다.
+     * 끈 상한은 보지 않는다. 문제가 된 설정을 끔으로 바꾸는 롤백이 막히지 않게 하려는 것이다.
+     */
+    fun validate() {
+        val problems = buildList {
+            val active = GuestRequestLimitId.entries.filter { settings(it).mode != RequestLimitMode.OFF }
+            if (active.isNotEmpty() && !storeTimeout.isPositive) add("$PREFIX.store-timeout=$storeTimeout")
+            active.forEach { id ->
+                val name = "$PREFIX.${id.name.lowercase()}"
+                val limit = settings(id)
+                if (!limit.window.isPositive) add("$name.window=${limit.window}")
+                if (limit.maxRequests <= 0) add("$name.max-requests=${limit.maxRequests}")
+                limit.unknownBffMaxRequests?.takeIf { it <= 0 }?.let { add("$name.unknown-bff-max-requests=$it") }
+            }
+        }
+        check(problems.isEmpty()) { "게스트 요청 제한을 켠 상한의 설정은 양수여야 합니다: ${problems.joinToString(", ")}" }
+    }
+
     fun settings(id: GuestRequestLimitId): LimitSettings = when (id) {
         GuestRequestLimitId.A1 -> a1
         GuestRequestLimitId.A3 -> a3
+    }
+
+    private companion object {
+        const val PREFIX = "manyak.request-limit"
     }
 
     class LimitSettings {

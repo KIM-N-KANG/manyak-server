@@ -127,6 +127,14 @@ class GuestRequestLimitIntegrationTests : IntegrationTest() {
     }
 
     @Test
+    fun `앱 컨텍스트가 뜨면 요청 제한 지표 계열이 모두 등록돼 있다`() {
+        // 같은 컨텍스트의 다른 시험이 값을 올렸을 수 있어 계열의 존재만 본다. 0에서 시작하는지는 GuestRequestLimitMetersTests가 본다.
+        assertThat(GuestRequestLimitMetersTests.decisionSeries(meterRegistry))
+            .containsAll(GuestRequestLimitMetersTests.EXPECTED_DECISIONS)
+        assertThat(GuestRequestLimitMetersTests.unknownBffSeries(meterRegistry)).contains("missing", "invalid")
+    }
+
+    @Test
     fun `끔 단계는 세지 않는다`() {
         repeat(22) { assertThat(storylines(device = "off-${UUID.randomUUID()}").status).isEqualTo(201) }
 

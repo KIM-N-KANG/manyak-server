@@ -39,7 +39,7 @@ class GuestRequestLimitConfig {
         meterRegistry: MeterRegistry,
         guestPolicy: GuestRequestPolicy,
         @Value("\${manyak.analytics.device-id-pepper:}") pepper: String,
-    ): GuestRequestLimiter = GuestRequestLimiter(
+    ): GuestRequestLimiter = properties.validate().let { GuestRequestLimiter(
         properties = properties,
         resolver = RequesterAddressResolver(properties),
         store = store,
@@ -47,7 +47,7 @@ class GuestRequestLimitConfig {
         logger = logger,
         meterRegistry = meterRegistry,
         guestPolicy = guestPolicy,
-    )
+    ) }
 
     @Bean
     fun guestRequestLimitMeters(): GuestRequestLimitMeters = GuestRequestLimitMeters()
