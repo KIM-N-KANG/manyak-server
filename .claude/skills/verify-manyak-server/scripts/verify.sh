@@ -66,7 +66,9 @@ state_write() {
   install_file "$state" "$t"
 }
 # 앱에 넘기는 환경 변수는 이것뿐이다(env -i). 셸의 Slack, Sentry, OTEL, AWS, Amplitude 값이 검증 서버로 새지 않는다.
-APP_ENV_KEYS="PATH HOME TMPDIR LANG MANYAK_DB_URL MANYAK_DB_USERNAME MANYAK_DB_PASSWORD MANYAK_AI_BASE_URL MANYAK_CORS_ALLOWED_ORIGINS SPRING_DATA_REDIS_HOST SPRING_DATA_REDIS_PORT MANYAK_AUTH_JWT_SECRET"
+# 요청 제한 키(LIMIT_ENV_KEYS)는 호출한 셸에 값이 있을 때만 넘긴다. 시험용 가짜 공유 비밀과 작은 한도로 막기 단계를 볼 때 쓴다.
+LIMIT_ENV_KEYS="MANYAK_BFF_SHARED_SECRET MANYAK_REQUEST_LIMIT_A1_MODE MANYAK_REQUEST_LIMIT_A1_MAX_REQUESTS MANYAK_REQUEST_LIMIT_A3_MODE MANYAK_REQUEST_LIMIT_A3_MAX_REQUESTS"
+APP_ENV_KEYS="PATH HOME TMPDIR LANG MANYAK_DB_URL MANYAK_DB_USERNAME MANYAK_DB_PASSWORD MANYAK_AI_BASE_URL MANYAK_CORS_ALLOWED_ORIGINS SPRING_DATA_REDIS_HOST SPRING_DATA_REDIS_PORT MANYAK_AUTH_JWT_SECRET $LIMIT_ENV_KEYS"
 load() {
   state_ok || die "실행 '$run'의 state가 없습니다. 먼저 verify.sh up $run"
   state_read
@@ -100,7 +102,9 @@ up() {
   # MANYAK_AUTH_JWT_SECRET은 OS 환경 변수라 application-local.yml의 더미 키보다 우선한다. token 명령이 같은 키로 서명한다.
   # 그 밖의 셸 환경은 env -i로 끊는다. 외부 연동 키는 yml 기본값(빈 값, off)으로 남는다. 목록은 APP_ENV_KEYS와 같다.
   # 서버는 127.0.0.1에만 묶는다. ijhttp 컨테이너는 host.docker.internal로 닿는다(OrbStack 확인).
-  env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" \
+  local limit_env=() k
+  for k in $LIMIT_ENV_KEYS; do if [[ -n "${!k:-}" ]]; then limit_env+=("$k=${!k}"); fi; done
+  env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" ${limit_env[@]+"${limit_env[@]}"} \
     MANYAK_DB_URL="jdbc:postgresql://127.0.0.1:$pg_port/manyak" MANYAK_DB_USERNAME=manyak MANYAK_DB_PASSWORD=manyak \
     MANYAK_AI_BASE_URL=http://127.0.0.1:9 MANYAK_CORS_ALLOWED_ORIGINS=http://localhost:3000 \
     SPRING_DATA_REDIS_HOST=127.0.0.1 SPRING_DATA_REDIS_PORT="$redis_port" MANYAK_AUTH_JWT_SECRET="$secret" \

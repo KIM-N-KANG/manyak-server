@@ -88,6 +88,8 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             "OptionalJwtAuthenticationFilter",
             "BearerTokenAuthenticationFilter",
             "DeletedAccountRejectionFilter",
+            // 게스트 요청 제한(KNK-2463)은 인증과 탈퇴 계정 거절 뒤에 있어야 유효한 회원 토큰 요청을 게스트로 세지 않는다.
+            "GuestRequestLimitFilter",
             // Spring Security 7.0의 리소스 서버가 기본으로 넣던 DPoP용 AuthenticationFilter는 7.1부터 dPoP { }로 켤 때만
             // 들어간다(KNK-2094). DPoP 토큰을 쓰지 않으므로 켜지 않는다.
             "RequestCacheAwareFilter",
