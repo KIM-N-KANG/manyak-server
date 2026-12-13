@@ -223,9 +223,29 @@ manyak:
       queue-capacity: ${MANYAK_CHAT_SSE_QUEUE_CAPACITY:100}
   internal:
     shared-secret: ${MANYAK_INTERNAL_SHARED_SECRET:}
+  # 게스트 요청 제한(하네스 BACKEND 1-8, 3-7). 단계는 off, observe, block 가운데 하나이고 기본은 off다.
+  # 운영 시작 단계(BACKEND 1-8의 5, 7): A1, A3, A4는 막기(block), A2는 관측(observe). 운영 값은 manyak-terraform server.env가 정본이다.
+  # A2 막기는 BFF 공유 비밀이 맞는 요청이 운영에 들어오고 주소 불명 BFF 요청이 하루 0건인 뒤에 바꾼다. 입구 E1은 웹 429 처리 배포 뒤에 붙인다.
   request-limit:
     # 게스트 허용 경로(CHAT·STORY 4-2-1)의 무효 토큰 거절(백엔드 설정 3-7). false면 무효 토큰을 익명으로 처리하는 롤백 스위치다.
     reject-invalid-token: ${MANYAK_REQUEST_LIMIT_REJECT_INVALID_TOKEN:true}
+    # 웹 BFF와 같은 공유 비밀. 비어 있으면 X-Manyak-Client-Ip를 믿지 않고 모든 요청을 연결 주소로 센다.
+    bff-shared-secret: ${MANYAK_BFF_SHARED_SECRET:}
+    # 상한 저장소(Redis) 호출 제한 시간. 넘으면 판정을 건너뛰고 요청을 처리한다.
+    store-timeout: ${MANYAK_REQUEST_LIMIT_STORE_TIMEOUT:200ms}
+    a1:
+      # 게스트 AI 경로(채팅 이어쓰기, 재생성, 입력 수정, 선택지 생성, 간편 제작 스토리라인 생성과 완성)의 합.
+      mode: ${MANYAK_REQUEST_LIMIT_A1_MODE:off}
+      max-requests: ${MANYAK_REQUEST_LIMIT_A1_MAX_REQUESTS:20}
+      window: ${MANYAK_REQUEST_LIMIT_A1_WINDOW:1m}
+      # 주소 불명 BFF 묶음의 횟수. 비우면 max-requests와 같다.
+      unknown-bff-max-requests: ${MANYAK_REQUEST_LIMIT_A1_UNKNOWN_BFF_MAX_REQUESTS:}
+    a3:
+      # 익명 피드백.
+      mode: ${MANYAK_REQUEST_LIMIT_A3_MODE:off}
+      max-requests: ${MANYAK_REQUEST_LIMIT_A3_MAX_REQUESTS:5}
+      window: ${MANYAK_REQUEST_LIMIT_A3_WINDOW:1h}
+      unknown-bff-max-requests: ${MANYAK_REQUEST_LIMIT_A3_UNKNOWN_BFF_MAX_REQUESTS:}
   legal:
     # 임시 기본값. 게스트 발췌문 배포 시 웹 콘텐츠 version과 같은 릴리스에 맞춘다.
     guest-privacy-version: ${MANYAK_LEGAL_GUEST_PRIVACY_VERSION:v1.0}

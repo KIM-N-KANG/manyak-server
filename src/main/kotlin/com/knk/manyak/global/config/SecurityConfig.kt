@@ -1,10 +1,13 @@
 package com.knk.manyak.global.config
 
 import com.knk.manyak.global.observability.RequestCorrelationFilter
+import com.knk.manyak.global.ratelimit.GuestRequestLimitFilter
+import com.knk.manyak.global.ratelimit.GuestRequestLimiter
 import com.knk.manyak.global.security.AccountAccessPort
 import com.knk.manyak.global.security.ApiAuthenticationEntryPoint
 import com.knk.manyak.global.security.InternalSecretAuthenticationFilter
 import com.knk.manyak.global.security.DeletedAccountRejectionFilter
+import com.knk.manyak.global.security.GuestAllowedRoutes
 import com.knk.manyak.global.security.OptionalJwtAuthenticationFilter
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.beans.factory.annotation.Value
@@ -21,6 +24,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+import org.springframework.security.web.util.matcher.RequestMatcher
 import org.springframework.web.cors.CorsConfiguration
 import tools.jackson.databind.ObjectMapper
 import org.springframework.web.cors.CorsConfigurationSource
@@ -37,6 +41,7 @@ class SecurityConfig {
         environment: Environment,
         accountAccess: AccountAccessPort,
         objectMapper: ObjectMapper,
+        guestRequestLimiter: GuestRequestLimiter,
         @Value("\${manyak.internal.shared-secret:}") internalSharedSecret: String,
         // 게스트 허용 경로의 무효 토큰 거절(백엔드 설정 3-7, KNK-2462). 끄면 무효 토큰을 익명으로 처리하는 롤백 스위치다.
         @Value("\${manyak.request-limit.reject-invalid-token:true}") rejectInvalidGuestAllowedToken: Boolean,
@@ -164,6 +169,12 @@ class SecurityConfig {
                 DeletedAccountRejectionFilter(accountAccess, objectMapper),
                 BearerTokenAuthenticationFilter::class.java,
             )
+            // 게스트 요청의 주소별 상한(BACKEND 1-8). 인증이 확정되고 탈퇴 계정을 거른 뒤에 둬야 유효한 회원 토큰 요청을
+            // 게스트로 세지 않는다. 컨트롤러 앞이라 초과 요청은 체험, 이프, AI 호출, 스트림에 닿지 않는다.
+            .addFilterAfter(
+                GuestRequestLimitFilter(guestRequestLimiter, objectMapper),
+                DeletedAccountRejectionFilter::class.java,
+            )
             // Bearer access 토큰(HS256 JWT) 검증은 리소스 서버가 JwtDecoder 빈(AuthConfig)으로 수행한다.
             // 토큰 없음·만료·위조는 공통 JSON과 고정 문구로 401 응답한다.
             // 공개 인증 경로(BEARER_SKIP_MATCHERS)에서는 토큰을 resolve하지 않아(아래 resolver) 자동 첨부된 만료/위조 access 헤더로 막히지 않는다.
@@ -245,14 +256,8 @@ class SecurityConfig {
         // 게스트 허용 경로(CHAT 4-2-1, STORY 4-2-1). AI를 부르는 게스트 경로이고 authorizeHttpRequests의 permitAll 매처와
         // 동일한 method·path로 맞춘다. 토큰이 없으면 게스트, 유효한 앱 토큰이면 회원, 그 밖의 토큰은 401이다.
         // 공개 입구는 Authorization 헤더 유무로 게스트를 가르므로 무효 토큰을 익명으로 내리면 가짜 헤더로 입구 상한을 피한다(BE-062).
-        val GUEST_ALLOWED_MATCHERS = arrayOf(
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/regenerate/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/edit/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/{turnId:\\d+}/choices"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple/storylines"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple"),
-        )
+        // 목록은 GuestAllowedRoutes 한 곳에 두고 게스트 요청 제한 A1과 함께 쓴다(KNK-2463).
+        val GUEST_ALLOWED_MATCHERS: Array<RequestMatcher> = GuestAllowedRoutes.ALL.map { it.matcher() }.toTypedArray()
 
         // optional 인증 도메인 경로. authorizeHttpRequests의 permitAll 매처와 동일한 method·path로 맞춘다.
         // 이 경로들은 (1) RS 필터의 토큰 resolve를 건너뛰어 만료/위조 헤더로 401이 나지 않게 하고(아래 resolver),

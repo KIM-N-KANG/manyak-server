@@ -1,0 +1,85 @@
+package com.knk.manyak.global.ratelimit
+
+import io.lettuce.core.ClientOptions
+import io.lettuce.core.SocketOptions
+import org.springframework.beans.factory.DisposableBean
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.data.redis.core.script.DefaultRedisScript
+import java.time.Duration
+
+/** 고정 창 한 번의 결과. [count]는 이번 요청을 더한 창 안의 횟수, [remainingMillis]는 창이 끝날 때까지 남은 시간이다. */
+data class RequestLimitHit(val count: Long, val remainingMillis: Long)
+
+/** 상한 저장소. 서버 여러 대가 같은 값을 보도록 프로세스 밖에 둔다. */
+interface RequestLimitStore {
+    /** [key]의 창 안 횟수를 1 늘린다. 창은 키의 첫 요청에서 [window] 길이로 열린다. 실패하면 예외를 던진다. */
+    fun hit(key: String, window: Duration): RequestLimitHit
+}
+
+/**
+ * Redis 고정 창 카운터. 증가와 만료를 Lua 스크립트 하나로 원자 실행한다.
+ *
+ * 앱의 공용 Redis 연결과 같은 서버를 쓰되 연결을 따로 둔다. 공용 연결의 명령 제한 시간(운영 2초)을 그대로 쓰면 Redis가
+ * 느릴 때 게스트 요청마다 그만큼 기다리므로, 연결과 명령 제한 시간을 [timeout]으로 짧게 둔다. 이 연결은 빈으로
+ * 등록하지 않는다(RedisConnectionFactory 빈이 둘이 되면 Spring Boot 자동 설정이 꺼진다).
+ */
+class RedisRequestLimitStore(
+    server: RedisStandaloneConfiguration,
+    useSsl: Boolean,
+    timeout: Duration,
+) : RequestLimitStore, DisposableBean {
+
+    private val connectionFactory = LettuceConnectionFactory(
+        server,
+        LettuceClientConfiguration.builder()
+            .commandTimeout(timeout)
+            .shutdownTimeout(Duration.ZERO)
+            .clientOptions(
+                ClientOptions.builder()
+                    .socketOptions(SocketOptions.builder().connectTimeout(timeout).build())
+                    // 연결이 끊긴 동안에는 명령을 쌓아 두지 않고 바로 실패시켜 요청이 제한 시간만큼 기다리지 않게 한다.
+                    .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                    .build(),
+            )
+            .apply { if (useSsl) useSsl() }
+            .build(),
+    ).apply {
+        afterPropertiesSet()
+        start()
+    }
+
+    private val template = StringRedisTemplate(connectionFactory)
+
+    override fun hit(key: String, window: Duration): RequestLimitHit {
+        val result = template.execute(HIT_SCRIPT, listOf(key), window.toMillis().toString())
+            ?: error("요청 제한 스크립트가 결과를 돌려주지 않았다")
+        return RequestLimitHit(count = (result[0] as Number).toLong(), remainingMillis = (result[1] as Number).toLong())
+    }
+
+    override fun destroy() {
+        connectionFactory.destroy()
+    }
+
+    private companion object {
+        // 창 안 횟수를 늘리고 남은 시간(ms)을 함께 돌려준다. 만료가 없는 키(첫 요청, 또는 만료 설정 전에 끊긴 경우)는
+        // 이번에 창을 연다. 창이 끝나면 키가 사라져 다음 요청이 새 창을 연다.
+        @Suppress("UNCHECKED_CAST")
+        val HIT_SCRIPT: DefaultRedisScript<List<Any>> = DefaultRedisScript<List<Any>>().apply {
+            setResultType(List::class.java as Class<List<Any>>)
+            setScriptText(
+                """
+                local count = redis.call('INCR', KEYS[1])
+                local ttl = redis.call('PTTL', KEYS[1])
+                if ttl < 0 then
+                  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                  ttl = tonumber(ARGV[1])
+                end
+                return {count, ttl}
+                """.trimIndent(),
+            )
+        }
+    }
+}
