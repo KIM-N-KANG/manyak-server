@@ -18,7 +18,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 class GuestRequestLimitConfig {
 
     @Bean
-    fun guestRequestPolicy(): GuestRequestPolicy = MemberTokenAbsentGuestPolicy()
+    fun guestRequestPolicy(): GuestRequestPolicy = AppRequesterGuestPolicy()
 
     @Bean(destroyMethod = "destroy")
     fun redisRequestLimitStore(

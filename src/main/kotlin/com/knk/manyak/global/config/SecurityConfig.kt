@@ -7,6 +7,7 @@ import com.knk.manyak.global.security.AccountAccessPort
 import com.knk.manyak.global.security.ApiAuthenticationEntryPoint
 import com.knk.manyak.global.security.InternalSecretAuthenticationFilter
 import com.knk.manyak.global.security.DeletedAccountRejectionFilter
+import com.knk.manyak.global.security.GuestAllowedRoutes
 import com.knk.manyak.global.security.OptionalJwtAuthenticationFilter
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.beans.factory.annotation.Value
@@ -23,6 +24,7 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+import org.springframework.security.web.util.matcher.RequestMatcher
 import org.springframework.web.cors.CorsConfiguration
 import tools.jackson.databind.ObjectMapper
 import org.springframework.web.cors.CorsConfigurationSource
@@ -254,14 +256,8 @@ class SecurityConfig {
         // 게스트 허용 경로(CHAT 4-2-1, STORY 4-2-1). AI를 부르는 게스트 경로이고 authorizeHttpRequests의 permitAll 매처와
         // 동일한 method·path로 맞춘다. 토큰이 없으면 게스트, 유효한 앱 토큰이면 회원, 그 밖의 토큰은 401이다.
         // 공개 입구는 Authorization 헤더 유무로 게스트를 가르므로 무효 토큰을 익명으로 내리면 가짜 헤더로 입구 상한을 피한다(BE-062).
-        val GUEST_ALLOWED_MATCHERS = arrayOf(
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/regenerate/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/edit/stream"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/chats/{chatId}/turns/{turnId:\\d+}/choices"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple/storylines"),
-            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/stories/simple"),
-        )
+        // 목록은 GuestAllowedRoutes 한 곳에 두고 게스트 요청 제한 A1과 함께 쓴다(KNK-2463).
+        val GUEST_ALLOWED_MATCHERS: Array<RequestMatcher> = GuestAllowedRoutes.ALL.map { it.matcher() }.toTypedArray()
 
         // optional 인증 도메인 경로. authorizeHttpRequests의 permitAll 매처와 동일한 method·path로 맞춘다.
         // 이 경로들은 (1) RS 필터의 토큰 resolve를 건너뛰어 만료/위조 헤더로 401이 나지 않게 하고(아래 resolver),

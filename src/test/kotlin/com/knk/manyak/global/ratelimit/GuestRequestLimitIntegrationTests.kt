@@ -110,6 +110,24 @@ class GuestRequestLimitIntegrationTests : IntegrationTest() {
     }
 
     @Test
+    fun `게스트 허용 경로의 무효 토큰은 상한보다 먼저 401로 끝나고 세지 않는다`() {
+        properties.a1.mode = RequestLimitMode.BLOCK
+        val chatId = UUID.randomUUID()
+
+        repeat(25) { assertThat(choices(chatId, token = "not-a-jwt")).isEqualTo(401) }
+        assertThat(limitCounters()).isEmpty()
+
+        repeat(20) { choices(chatId) }
+        assertThat(choices(chatId)).isEqualTo(429)
+        val countersBefore = limitCounters()
+
+        // 같은 주소의 게스트가 한도에 걸린 뒤에도 무효 토큰은 429가 아니라 인증 판정의 401이다(BACKEND 1-8 서버 판정 순서).
+        assertThat(choices(chatId, token = "not-a-jwt")).isEqualTo(401)
+        assertThat(storylines(device = "forged-${UUID.randomUUID()}", token = "not-a-jwt").status).isEqualTo(401)
+        assertThat(limitCounters()).isEqualTo(countersBefore)
+    }
+
+    @Test
     fun `관측 단계의 21번째 요청은 정상 처리하고 주소 해시만 담긴 경고와 지표를 남긴다`() {
         properties.a1.mode = RequestLimitMode.OBSERVE
         val observedBefore = decisions("A1", "observe", "observed")
