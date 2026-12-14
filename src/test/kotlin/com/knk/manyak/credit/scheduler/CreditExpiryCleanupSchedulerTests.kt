@@ -70,8 +70,11 @@ class CreditExpiryCleanupSchedulerTests {
         val batches = 6
         val missedScanDelay = runDurationMs + fixedDelayMs
         val completionMs = missedScanDelay + batches * runDurationMs + (batches - 1) * fixedDelayMs
+        val minimumRowsPerMinute = 1_000L * 60_000 / (runDurationMs + fixedDelayMs)
 
         assertThat(completionMs).isEqualTo(40_300L)
         assertThat(completionMs).isLessThan(60_000L)
+        assertThat(minimumRowsPerMinute).isEqualTo(10_169L)
+        assertThat(minimumRowsPerMinute).isGreaterThan(6_000L)
     }
 }
