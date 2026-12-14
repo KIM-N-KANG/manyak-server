@@ -29,6 +29,7 @@
 | credit_lots_pkey | CREATE UNIQUE INDEX credit_lots_pkey ON public.credit_lots USING btree (id) |
 | idx_credit_lots_user_active | CREATE INDEX idx_credit_lots_user_active ON public.credit_lots USING btree (user_id, expires_at) WHERE (remaining > 0) |
 | idx_credit_lots_transaction | CREATE INDEX idx_credit_lots_transaction ON public.credit_lots USING btree (transaction_id) |
+| idx_credit_lots_expiry_due | CREATE INDEX idx_credit_lots_expiry_due ON public.credit_lots USING btree (expires_at, user_id) WHERE ((remaining > 0) AND (expires_at IS NOT NULL)) |
 
 ## Relations
 

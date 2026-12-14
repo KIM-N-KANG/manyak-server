@@ -17,8 +17,12 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.data.domain.PageRequest
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * 보상 크레딧 30일 만료·FIFO 차감 검증(스펙 §4-3-7, B12).
@@ -108,6 +112,70 @@ class CreditLotExpiryFifoIntegrationTest : IntegrationTest() {
         assertThat(expireRow.refType).isEqualTo("CREDIT_LOT")
         assertThat(expireRow.refId).isEqualTo(expired.id)
         assertThat(walletRepository.findByUserId(userId)!!.balance).isEqualTo(20)
+    }
+
+    @Test
+    fun `만료 정리는 만료 로트만 원장과 지갑 캐시에 반영하고 반복 실행해도 중복 회수하지 않는다`() {
+        seedWallet(90)
+        val expired = seedLot(remaining = 50, expiresAt = Instant.now().minusSeconds(1))
+        val active = seedLot(remaining = 40, expiresAt = Instant.now().plus(Duration.ofDays(1)))
+
+        // 조회는 만료 전부터 잔액을 제외하고, 별도 정리 작업이 원장과 캐시를 맞춘다.
+        assertThat(service.balanceOf(userId)).isEqualTo(40)
+        assertThat(lotRepository.findExpiredUserIds(Instant.now(), PageRequest.of(0, 1))).containsExactly(userId)
+
+        assertThat(service.expireDueLots(userId)).isEqualTo(CreditExpiryResult(lotsExpired = 1, amountExpired = 50))
+        assertThat(service.expireDueLots(userId)).isEqualTo(CreditExpiryResult(lotsExpired = 0, amountExpired = 0))
+
+        assertThat(lotRepository.findById(expired.id).get().remaining).isZero()
+        assertThat(lotRepository.findById(active.id).get().remaining).isEqualTo(40)
+        val expireRow = transactionRepository.findAll().single { it.reason == CreditReason.EXPIRE }
+        assertThat(expireRow.amount).isEqualTo(-50)
+        assertThat(expireRow.refId).isEqualTo(expired.id)
+        assertThat(walletRepository.findByUserId(userId)!!.balance).isEqualTo(40)
+    }
+
+    @Test
+    fun `두 만료 정리 실행이 같은 지갑을 처리해도 한 번만 회수한다`() {
+        seedWallet(50)
+        val expired = seedLot(remaining = 50, expiresAt = Instant.now().minusSeconds(1))
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val results = (1..2).map {
+                executor.submit<CreditExpiryResult> {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    service.expireDueLots(userId)
+                }
+            }
+            start.countDown()
+            val reconciliations = results.map { it.get(10, TimeUnit.SECONDS) }
+
+            assertThat(reconciliations.sumOf { it.lotsExpired }).isEqualTo(1)
+            assertThat(reconciliations.sumOf { it.amountExpired }).isEqualTo(50)
+            assertThat(transactionRepository.findAll().single { it.reason == CreditReason.EXPIRE }.refId).isEqualTo(expired.id)
+            assertThat(lotRepository.findById(expired.id).get().remaining).isEqualTo(0)
+            assertThat(walletRepository.findByUserId(userId)!!.balance).isEqualTo(0)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `만료 정리는 회원별 트랜잭션에서도 배치 크기만큼만 로트를 처리한다`() {
+        seedWallet(60)
+        val first = seedLot(remaining = 20, expiresAt = Instant.now().minusSeconds(2))
+        val second = seedLot(remaining = 40, expiresAt = Instant.now().minusSeconds(1))
+
+        assertThat(service.expireDueLots(userId, batchSize = 1))
+            .isEqualTo(CreditExpiryResult(lotsExpired = 1, amountExpired = 20))
+        assertThat(lotRepository.findById(second.id).get().remaining).isEqualTo(40)
+        assertThat(service.expireDueLots(userId, batchSize = 1))
+            .isEqualTo(CreditExpiryResult(lotsExpired = 1, amountExpired = 40))
+
+        assertThat(lotRepository.findById(first.id).get().remaining).isEqualTo(0)
+        assertThat(lotRepository.findById(second.id).get().remaining).isEqualTo(0)
+        assertThat(walletRepository.findByUserId(userId)!!.balance).isEqualTo(0)
     }
 
     @Test
