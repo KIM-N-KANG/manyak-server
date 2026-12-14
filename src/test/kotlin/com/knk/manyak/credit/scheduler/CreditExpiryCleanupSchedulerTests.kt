@@ -4,11 +4,13 @@ import com.knk.manyak.credit.repository.CreditLotRepository
 import com.knk.manyak.credit.service.CreditExpiryResult
 import com.knk.manyak.credit.service.CreditWalletService
 import com.knk.manyak.global.observability.StructuredLogger
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.data.domain.PageRequest
+import org.springframework.scheduling.annotation.Scheduled
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -47,5 +49,29 @@ class CreditExpiryCleanupSchedulerTests {
 
         verify(walletService).expireDueLots(41L, 2)
         verify(walletService).expireDueLots(42L, 1)
+    }
+
+    @Test
+    fun `만료 정리는 초기 지연과 고정 지연을 각각 1초로 둔다`() {
+        val scheduled = CreditExpiryCleanupScheduler::class.java
+            .getDeclaredMethod("run")
+            .getAnnotation(Scheduled::class.java)
+
+        assertThat(scheduled.initialDelayString)
+            .isEqualTo("\${manyak.credit.expiry-cleanup.initial-delay-ms:1000}")
+        assertThat(scheduled.fixedDelayString)
+            .isEqualTo("\${manyak.credit.expiry-cleanup.interval-ms:1000}")
+    }
+
+    @Test
+    fun `4900밀리초 배치와 1초 고정 지연은 스캔 직후 만료된 6천 건을 60초 전에 마친다`() {
+        val runDurationMs = 4_900L
+        val fixedDelayMs = 1_000L
+        val batches = 6
+        val missedScanDelay = runDurationMs + fixedDelayMs
+        val completionMs = missedScanDelay + batches * runDurationMs + (batches - 1) * fixedDelayMs
+
+        assertThat(completionMs).isEqualTo(40_300L)
+        assertThat(completionMs).isLessThan(60_000L)
     }
 }

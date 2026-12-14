@@ -488,8 +488,8 @@ manyak:
     expiry-cleanup:
       # 만료 원장, 로트 잔여와 지갑 캐시를 expires_at 이후 빠르게 대사한다. 매 회차 최대 1000개 만료 로트를 처리한다.
       enabled: ${MANYAK_CREDIT_EXPIRY_CLEANUP_ENABLED:true}
-      interval-ms: ${MANYAK_CREDIT_EXPIRY_CLEANUP_INTERVAL_MS:5000}
-      initial-delay-ms: ${MANYAK_CREDIT_EXPIRY_CLEANUP_INITIAL_DELAY_MS:5000}
+      interval-ms: ${MANYAK_CREDIT_EXPIRY_CLEANUP_INTERVAL_MS:1000}
+      initial-delay-ms: ${MANYAK_CREDIT_EXPIRY_CLEANUP_INITIAL_DELAY_MS:1000}
       batch-size: ${MANYAK_CREDIT_EXPIRY_CLEANUP_BATCH_SIZE:1000}
   guest-trial:
     # 게스트 체험 스위치. false면 게스트 체험 예약 네 가지를 카운터를 건드리지 않고 402(GUEST_TRIAL_LIMIT_EXCEEDED)로 거절하고,

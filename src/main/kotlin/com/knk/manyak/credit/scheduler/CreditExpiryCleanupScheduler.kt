@@ -30,8 +30,8 @@ class CreditExpiryCleanupScheduler(
 
     @Scheduled(
         scheduler = "creditExpiryTaskScheduler",
-        fixedDelayString = "\${manyak.credit.expiry-cleanup.interval-ms:5000}",
-        initialDelayString = "\${manyak.credit.expiry-cleanup.initial-delay-ms:5000}",
+        fixedDelayString = "\${manyak.credit.expiry-cleanup.interval-ms:1000}",
+        initialDelayString = "\${manyak.credit.expiry-cleanup.initial-delay-ms:1000}",
     )
     fun run() {
         val startedAt = System.nanoTime()
