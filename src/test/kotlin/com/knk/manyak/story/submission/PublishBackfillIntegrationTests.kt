@@ -85,7 +85,9 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
     }
     private fun reload(story: Story) = stories.findById(story.id).orElseThrow()
     private fun backfillRows() = rows.findAll().filter { it.backfill }
-    private fun rowOf(story: Story) = rows.findFirstByStoryIdAndKind(story.id, SubmissionKind.PUBLISH)!!
+    /** 스토리의 가장 최근 공개 검수 행(상태 무관). 승인된 행은 감사용으로 남아 여럿일 수 있다(#641). */
+    private fun publishRowOf(story: Story) = rows.findAll().filter { it.storyId == story.id && it.kind == SubmissionKind.PUBLISH }.maxByOrNull { it.id }
+    private fun rowOf(story: Story) = publishRowOf(story)!!
     private fun messages(event: String) = logs.list.map { it.formattedMessage }.filter { it.startsWith(event) }
     /** [row]만 선점되도록 다른 대기 행의 임대를 잡아 둔 채 선점한다. */
     private fun claim(row: StorySubmission, at: Instant = Instant.now()): SubmissionRequested {
@@ -187,7 +189,7 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         assertThat(job.run(now).state).isEqualTo(PublishBackfillState.PAUSED)
         // DB 상태로 판정하므로 재기동한 인스턴스도 멈춘다.
         assertThat(job().run(now).state).isEqualTo(PublishBackfillState.PAUSED)
-        assertThat(rows.findFirstByStoryIdAndKind(target.id, SubmissionKind.PUBLISH)).isNull()
+        assertThat(publishRowOf(target)).isNull()
         assertThat(messages("story_publish_backfill_paused").distinct()).containsExactly(
             "story_publish_backfill_paused reason=CONSECUTIVE_FAILURES held_streak=5")
         assertThat(slackPosts.first()).startsWith("*일괄 검수 정지 연속 보류 5건*")
@@ -236,7 +238,7 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
 
         PublishReviewGate.enforced = false
         assertThat(job.run(now).state).isEqualTo(PublishBackfillState.DISABLED)
-        assertThat(rows.findFirstByStoryIdAndKind(third.id, SubmissionKind.PUBLISH)).isNull()
+        assertThat(publishRowOf(third)).isNull()
 
         // 이미 넣은 행은 설정과 무관하게 실행되고 반려면 비공개가 된다.
         run(rowOf(first), ModerationResult("REJECTED", listOf(ModerationIssue("title", "TEXT", "EXTREME_GORE", "잔혹")), null))
@@ -396,7 +398,7 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         assertThat(run.inserted).isEqualTo(2)
         assertThat(run.failed).isEqualTo(1)
         assertThat(backfillRows().map { it.storyId }).containsExactlyInAnyOrder(first.id, third.id)
-        assertThat(rows.findFirstByStoryIdAndKind(broken.id, SubmissionKind.PUBLISH)).isNull()
+        assertThat(publishRowOf(broken)).isNull()
         assertThat(reload(broken).isPubliclyListed()).isTrue()
         val warning = logs.list.single { it.formattedMessage.startsWith("story_publish_backfill_enqueue_failed") }
         assertThat(warning.formattedMessage).isEqualTo(
