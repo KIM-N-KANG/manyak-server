@@ -124,7 +124,7 @@ class SubmissionImageFreezeIntegrationTests : MockedBoundaryIntegrationTest() {
         runner.run(SubmissionRequested(row.id, row.attempt))
         assertEquals(2, objects.copies.size)
         assertEquals(firstCopies, rows.findById(row.id).orElseThrow().imageCopies)
-        service.resubmit(row.publicId.toString(), mapper.readValue(row.payload, CreateGeneralStoryRequest::class.java).copy(title = "다시 제출"), row.userId)
+        service.resubmit(row.publicId.toString(), mapper.readValue(row.payload, CreateGeneralStoryRequest::class.java).copy(title = "다시 제출"), row.memberId)
         assertTrue(rows.findById(row.id).orElseThrow().imageCopies.isEmpty())
         Mockito.doReturn(ModerationResult("APPROVED", emptyList(), null)).`when`(ai)
             .moderate(Mockito.any(tools.jackson.databind.JsonNode::class.java) ?: mapper.createObjectNode())
@@ -139,12 +139,12 @@ class SubmissionImageFreezeIntegrationTests : MockedBoundaryIntegrationTest() {
         runner.run(SubmissionRequested(row.id, row.attempt))
         val story = stories.findAll().single()
         val image = images.findAll().single()
-        val form = service.editForm(story.publicId.toString(), row.userId)
+        val form = service.editForm(story.publicId.toString(), row.memberId)
         val characterId = form["characters"][0]["id"].asText()
         val newKey = "characters/uploaded/${story.publicId}/new.webp"
         objects.bytes[newKey] = "새 이미지"
         service.update(story.publicId.toString(), mapper.readValue("""{"characters":[{"id":"$characterId","name":"세린","images":[{"id":"${image.publicId}"},{"objectKey":"$newKey","imageName":"세린_새"}]}]}""",
-            com.knk.manyak.story.dto.UpdateStoryRequest::class.java), row.userId)
+            com.knk.manyak.story.dto.UpdateStoryRequest::class.java), row.memberId)
         val update = rows.findAll().first { it.kind == SubmissionKind.UPDATE }
         var sent: tools.jackson.databind.JsonNode? = null
         Mockito.doAnswer { call -> sent = call.getArgument(0); ModerationResult("APPROVED", emptyList(), null) }.`when`(ai)
@@ -178,14 +178,14 @@ class SubmissionImageFreezeIntegrationTests : MockedBoundaryIntegrationTest() {
         assertEquals(SubmissionStatus.FAILED, saved.status)
         assertEquals("IMAGE_INVALID", saved.errorCode)
         assertEquals(1, saved.issues.size)
-        val body = mapper.valueToTree<tools.jackson.databind.JsonNode>(service.get(row.publicId.toString(), row.userId))
+        val body = mapper.valueToTree<tools.jackson.databind.JsonNode>(service.get(row.publicId.toString(), row.memberId))
         assertEquals(mapper.readTree("""[{"path":"thumbnailUrl","errorCode":"IMAGE_INVALID"},{"path":"characters[0].images[0].imageUrl","errorCode":"IMAGE_UNREADABLE"}]"""), body.path("imageErrors"))
         assertEquals("IMAGE_INVALID", body["imageErrors"][0]["errorCode"].asText())
         assertFalse(body["imageErrors"][0].has("error_code"))
         assertTrue(body["payload"]["thumbnailUrl"].asText().contains("/drafts/"))
         assertEquals(0, stories.count())
-        service.resubmit(row.publicId.toString(), mapper.readValue(row.payload, CreateGeneralStoryRequest::class.java), row.userId)
-        val retry = mapper.valueToTree<tools.jackson.databind.JsonNode>(service.get(row.publicId.toString(), row.userId))
+        service.resubmit(row.publicId.toString(), mapper.readValue(row.payload, CreateGeneralStoryRequest::class.java), row.memberId)
+        val retry = mapper.valueToTree<tools.jackson.databind.JsonNode>(service.get(row.publicId.toString(), row.memberId))
         assertTrue(retry.path("imageErrors").isArray)
         assertEquals(0, retry["imageErrors"].size())
         assertEquals(0, retry["issues"].size())

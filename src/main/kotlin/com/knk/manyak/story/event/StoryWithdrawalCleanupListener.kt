@@ -28,6 +28,8 @@ class StoryWithdrawalCleanupListener(
     @Transactional(propagation = Propagation.MANDATORY)
     fun onUserWithdrawn(event: UserWithdrawnEvent) {
         submissions.deleteForUser(event.userId)
+        // 공개 검수 행은 지우지 않고 회원만 비운다. 탈퇴 회원의 스토리는 공개 범위가 남아 검수를 이어간다(MODERATION 4-1-14).
+        submissions.detachPublishReviewsOf(event.userId)
         drafts.deleteForUser(event.userId)
         blocks.deleteAllOf(event.userId)
     }

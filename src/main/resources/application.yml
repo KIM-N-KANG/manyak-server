@@ -346,6 +346,11 @@ manyak:
       reclaim-after: ${MANYAK_AI_MODERATION_RECLAIM_AFTER:300s}
       poll-interval: ${MANYAK_AI_MODERATION_POLL_INTERVAL:1000}
       poll-enabled: ${MANYAK_AI_MODERATION_POLL_ENABLED:true}
+  moderation:
+    publish-review:
+      # 간편 제작 공개 검수(MODERATION 4-1-14, 6-1). 끄면 새 공개 검수 접수를 멈추고 공개 판정이 공개 검수 표시를 무시한다.
+      # 공개 검수 동작 오류의 1순위 복구 수단이다. 끌 때만 운영 services/server.env에 false를 넣는다.
+      enabled: ${MANYAK_MODERATION_PUBLISH_REVIEW_ENABLED:true}
   asset:
     # 프로필 프리셋 이미지(static/profile-presets/{명사}.png) 서빙 base URL(스펙 §4-5 B7).
     # profile_image_url = base-url + "/profile-presets/{명사}.png". 후속 S3/CDN 전환은 이 값 치환만으로 된다.

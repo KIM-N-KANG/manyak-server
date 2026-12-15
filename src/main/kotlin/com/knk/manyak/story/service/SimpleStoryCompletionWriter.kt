@@ -71,6 +71,7 @@ class SimpleStoryCompletionWriter(
     // 검색 색인 요청(StoryIndexRequestedEvent)은 저장 트랜잭션 안에서 발행한다. 리스너는 커밋 뒤에만 돈다.
     private val eventPublisher: ApplicationEventPublisher,
     private val aiCallRecorder: AiCallRecorder,
+    private val publishReviews: com.knk.manyak.story.submission.PublishReviewService,
     transactionManager: PlatformTransactionManager,
 ) {
     private val transactionTemplate = TransactionTemplate(transactionManager)
@@ -121,6 +122,8 @@ class SimpleStoryCompletionWriter(
                     thumbnailImageUrl = uploadedThumbnail?.url,
                     // 선택한 공개 범위를 그대로 저장한다. 생략한 요청은 DTO 기본값 PUBLIC이다.
                     visibility = visibility,
+                    // 공개 완성은 PENDING, 비공개 완성은 REQUIRED로 저장해 공개 노출을 검수 뒤로 미룬다(MODERATION 4-1-14).
+                    publishReviewStatus = publishReviews.initialStatus(visibility),
                 ),
             )
             storySettingRepository.save(
@@ -212,6 +215,8 @@ class SimpleStoryCompletionWriter(
 
             // PUBLIC으로 완성하면 게스트도 저장 트랜잭션에서 마지막 공개 스냅샷을 만든다.
             // 검색 문서의 목록 노출 여부는 회원 소유 여부까지 확인한다.
+            // 공개 검수 접수는 같은 저장 트랜잭션이다. 표시가 있으면 아래 스냅샷 갱신은 하지 않고 색인 문서는 visible=false다.
+            publishReviews.acceptCompleted(story)
             storyPublicSnapshotService.refresh(story)
             eventPublisher.publishEvent(StoryIndexRequestedEvent(story.id))
 

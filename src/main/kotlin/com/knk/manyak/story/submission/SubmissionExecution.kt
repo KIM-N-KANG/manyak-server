@@ -86,12 +86,13 @@ class SubmissionTransactions(
     private val images: SubmissionImages,
     private val retries: SubmissionRetryPolicy,
     private val takedowns: com.knk.manyak.story.service.StoryTakedownStateService,
+    private val publishReviews: PublishReviewService,
 ) {
     @Transactional
     fun start(id: Long, attempt: Int): SubmissionWork? {
         val row = pending(id, attempt) ?: return null
         return SubmissionWork(mapper.readTree(row.inputForm), row.imageCopies, row.publicId,
-            if (row.kind == SubmissionKind.UPDATE) stories.findById(requireNotNull(row.storyId)).orElseThrow().publicId else null)
+            if (row.kind != SubmissionKind.CREATE) stories.findById(requireNotNull(row.storyId)).orElseThrow().publicId else null)
     }
 
     @Transactional
@@ -113,10 +114,12 @@ class SubmissionTransactions(
             decide(row, SubmissionStatus.FAILED, result.issues, result.errorCode, result.imageErrors.map { SubmissionImageError(it.path, it.errorCode) })
         } else if (result.decision == "REJECTED") {
             decide(row, SubmissionStatus.REJECTED, result.issues, null)
+        } else if (row.kind == SubmissionKind.PUBLISH) {
+            decide(row, SubmissionStatus.APPROVED, emptyList(), null)
         } else {
             val approvedUrls = images.approvedUrls(SubmissionWork(mapper.readTree(row.inputForm), row.imageCopies, row.publicId))
             if (row.kind == SubmissionKind.CREATE) {
-                val created = creation.createGeneralStory(mapper.readValue(row.payload, CreateGeneralStoryRequest::class.java), row.userId, approvedUrls)
+                val created = creation.createGeneralStory(mapper.readValue(row.payload, CreateGeneralStoryRequest::class.java), row.memberId, approvedUrls)
                 row.storyId = stories.findByPublicIdAndDeletedAtIsNull(java.util.UUID.fromString(created.id))!!.id
             } else {
                 val story = stories.findById(requireNotNull(row.storyId)).orElseThrow()
@@ -128,7 +131,9 @@ class SubmissionTransactions(
                     character.copy(images = character.images?.filter { it.id == null || it.id in kept })
                 })
                 val cleared = takedowns.clear(story)
-                edit.updateStory(story.publicId.toString(), row.userId, effective, approvedUrls)
+                // 공개 검수 표시가 있는 스토리의 수정 승인은 표시를 지운다. 공개 범위는 요청 원본을 따른다(MODERATION 4-1-9).
+                story.publishReviewStatus = null
+                edit.updateStory(story.publicId.toString(), row.memberId, effective, approvedUrls)
                 if (cleared) events.publishEvent(StoryTakedownCleared(story.publicId, row.publicId, story.visibility))
             }
             entityManager.flush()
@@ -147,10 +152,14 @@ class SubmissionTransactions(
         val candidate = submissions.findById(id).orElse(null) ?: return null
         val userId = candidate.userId
         val storyId = candidate.storyId
+        val publish = candidate.kind == SubmissionKind.PUBLISH
         entityManager.detach(candidate)
         // 회원 탈퇴와 직렬화한 뒤 스토리 → 제출본 → 인물 순으로 잠근다.
-        val user = locks.lock(userId) ?: return null
-        if (user.status == UserStatus.DELETED) return null
+        // 공개 검수는 소유 회원을 잠그지 않고 계정 상태로 거르지 않는다. 스토리가 삭제됐을 때만 반영하지 않는다(MODERATION 4-1-14).
+        if (!publish) {
+            val user = locks.lock(requireNotNull(userId)) ?: return null
+            if (user.status == UserStatus.DELETED) return null
+        }
         if (storyId != null) {
             val story = stories.findById(storyId).orElse(null) ?: return null
             entityManager.detach(story)
@@ -185,7 +194,13 @@ class SubmissionTransactions(
         row.errorCode = code
         row.decidedAt = Instant.now()
         row.updatedAt = row.decidedAt!!
-        val event = StoryModerationCompleted(row.userId, row.publicId.toString(), row.storyId?.let { stories.findById(it).orElseThrow().publicId.toString() }, status, row.attempt, mapper.readTree(row.inputForm).path("title").asText())
+        val story = row.storyId?.let { stories.findById(it).orElseThrow() }
+        if (row.kind == SubmissionKind.PUBLISH) {
+            publishReviews.decided(row, requireNotNull(story), status)?.let(events::publishEvent)
+            return
+        }
+        if (story != null && status != SubmissionStatus.APPROVED) publishReviews.updateDeclined(story)
+        val event = StoryModerationCompleted(row.memberId, row.publicId.toString(), story?.publicId?.toString(), status, row.attempt, mapper.readTree(row.inputForm).path("title").asText())
         events.publishEvent(event)
     }
 }
