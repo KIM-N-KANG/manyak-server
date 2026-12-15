@@ -37,10 +37,17 @@ class SlackSubmissionHeldNotifier(
 
     internal fun text(event: SubmissionHeld): String = SlackText.message(
         SlackText.title(
-            "⏸️ 검수 보류 ${if (event.kind == SubmissionKind.CREATE) "생성" else "수정"} ${SlackText.escape(event.reason)}", slack.mention,
+            "⏸️ 검수 보류 ${label(event.kind)} ${SlackText.escape(event.reason)}", slack.mention,
         ),
         SlackText.meta(
             null, event.request, first = "시도 ${event.attempts}회", link = slack.adminLink("/moderation/submissions/${event.submissionId}"),
         ),
     )
+
+    /** 제목의 `{제출 종류}`(MODERATION 5-4-7). PUBLISH는 계약 4-2의 간편 제작 공개 검수다. */
+    private fun label(kind: SubmissionKind) = when (kind) {
+        SubmissionKind.CREATE -> "생성"
+        SubmissionKind.UPDATE -> "수정"
+        SubmissionKind.PUBLISH -> "공개 검수"
+    }
 }
