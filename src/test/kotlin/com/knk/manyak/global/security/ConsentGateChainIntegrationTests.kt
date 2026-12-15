@@ -86,6 +86,15 @@ class ConsentGateChainIntegrationTests : ConsentGateIntegrationTest() {
         assertThat(exchange(HttpMethod.GET, "/api/v1/stories", token).status.value()).isEqualTo(200)
     }
 
+    @Test
+    fun `홈은 차단 적용을 위해 토큰을 읽어도 미동의와 탈퇴 회원의 토큰을 거절하지 않는다`() {
+        // STORY 4-1-1(KNK-2477): 인증이 필요 없는 홈은 유효한 회원 토큰이면 차단만 적용하고 인증 실패나 동의 거절로 바꾸지 않는다.
+        val deleted = tokens.issueAccessToken(users.save(User(nickname = "탈퇴", status = UserStatus.DELETED)).publicId)
+        for (token in listOf(unconsentedToken(), deleted)) {
+            assertThat(exchange(HttpMethod.GET, "/api/v1/stories/home", token).status.value()).isEqualTo(200)
+        }
+    }
+
     private fun assertErrorBody(result: EntityExchangeResult<String>, status: Int, code: String, message: String, path: String) {
         assertThat(result.status.value()).describedAs(path).isEqualTo(status)
         val body = mapper.readTree(result.responseBody)

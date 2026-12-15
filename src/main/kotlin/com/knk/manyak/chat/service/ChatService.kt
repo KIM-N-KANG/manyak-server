@@ -45,6 +45,7 @@ import com.knk.manyak.global.observability.analytics.ServerAnalytics
 import com.knk.manyak.auth.security.SuspensionGuard
 import com.knk.manyak.global.security.isOwnerAccessAllowed
 import com.knk.manyak.story.service.StartSettingView
+import com.knk.manyak.story.block.AuthorBlockQuery
 import com.knk.manyak.story.service.StoryPlayReader
 import com.knk.manyak.story.service.StoryView
 import io.micrometer.core.instrument.Counter
@@ -105,6 +106,7 @@ class ChatService(
     private val meterRegistry: MeterRegistry,
     private val observationRegistry: ObservationRegistry,
     transactionManager: PlatformTransactionManager,
+    private val authorBlocks: AuthorBlockQuery,
 ) {
 
     private enum class TurnWorkerState { PENDING, RUNNING, SAVING, CANCELLED, FINISHED }
@@ -146,6 +148,10 @@ class ChatService(
         // 공개(PUBLISHED∧PUBLIC) 스토리이거나 소유자만 채팅을 시작할 수 있다(KNK-401). 비공개·초안은 소유자 외엔 404.
         if (!story.readable) {
             throw ResponseStatusException(HttpStatus.NOT_FOUND, "스토리를 찾을 수 없습니다.")
+        }
+        // 읽을 수 있지만 요청 회원이 작성자를 차단했으면 404 AUTHOR_BLOCKED다(CHAT 4-2-2). 요청자 소유 스토리는 해당 없다.
+        if (authorBlocks.isBlocked(userId, story.userId)) {
+            throw CodedResponseStatusException(HttpStatus.NOT_FOUND, ApiErrorCodes.AUTHOR_BLOCKED, "차단한 작성자의 스토리입니다.")
         }
         // 소유자 없는 스토리는 발행 상태이며 공개일 때만 회원이 채팅을 시작할 수 있다(KNK-2038).
         // 그 밖의 소유자 없는 스토리는 익명 요청만 허용한다.
