@@ -30,7 +30,7 @@ class StorySearchServiceTests {
         val service = StorySearchService(
             client, StorySearchProperties(), storyPlayReaderOver(Mockito.mock(StoryRepository::class.java)),
             Mockito.mock(StorySearchIndexer::class.java), Mockito.mock(OfficialStoryAccount::class.java),
-            Mockito.mock(StoryAuthorResolver::class.java), Mockito.mock(StoryService::class.java),
+            Mockito.mock(StoryAuthorResolver::class.java), Mockito.mock(StoryService::class.java), com.knk.manyak.story.block.AuthorBlockQuery(org.mockito.Mockito.mock(com.knk.manyak.story.block.UserBlockLookupRepository::class.java)),
         )
         val requests = mutableListOf<SearchRequest>()
         Mockito.`when`(client.search(Mockito.any(SearchRequest::class.java), Mockito.eq(StorySearchDocument::class.java)))
@@ -69,7 +69,7 @@ class StorySearchServiceTests {
         val meters = SimpleMeterRegistry()
         val service = StorySearchService(
             client, StorySearchProperties(), storyPlayReaderOver(stories), indexer,
-            Mockito.mock(OfficialStoryAccount::class.java), Mockito.mock(StoryAuthorResolver::class.java), fallback, meters,
+            Mockito.mock(OfficialStoryAccount::class.java), Mockito.mock(StoryAuthorResolver::class.java), fallback, com.knk.manyak.story.block.AuthorBlockQuery(org.mockito.Mockito.mock(com.knk.manyak.story.block.UserBlockLookupRepository::class.java)), meters,
         )
         // 기동 시 0으로 등록한다.
         assertEquals(0.0, meters.counter("manyak.story.search.fallback").count())
@@ -107,7 +107,7 @@ class StorySearchServiceTests {
         val service = StorySearchService(
             client, StorySearchProperties(queryTimeout = java.time.Duration.ofMillis(200)),
             storyPlayReaderOver(Mockito.mock(StoryRepository::class.java)), Mockito.mock(StorySearchIndexer::class.java),
-            Mockito.mock(OfficialStoryAccount::class.java), Mockito.mock(StoryAuthorResolver::class.java), fallback,
+            Mockito.mock(OfficialStoryAccount::class.java), Mockito.mock(StoryAuthorResolver::class.java), fallback, com.knk.manyak.story.block.AuthorBlockQuery(org.mockito.Mockito.mock(com.knk.manyak.story.block.UserBlockLookupRepository::class.java)),
         )
         Mockito.`when`(client.search(Mockito.any(SearchRequest::class.java), Mockito.eq(StorySearchDocument::class.java)))
             .thenAnswer { Thread.sleep(5_000); null }
@@ -126,7 +126,7 @@ class StorySearchServiceTests {
             storyPlayReaderOver(Mockito.mock(StoryRepository::class.java)),
             Mockito.mock(StorySearchIndexer::class.java),
             Mockito.mock(OfficialStoryAccount::class.java),
-            Mockito.mock(StoryAuthorResolver::class.java), Mockito.mock(StoryService::class.java),
+            Mockito.mock(StoryAuthorResolver::class.java), Mockito.mock(StoryService::class.java), com.knk.manyak.story.block.AuthorBlockQuery(org.mockito.Mockito.mock(com.knk.manyak.story.block.UserBlockLookupRepository::class.java)),
         )
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(ResponseStatusException::class.java) {
             service.search("왕국", 20, null)

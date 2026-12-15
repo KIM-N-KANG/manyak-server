@@ -4,6 +4,7 @@ import com.knk.manyak.adminkit.audit.AdminAuditAction
 import com.knk.manyak.adminkit.audit.AdminAuditService
 import com.knk.manyak.global.error.ApiErrorDetail
 import com.knk.manyak.global.error.CodedResponseStatusException
+import com.knk.manyak.story.block.AuthorBlockQuery
 import com.knk.manyak.story.entity.Story
 import com.knk.manyak.story.repository.StoryRepository
 import com.knk.manyak.story.service.*
@@ -28,21 +29,28 @@ class HomeSectionService(
     private val genres: GenreInputValidator,
     private val audits: AdminAuditService,
     private val mapper: ObjectMapper,
+    private val authorBlocks: AuthorBlockQuery,
 ) {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun home(): StoryHomeResponse {
+    /**
+     * [viewerId]는 유효한 회원 토큰의 요청 회원이다. 그 회원이 차단한 작성자의 스토리는 필터 섹션과 기본 섹션의 쿼리에서 빼고,
+     * 수동 지정 섹션에서는 조건을 잃은 스토리처럼 건너뛰고 뒤 스토리를 당긴다(STORY 4-1-31, KNK-2477).
+     */
+    fun home(viewerId: Long? = null): StoryHomeResponse {
         val active = sections.findByIsActiveTrueOrderBySortOrderAscCreatedAtAscIdAsc()
         val officialId = official.officialUserId()
         data class Selection(val id: String?, val name: String, val ids: List<Long>, val limit: Int)
         val selections = if (active.isEmpty()) listOf(
-            Selection(null, "인기 스토리", selector.select(StoryListSort.POPULAR, emptyList(), false, officialId, 20), 20),
-            Selection(null, "오리지널 스토리", selector.select(StoryListSort.POPULAR, emptyList(), true, officialId, 20), 20),
+            Selection(null, "인기 스토리", selector.select(StoryListSort.POPULAR, emptyList(), false, officialId, 20, viewerId), 20),
+            Selection(null, "오리지널 스토리", selector.select(StoryListSort.POPULAR, emptyList(), true, officialId, 20, viewerId), 20),
         ) else active.map { section ->
             val ids = if (section.source == HomeSectionSource.MANUAL) section.stories.sortedBy { it.sortOrder }.map { it.storyId }
-                else selector.select(requireNotNull(section.sortBy), section.genres, section.originalOnly, officialId, section.itemLimit)
+                else selector.select(requireNotNull(section.sortBy), section.genres, section.originalOnly, officialId, section.itemLimit, viewerId)
             Selection(section.publicId.toString(), section.name, ids, section.itemLimit)
         }
-        val byId = stories.findAllById(selections.flatMap { it.ids }.toSet()).filter(::listed).associateBy { it.id }
+        val listedStories = stories.findAllById(selections.flatMap { it.ids }.toSet()).filter(::listed)
+        val blockedAuthors = authorBlocks.blockedAmong(viewerId, listedStories.mapNotNull { it.userId })
+        val byId = listedStories.filterNot { it.userId in blockedAuthors }.associateBy { it.id }
         val summaries = cards.assembleSummaryCards(byId.values.toList()).associateBy { it.id }
         return StoryHomeResponse(selections.map { selection ->
             StoryHomeSectionResponse(selection.id, selection.name,

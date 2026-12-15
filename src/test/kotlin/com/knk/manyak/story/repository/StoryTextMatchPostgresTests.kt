@@ -57,7 +57,7 @@ class StoryTextMatchPostgresTests {
     // StoryService.searchListedByText와 같은 이스케이프.
     private fun pattern(query: String) = "%" + query.lowercase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
-    private fun titles(query: String) = stories.findTextMatches(pattern(query), PageRequest.of(0, 100)).map { it.title }
+    private fun titles(query: String) = stories.findTextMatches(pattern(query), null, PageRequest.of(0, 100)).map { it.title }
 
     @Test
     fun `와일드카드와 이스케이프 문자를 문자 그대로 비교하고 대소문자를 무시하며 최신순으로 읽는다`() {
@@ -80,18 +80,18 @@ class StoryTextMatchPostgresTests {
     @Test
     fun `운영 규모 1500건을 모두 훑는 질의의 실행 시간을 잰다`() {
         stories.saveAll((1..1_500).map { Story(title = "측정 스토리 $it", oneLineIntro = "한 줄 소개 $it", genre = "판타지", createdAt = base.minusSeconds(it.toLong())) })
-        stories.findTextMatches(pattern("측정"), PageRequest.of(0, 100)) // 준비 실행
+        stories.findTextMatches(pattern("측정"), null, PageRequest.of(0, 100)) // 준비 실행
         val started = System.nanoTime()
         var page = 0
         var scanned = 0
         while (true) {
-            val rows = stories.findTextMatches(pattern("측정"), PageRequest.of(page++, 100))
+            val rows = stories.findTextMatches(pattern("측정"), null, PageRequest.of(page++, 100))
             scanned += rows.size
             if (rows.size < 100) break
         }
         val allMillis = (System.nanoTime() - started) / 1_000_000
         val firstStarted = System.nanoTime()
-        stories.findTextMatches(pattern("없는검색어"), PageRequest.of(0, 100))
+        stories.findTextMatches(pattern("없는검색어"), null, PageRequest.of(0, 100))
         val noMatchMillis = (System.nanoTime() - firstStarted) / 1_000_000
         println("대체 검색 측정: 일치 ${scanned}건 전체 훑기 ${allMillis}ms, 일치 없음 ${noMatchMillis}ms")
         assertThat(scanned).isGreaterThanOrEqualTo(1_500)

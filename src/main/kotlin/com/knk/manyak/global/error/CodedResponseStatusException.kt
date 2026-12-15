@@ -122,4 +122,10 @@ object ApiErrorCodes {
 
     /** 작성자 차단(400): 게스트 소유, 공식 계정, 탈퇴한 작성자의 스토리라 차단할 수 없다(MODERATION 4-2-11). */
     const val AUTHOR_NOT_BLOCKABLE = "AUTHOR_NOT_BLOCKABLE"
+
+    /**
+     * 차단한 작성자(404): 읽을 수 있는 스토리지만 요청 회원이 그 작성자를 차단했다(STORY 4-2-7, CHAT 4-2-2).
+     * `code`로 나누지 않는 클라이언트는 `NOT_FOUND`와 같은 404로 처리한다.
+     */
+    const val AUTHOR_BLOCKED = "AUTHOR_BLOCKED"
 }

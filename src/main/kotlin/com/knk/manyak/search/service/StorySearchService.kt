@@ -4,6 +4,7 @@ import com.knk.manyak.global.error.CodedResponseStatusException
 import com.knk.manyak.search.config.StorySearchProperties
 import com.knk.manyak.search.dto.StorySearchCursor
 import com.knk.manyak.search.dto.StorySearchDocument
+import com.knk.manyak.story.block.AuthorBlockQuery
 import com.knk.manyak.story.dto.StoryPageResponse
 import com.knk.manyak.story.service.StoryAuthorResolver
 import com.knk.manyak.story.service.OfficialStoryAccount
@@ -36,6 +37,7 @@ class StorySearchService(
     private val officialStoryAccount: OfficialStoryAccount,
     private val authorResolver: StoryAuthorResolver,
     private val fallbackStories: StoryService,
+    private val authorBlocks: AuthorBlockQuery,
     meters: MeterRegistry = SimpleMeterRegistry(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -43,7 +45,11 @@ class StorySearchService(
     private val fallbacks = Counter.builder("manyak.story.search.fallback").register(meters)
     private val queryExecutor = Executors.newVirtualThreadPerTaskExecutor()
 
-    fun search(q: String, limit: Int, cursor: String?): StoryPageResponse {
+    /**
+     * [viewerId]는 유효한 회원 토큰의 요청 회원이다. 그 회원이 차단한 작성자의 스토리는 DB 재검사에서 빼고 재색인하지 않는다.
+     * 커서는 필터 전 마지막 hit 기준이라 응답이 `limit`보다 짧아도 다음 커서가 있을 수 있다(STORY 4-1-3, KNK-2477).
+     */
+    fun search(q: String, limit: Int, cursor: String?, viewerId: Long? = null): StoryPageResponse {
         val query = q.trim()
         if (query.length !in 2..100) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어는 2~100자여야 합니다.")
@@ -78,7 +84,7 @@ class StorySearchService(
             if (after != null) throw CodedResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE.name,
                 "검색을 일시적으로 사용할 수 없습니다.", reportable = false)
             fallbacks.increment()
-            return StoryPageResponse(items = fallbackStories.searchListedByText(query, pageSize), nextCursor = null)
+            return StoryPageResponse(items = fallbackStories.searchListedByText(query, pageSize, viewerId), nextCursor = null)
         }
         val hits = response.hits().hits()
         val page = hits.take(pageSize)
@@ -86,7 +92,9 @@ class StorySearchService(
         val publicIds = documents.mapNotNull { runCatching { UUID.fromString(it.publicId) }.getOrNull() }.distinct()
         // 파생 visible은 지연·실패로 낡을 수 있다. 정본을 한 번 조회해 공개 철회를 응답 전에 차단한다.
         val currentStories = if (publicIds.isEmpty()) emptyList() else stories.findViewsByPublicIds(publicIds)
-        val visibleStories = currentStories.filter { it.publiclyListed }.associateBy { it.publicId.toString() }
+        val listedStories = currentStories.filter { it.publiclyListed }
+        val blockedAuthors = authorBlocks.blockedAmong(viewerId, listedStories.mapNotNull { it.userId })
+        val visibleStories = listedStories.filterNot { it.userId in blockedAuthors }.associateBy { it.publicId.toString() }
         currentStories.filterNot { it.publiclyListed }.forEach { story ->
             try {
                 // 검색에는 원 트랜잭션이 없으므로 AFTER_COMMIT 이벤트가 아닌 동기 호출로 복구한다.

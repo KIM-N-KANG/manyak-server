@@ -111,7 +111,7 @@ class StorySearchSecuredClusterTests {
         val meters = SimpleMeterRegistry()
         val service = StorySearchService(
             OpenSearchClient(transport), StorySearchProperties(), storyPlayReaderOver(mock(StoryRepository::class.java)),
-            mock(StorySearchIndexer::class.java), mock(OfficialStoryAccount::class.java), mock(StoryAuthorResolver::class.java), fallback, meters,
+            mock(StorySearchIndexer::class.java), mock(OfficialStoryAccount::class.java), mock(StoryAuthorResolver::class.java), fallback, com.knk.manyak.story.block.AuthorBlockQuery(org.mockito.Mockito.mock(com.knk.manyak.story.block.UserBlockLookupRepository::class.java)), meters,
         )
         val started = System.nanoTime()
         val page = service.search("왕국", 20, null)

@@ -1,5 +1,8 @@
 package com.knk.manyak.story.service
 
+import com.knk.manyak.global.error.ApiErrorCodes
+import com.knk.manyak.global.error.CodedResponseStatusException
+import com.knk.manyak.story.block.AuthorBlockQuery
 import com.knk.manyak.global.util.parsePublicIdOrNull
 import com.knk.manyak.story.event.StoryIndexRequestedEvent
 import com.knk.manyak.auth.service.AccountQueryService
@@ -72,6 +75,7 @@ class StoryService(
     private val authorResolver: StoryAuthorResolver,
     private val exploreSeedSource: StoryExploreSeedSource,
     private val requestContexts: OpsRequestContextResolver,
+    private val authorBlocks: AuthorBlockQuery,
 ) {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -82,7 +86,8 @@ class StoryService(
         // ponytail: H2에는 PostgreSQL md5()가 없어 공통 MD5 정렬을 애플리케이션에서 한다.
         // 공개 후보 전체의 식별자와 표지 정보를 읽는 O(N) 메모리와 O(N log N) 정렬이다.
         // 규모가 커지면 DB별 해시 함수로 정렬과 keyset 조회를 내려야 한다.
-        val fetched = storyRepository.findExploreCandidates(userId).asSequence()
+        // 차단한 작성자도 후보 쿼리에서 빼므로 같은 시드의 다음 페이지도 같은 조건으로 이어진다(STORY 4-1-30).
+        val fetched = storyRepository.findExploreCandidates(userId, userId).asSequence()
             .filter { imageUrlResolver.visibleThumbnailSmUrlFor(it.thumbnailImageUrl, it.thumbnailImageKey, it.thumbnailModerationStatus) != null }
             .map { StoryExploreCursor(seed, StoryExploreCursor.hash(seed, it.publicId), it.publicId) }
             .filter { cursor == null || order.compare(it, cursor) > 0 }
@@ -141,6 +146,9 @@ class StoryService(
      * 페이지네이션은 offset이 아니라 keyset이다 — 새 스토리가 앞에 끼어들어도 다음 페이지에 중복·누락이 없다.
      * [limit] + 1건을 읽어 다음 페이지 유무를 판정하고, 마지막 페이지면 `nextCursor`는 null이다.
      *
+     * [viewerId]는 유효한 회원 토큰의 요청 회원이다. 그 회원이 차단한 작성자의 스토리는 페이지 쿼리의 NOT EXISTS로 빼서
+     * 페이지 크기와 커서가 그대로 유지된다(STORY 4-1-1, KNK-2477). null이면 차단 없이 모두에게 같은 결과다.
+     *
      * [filter]가 `ORIGINAL`이면 공식 계정 소유로 좁힌다(KNK-1398).
      * 소유자 조건은 커서에 싣지 않으므로 클라이언트가 다음 페이지에 같은 `filter`를 다시 보낸다.
      *
@@ -158,6 +166,7 @@ class StoryService(
         sort: StoryListSort,
         limit: Int,
         rawCursor: String?,
+        viewerId: Long? = null,
     ): StoryPageResponse {
         val cursor = rawCursor?.let { StoryListCursor.decode(it, sort) }
         // 공식 계정이 설정되지 않았거나 그 publicId의 회원이 없으면 목록 조회 없이 빈 페이지다.
@@ -171,27 +180,27 @@ class StoryService(
         val fetched = when (sort) {
             StoryListSort.POPULAR ->
                 if (cursor == null) {
-                    storyRepository.findPublicPopular(ownerId, pageable)
+                    storyRepository.findPublicPopular(ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicPopularAfter(ownerId, cursor.sortValue, cursor.publicId, pageable)
+                    storyRepository.findPublicPopularAfter(ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
                 }
             StoryListSort.LATEST ->
                 if (cursor == null) {
-                    storyRepository.findPublicLatest(ownerId, pageable)
+                    storyRepository.findPublicLatest(ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicLatestAfter(ownerId, instantOfEpochNanos(cursor.sortValue), cursor.publicId, pageable)
+                    storyRepository.findPublicLatestAfter(ownerId, viewerId, instantOfEpochNanos(cursor.sortValue), cursor.publicId, pageable)
                 }
             StoryListSort.LIKES ->
                 if (cursor == null) {
-                    storyRepository.findPublicLikes(ownerId, pageable)
+                    storyRepository.findPublicLikes(ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicLikesAfter(ownerId, cursor.sortValue, cursor.publicId, pageable)
+                    storyRepository.findPublicLikesAfter(ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
                 }
             StoryListSort.CHATS ->
                 if (cursor == null) {
-                    storyRepository.findPublicChats(ownerId, pageable)
+                    storyRepository.findPublicChats(ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicChatsAfter(ownerId, cursor.sortValue, cursor.publicId, pageable)
+                    storyRepository.findPublicChatsAfter(ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
                 }
         }
         val page = fetched.take(limit)
@@ -226,6 +235,8 @@ class StoryService(
     fun getStoryDetail(storyId: String, userId: Long?): StoryDetailResponse {
         // 공개 상세 조회는 공개(PUBLISHED∧PUBLIC) 스토리만, 단 소유자는 자신의 비공개·초안도 볼 수 있다(KNK-401).
         val story = resolveReadableStory(storyId, userId)
+        // 읽기 판정을 통과한 스토리만 차단을 본다. 읽을 수 없으면 위에서 이미 NOT_FOUND다(STORY 4-1-7).
+        if (authorBlocks.isBlocked(userId, story.userId)) throw authorBlocked()
 
         // 내부 PK(story.id)로 자식 데이터를 조회한다. 외부 식별자(public_id)는 응답에만 노출한다.
         // 시작 설정 복수화(KNK-515): 등록 순서로 전부 싣고, 추천 입력·엔딩은 각 시작 설정에 종속시킨다.
@@ -403,6 +414,9 @@ class StoryService(
         return story
     }
 
+    private fun authorBlocked() =
+        CodedResponseStatusException(HttpStatus.NOT_FOUND, ApiErrorCodes.AUTHOR_BLOCKED, "차단한 작성자의 스토리입니다.")
+
     /** [resolveStory]와 같으나 행에 비관적 쓰기 락을 걸어 조회한다(삭제 소유권 검사의 마이그레이션 클레임 경쟁 차단 — KNK-69). */
     private fun resolveStoryForUpdate(publicId: String): Story {
         val parsed = parsePublicIdOrNull(publicId)
@@ -472,12 +486,12 @@ class StoryService(
      * ponytail: 후보를 전부 훑는 부분 일치라 스토리가 수만 건을 넘으면 인덱스나 다른 방식이 필요하다(결정 28).
      */
     @Transactional(readOnly = true)
-    fun searchListedByText(query: String, limit: Int): List<StorySummaryResponse> {
+    fun searchListedByText(query: String, limit: Int, viewerId: Long? = null): List<StorySummaryResponse> {
         val pattern = "%" + query.lowercase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         val listed = mutableListOf<Story>()
         var page = 0
         while (listed.size < limit) {
-            val rows = storyRepository.findTextMatches(pattern, PageRequest.of(page++, TEXT_SEARCH_SCAN_SIZE))
+            val rows = storyRepository.findTextMatches(pattern, viewerId, PageRequest.of(page++, TEXT_SEARCH_SCAN_SIZE))
             rows.filterTo(listed) { it.isPubliclyListed() }
             if (rows.size < TEXT_SEARCH_SCAN_SIZE) break
         }
