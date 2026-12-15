@@ -58,6 +58,7 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var submissions: com.knk.manyak.story.submission.StorySubmissionRepository
     @Autowired private lateinit var pushTokens: com.knk.manyak.push.repository.DevicePushTokenRepository
     @Autowired private lateinit var notifications: com.knk.manyak.push.inbox.UserNotificationStore
+    @Autowired private lateinit var userBlocks: com.knk.manyak.story.block.UserBlockRepository
 
     @Test fun `탈퇴 정리의 마지막 삭제가 실패하면 앞선 삭제와 계정 변경까지 전부 롤백된다`() {
         // 마지막 단계(알림 내역 삭제)를 실패시켜, 그 앞의 제출본·초안·푸시 토큰 삭제와 flush된 사용자·소셜 변경이
@@ -69,6 +70,9 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
         val draft = drafts.save(com.knk.manyak.story.draft.StoryDraft(java.util.UUID.randomUUID(), user.id,
             com.knk.manyak.story.draft.StoryDraftMode.GENERAL, com.knk.manyak.story.draft.StoryDraftStage.GENERAL_DRAFT, 1, "{}"))
         val token = pushTokens.save(com.knk.manyak.push.entity.DevicePushToken(userId = user.id, token = "rollback-token", platform = com.knk.manyak.push.dto.PushPlatform.ANDROID))
+        val other = saveMember("차단 상대")
+        val madeBlock = userBlocks.save(com.knk.manyak.story.block.UserBlock(blockerUserId = user.id, blockedUserId = other.id, storyId = null))
+        val receivedBlock = userBlocks.save(com.knk.manyak.story.block.UserBlock(blockerUserId = other.id, blockedUserId = user.id, storyId = null))
         org.mockito.Mockito.doThrow(org.springframework.dao.TransientDataAccessResourceException("inbox unavailable"))
             .`when`(org.springframework.test.util.AopTestUtils.getUltimateTargetObject<com.knk.manyak.push.inbox.UserNotificationStore>(notifications))
             .deleteForUser(user.id)
@@ -83,6 +87,8 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
         assertTrue(submissions.existsById(submission.id))
         assertTrue(drafts.existsById(draft.id))
         assertTrue(pushTokens.existsById(token.id))
+        assertTrue(userBlocks.existsById(madeBlock.id))
+        assertTrue(userBlocks.existsById(receivedBlock.id))
     }
 
     @Autowired private lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate

@@ -33,26 +33,38 @@ class OpsSlack(
 
     /** [alert]는 로그와 Sentry에 남기는 알림 이름(`결제`, `가입` 등)이다. */
     fun send(webhookUrl: String, alert: String, text: String) {
+        deliver(webhookUrl, alert, text)
+    }
+
+    /**
+     * [send]와 같되 보내지 못한 이유를 돌려준다. 보냈으면 null, 웹훅이 비었으면 [WEBHOOK_UNSET], 실패면 예외 타입 이름이다.
+     * 실패를 자기 로그 이름으로 남겨야 하는 호출자(작성자 차단 알림)가 쓴다. 예외는 넘기지 않는다.
+     */
+    fun deliver(webhookUrl: String, alert: String, text: String): String? {
         val url = webhookUrl.trim()
         if (url.isEmpty()) {
             logger.debug("{} Slack 웹훅이 비어 알림을 건너뜁니다.", alert)
-            return
+            return WEBHOOK_UNSET
         }
-        try {
+        return try {
             transport.post(url, text)
+            null
         } catch (ex: RuntimeException) {
             // 예외 메시지와 스택에 웹훅 주소(비밀 토큰)가 섞일 수 있어 예외 타입만 남긴다.
             logger.warn("{} Slack 알림 발송에 실패했습니다. (error={})", alert, ex.javaClass.simpleName)
             Sentry.captureMessage("$alert Slack 알림 발송 실패: ${ex.javaClass.simpleName}", SentryLevel.WARNING)
+            ex.javaClass.simpleName
         }
     }
 
     /** 관리자 웹 화면 링크. [path]는 `/payments/{주문 공개 식별자}`처럼 `/`로 시작한다. */
     fun adminLink(path: String): String = "<$adminBase$path|관리자에서 보기>"
 
-    private companion object {
-        val logger = LoggerFactory.getLogger(OpsSlack::class.java)
-        val USER_ID = Regex("[UW][A-Z0-9]+")
+    companion object {
+        /** [deliver]가 웹훅이 비어 보내지 않았을 때 돌려주는 값. */
+        const val WEBHOOK_UNSET = "WebhookUnset"
+        private val logger = LoggerFactory.getLogger(OpsSlack::class.java)
+        private val USER_ID = Regex("[UW][A-Z0-9]+")
     }
 }
 
