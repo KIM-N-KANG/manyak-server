@@ -179,6 +179,8 @@ class PublishReviewService(
      */
     @Transactional(propagation = Propagation.MANDATORY)
     fun discard(row: StorySubmission, story: Story) {
+        // 승인본은 감사용으로 남긴다(MODERATION 2-5, 3-2). 호출자는 승인되지 않은 행만 넘긴다.
+        check(row.status != SubmissionStatus.APPROVED) { "승인된 제출본은 지우지 않는다" }
         if (row.status != SubmissionStatus.PENDING) {
             val rules = row.issues.map { it.rule }.filter { it.isNotBlank() }.distinct().sorted()
             log.info("moderation_finished_submission_removed story_public_id={} submission_public_id={} kind={} status={} error_code={} issue_rules={}",
