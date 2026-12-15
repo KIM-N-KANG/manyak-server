@@ -1,5 +1,6 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.auth.service.AccountLockService
 import com.knk.manyak.credit.InsufficientCreditException
 import com.knk.manyak.credit.entity.CreditLot
 import com.knk.manyak.credit.dto.CreditCharge
@@ -60,6 +61,7 @@ class CreditWalletService(
     private val transactionRepository: CreditTransactionRepository,
     private val lotRepository: CreditLotRepository,
     private val walletProvisioner: CreditWalletProvisioner,
+    private val accountLocks: AccountLockService,
     private val clock: Clock = Clock.systemUTC(),
 ) {
 
@@ -70,10 +72,15 @@ class CreditWalletService(
     @Transactional(readOnly = true)
     fun balanceOf(userId: Long): Long = lotRepository.sumActiveRemaining(userId, clock.instant())
 
-    /** 만료 대사 배치가 후보 지갑을 잠근 뒤 due 로트를 재조회해 EXPIRE 원장, 로트 잔여, 지갑 캐시를 함께 정리한다. */
+    /**
+     * 만료 대사 배치가 후보 지갑을 잠근 뒤 due 로트를 재조회해 EXPIRE 원장, 로트 잔여, 지갑 캐시를 함께 정리한다.
+     * 잠금 순서는 사용자 행이 먼저다(AccountLockService). 지갑부터 잡으면 EXPIRE 원장의 user_id FK 검사가 사용자 행을
+     * `FOR UPDATE`로 쥔 채 지갑을 기다리는 경로(초대 제출 등)와 교착한다. FOR SHARE는 FK의 KEY SHARE와 양립한다.
+     */
     @Transactional
     fun expireDueLots(userId: Long, batchSize: Int = 1000): CreditExpiryResult {
         require(batchSize > 0) { "만료 정리 배치 크기는 양수여야 합니다: $batchSize" }
+        accountLocks.lockForShare(userId) ?: return CreditExpiryResult(0, 0)
         val wallet = walletRepository.findByUserIdForUpdate(userId) ?: return CreditExpiryResult(0, 0)
         val now = clock.instant()
         val lots = lotRepository.findExpiredActiveForUpdate(userId, now, PageRequest.of(0, batchSize))
