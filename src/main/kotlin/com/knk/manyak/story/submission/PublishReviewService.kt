@@ -155,20 +155,28 @@ class PublishReviewService(
             mapper.readTree(row.inputForm).path("title").asText())
     }
 
-    private fun enqueue(story: Story, trigger: PublishReviewTrigger, form: ObjectNode = currentForm(story),
-                        hash: String = PublishReviewContentHash.of(forms.aiInput(form), mapper)) {
+    /**
+     * 일괄 검수 채우기(MODERATION 4-1-15). 공개 검수 표시를 바꾸지 않아 결과 전까지 공개를 유지하고 `backfill` 행만 넣는다.
+     * 호출자가 스토리 행을 잠그고 대상 조건을 다시 확인했다. 접수 로그는 남기지 않고 채우기 로그가 건수를 남긴다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun acceptBackfill(story: Story): StorySubmission = enqueue(story, null, backfill = true)
+
+    private fun enqueue(story: Story, trigger: PublishReviewTrigger?, form: ObjectNode = currentForm(story),
+                        hash: String = PublishReviewContentHash.of(forms.aiInput(form), mapper), backfill: Boolean = false): StorySubmission {
         val request = requestContexts.current()
         val row = submissions.save(StorySubmission(userId = story.userId, storyId = story.id, kind = SubmissionKind.PUBLISH,
             payload = "{}", inputForm = mapper.writeValueAsString(form), contentHash = hash,
             requestPlatform = request.platform, requestCountry = request.country,
-            requestLanguage = request.language, requestAppVersion = request.appVersion))
-        events.publishEvent(PublishReviewRequested(story.publicId, row.publicId, trigger))
+            requestLanguage = request.language, requestAppVersion = request.appVersion, backfill = backfill))
+        trigger?.let { events.publishEvent(PublishReviewRequested(story.publicId, row.publicId, it)) }
+        return row
     }
 
     /** 현재 스토리의 수정 폼 전체(검수 폼). 현재 이미지는 복사하지 않고 현재 URL로 검수한다. */
     private fun currentForm(story: Story): ObjectNode {
         entityManager.flush()
-        val current = requireNotNull(edit.getCurrentForm(story.publicId)) { "Story form is unavailable" }
+        val current = edit.getCurrentForm(story.publicId) ?: throw PublishReviewFormUnavailableException()
         return mapper.valueToTree<ObjectNode>(current.form).apply { putNull("submission") }
     }
 
@@ -194,6 +202,9 @@ class PublishReviewService(
         val log = LoggerFactory.getLogger(PublishReviewService::class.java)
     }
 }
+
+/** 검수 폼을 조립할 스토리 저장값이 없다. 호출자가 IllegalArgumentException으로 다루던 동작은 그대로다. */
+class PublishReviewFormUnavailableException : IllegalArgumentException("Story form is unavailable")
 
 /**
  * 반려 재사용 판정에 쓰는 내용 해시 v1(MODERATION 4-1-14, 결정 19). AI 검수 요청에서 제출본과 스토리 식별자를 뺀 필드를

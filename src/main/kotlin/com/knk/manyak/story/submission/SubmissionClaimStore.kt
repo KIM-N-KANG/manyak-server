@@ -15,11 +15,13 @@ class SubmissionClaimStore(private val jdbc: JdbcTemplate) {
     fun claim(now: Instant, lease: Duration, limit: Int): List<SubmissionRequested> {
         if (limit <= 0) return emptyList()
         val rows = jdbc.query("""
-            SELECT id, attempt FROM story_submissions
+            SELECT id, attempt, kind, backfill FROM story_submissions
             WHERE status = 'PENDING' AND held_at IS NULL
               AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND (dispatched_at IS NULL OR dispatched_at <= ?)
             ORDER BY backfill, id LIMIT ? FOR UPDATE SKIP LOCKED
-        """.trimIndent(), { rs, _ -> SubmissionRequested(rs.getLong("id"), rs.getInt("attempt") + 1) },
+        """.trimIndent(), { rs, _ ->
+            SubmissionRequested(rs.getLong("id"), rs.getInt("attempt") + 1, SubmissionKind.valueOf(rs.getString("kind")), rs.getBoolean("backfill"))
+        },
             Timestamp.from(now), Timestamp.from(now.minus(lease)), limit)
         rows.forEach { row -> jdbc.update("""
             UPDATE story_submissions SET dispatched_at = ?, updated_at = ?, attempt = ?, next_attempt_at = NULL WHERE id = ?

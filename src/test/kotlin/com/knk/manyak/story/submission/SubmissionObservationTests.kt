@@ -39,4 +39,21 @@ class SubmissionObservationTests {
         assertThat(stopped.first().parentObservation?.contextView?.name).isEqualTo("story.moderation.run")
         assertThat(registry.currentObservation).isNull()
     }
+
+    @Test
+    fun `실행 스팬은 회차, 제출 종류, 일괄 검수 행인지를 태그로 싣는다`() {
+        val registry = ObservationRegistry.create()
+        val stopped = mutableListOf<Observation.Context>()
+        registry.observationConfig().observationHandler(object : ObservationHandler<Observation.Context> {
+            override fun supportsContext(context: Observation.Context) = true
+            override fun onStop(context: Observation.Context) { stopped.add(context) }
+        })
+        val row = SubmissionRequested(1L, 2, SubmissionKind.PUBLISH, true)
+        val store = mock(SubmissionClaimStore::class.java) { listOf(row) }
+        val poller = SubmissionPoller(store, mock(SubmissionExecutor::class.java), Executor { it.run() }, 1,
+            Duration.ofSeconds(300), Duration.ofSeconds(180), true, registry)
+        poller.poll()
+        val tags = stopped.single { it.name == "story.moderation.run" }.lowCardinalityKeyValues.associate { it.key to it.value }
+        assertThat(tags).containsEntry("attempt", "2").containsEntry("kind", "PUBLISH").containsEntry("backfill", "true")
+    }
 }

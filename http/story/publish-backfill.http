@@ -1,0 +1,103 @@
+# 기존 간편 제작 공개본 일괄 검수 수동 검증 (KNK-2479, MODERATION 4-1-15, 5-5-12)
+# 일괄 검수는 API가 아니라 서버 설정으로 켜는 주기 작업이다. 이 파일은 일괄 검수 행이 대기 중인 스토리에 대한
+# 소유자 수정(내용 409, 공개 범위 단독 200)과 결과 전 공개 유지를 확인한다.
+#
+# 준비
+# - 서버 설정: MANYAK_MODERATION_PUBLISH_BACKFILL_ENABLED=true, MANYAK_MODERATION_PUBLISH_BACKFILL_DEADLINE=<지금부터 24시간 안의 ISO 8601>,
+#   대기 상태를 오래 보려면 MANYAK_AI_MODERATION_POLL_ENABLED=false, 빨리 보려면 MANYAK_MODERATION_PUBLISH_BACKFILL_INTERVAL=3000.
+# - backfillStoryId: 일괄 검수 행이 대기 중인 간편 제작 공개본의 공개 식별자. 공개 검수 도입 전에 공개된 간편 제작본이 대상이며,
+#   로컬에서는 간편 제작 공개 완성(story/simple-story-publish-review.http 1~3) 뒤 공개 검수 행과 표시를 지워 만든다.
+#     DELETE FROM story_submissions WHERE kind = 'PUBLISH';
+#     UPDATE stories SET publish_review_status = NULL WHERE publish_review_status = 'PENDING';
+#   다음 채우기 주기 뒤 `select kind, backfill, status from story_submissions` 에 PUBLISH, t, PENDING 행이 생긴다.
+# - accessToken: 그 스토리의 소유 회원, otherAccessToken: 다른 회원.
+#
+# Gotchas
+# - 선점이 켜져 있으면 local 스텁이 1초 안에 승인해 1번이 202가 될 수 있다. 1번은 선점을 끈 서버에서 본다.
+# - 반려, 최종 실패의 보류 전환, 연속 실패 정지는 스텁으로 재현되지 않는다(PublishBackfillIntegrationTests가 고정).
+@baseUrl = http://localhost:8080
+@accessToken = PUT_THE_OWNER_ACCESS_TOKEN_HERE
+@otherAccessToken = PUT_ANOTHER_MEMBER_ACCESS_TOKEN_HERE
+@backfillStoryId = PUT_A_STORY_PUBLIC_ID_WITH_PENDING_BACKFILL_ROW
+
+### -1. 서버 상태 확인
+GET {{baseUrl}}/actuator/health
+Accept: application/json
+
+### 0. 결과 전에는 남에게 계속 공개된다
+GET {{baseUrl}}/api/v1/stories/{{backfillStoryId}}
+Authorization: Bearer {{otherAccessToken}}
+
+> {%
+    client.test("일괄 검수 중 공개 유지", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(response.body.visibility === "PUBLIC", `expected=PUBLIC actual=${response.body.visibility}`);
+    });
+%}
+
+### 1. 일괄 검수 대기 중 내용 수정은 409
+PATCH {{baseUrl}}/api/v1/stories/{{backfillStoryId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "oneLineIntro": "일괄 검수 중 수정 시도"
+}
+
+> {%
+    client.test("내용 수정 거절", () => {
+        client.assert(response.status === 409, `expected=409 actual=${response.status} body=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 2. 공개 범위 단독 수정은 즉시 반영 (PRIVATE)
+PATCH {{baseUrl}}/api/v1/stories/{{backfillStoryId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "visibility": "PRIVATE"
+}
+
+> {%
+    client.test("공개 범위 단독 200", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status} body=${JSON.stringify(response.body)}`);
+        client.assert(response.body.visibility === "PRIVATE", `expected=PRIVATE actual=${response.body.visibility}`);
+    });
+%}
+
+### 3. 남에게는 숨겨진다
+GET {{baseUrl}}/api/v1/stories/{{backfillStoryId}}
+Authorization: Bearer {{otherAccessToken}}
+
+> {%
+    client.test("비공개는 404", () => {
+        client.assert(response.status === 404, `expected=404 actual=${response.status}`);
+    });
+%}
+
+### 4. 다시 공개 (공개 검수 표시가 없어 즉시 공개)
+PATCH {{baseUrl}}/api/v1/stories/{{backfillStoryId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "visibility": "PUBLIC"
+}
+
+> {%
+    client.test("공개 범위 단독 200", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status} body=${JSON.stringify(response.body)}`);
+        client.assert(response.body.visibility === "PUBLIC", `expected=PUBLIC actual=${response.body.visibility}`);
+    });
+%}
+
+### 5. 남에게 다시 공개된다
+GET {{baseUrl}}/api/v1/stories/{{backfillStoryId}}
+Authorization: Bearer {{otherAccessToken}}
+
+> {%
+    client.test("공개 복귀", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+    });
+%}

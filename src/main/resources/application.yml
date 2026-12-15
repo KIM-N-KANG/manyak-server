@@ -351,6 +351,18 @@ manyak:
       # 간편 제작 공개 검수(MODERATION 4-1-14, 6-1). 끄면 새 공개 검수 접수를 멈추고 공개 판정이 공개 검수 표시를 무시한다.
       # 공개 검수 동작 오류의 1순위 복구 수단이다. 끌 때만 운영 services/server.env에 false를 넣는다.
       enabled: ${MANYAK_MODERATION_PUBLISH_REVIEW_ENABLED:true}
+    publish-backfill:
+      # 기존 간편 제작 공개본 일괄 검수 채우기(MODERATION 4-1-15, 6-3). 켜기와 끄기는 6-5의 실행 절차를 따른다.
+      enabled: ${MANYAK_MODERATION_PUBLISH_BACKFILL_ENABLED:false}
+      # 대기 중인 일괄 검수 행의 상한. 1 이상, 실행 슬롯 수(pool-size) 미만이어야 기동한다.
+      max-pending: ${MANYAK_MODERATION_PUBLISH_BACKFILL_MAX_PENDING:2}
+      # 넣기를 멈추는 시각(ISO 8601, 예 2026-12-17T10:00:00+09:00). 켜면 필수이고 기동 시각부터 24시간 안이어야 한다.
+      deadline: ${MANYAK_MODERATION_PUBLISH_BACKFILL_DEADLINE:}
+      # 최근 끝난 일괄 검수 행이 이 건수만큼 모두 보류면 넣기를 멈춘다.
+      failure-streak: ${MANYAK_MODERATION_PUBLISH_BACKFILL_FAILURE_STREAK:5}
+      # 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리 수의 상한. 닿으면 재기동 전까지 넣기를 멈춘다(1 이상).
+      enqueue-failure-limit: ${MANYAK_MODERATION_PUBLISH_BACKFILL_ENQUEUE_FAILURE_LIMIT:20}
+      interval: ${MANYAK_MODERATION_PUBLISH_BACKFILL_INTERVAL:60000}
   asset:
     # 프로필 프리셋 이미지(static/profile-presets/{명사}.png) 서빙 base URL(스펙 §4-5 B7).
     # profile_image_url = base-url + "/profile-presets/{명사}.png". 후속 S3/CDN 전환은 이 값 치환만으로 된다.

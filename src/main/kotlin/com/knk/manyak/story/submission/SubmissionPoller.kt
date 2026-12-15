@@ -55,6 +55,8 @@ class SubmissionPoller(
                         Observation.createNotStarted("story.moderation.run", observationRegistry)
                             .contextualName("moderation")
                             .lowCardinalityKeyValue("attempt", row.attempt.toString())
+                            .lowCardinalityKeyValue("kind", row.kind?.name ?: "UNKNOWN")
+                            .lowCardinalityKeyValue("backfill", row.backfill.toString())
                             .observe { runner.run(row) }
                     } finally {
                         slots.release()

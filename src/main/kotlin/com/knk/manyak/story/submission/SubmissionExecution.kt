@@ -177,17 +177,28 @@ class SubmissionTransactions(
             row.nextAttemptAt = now.plus(delay)
             row.retryCount++
         } else {
-            row.nextAttemptAt = null
-            row.heldAt = now
-            row.holdReason = code
-            events.publishEvent(SubmissionHeld(
-                row.publicId, row.kind, code, row.retryCount + 1,
-                OpsRequestContext(row.requestPlatform, row.requestCountry, row.requestLanguage, row.requestAppVersion),
-            ))
+            hold(row, code, now)
         }
     }
 
+    private fun hold(row: StorySubmission, code: String, now: Instant = Instant.now()) {
+        row.dispatchedAt = null
+        row.updatedAt = now
+        row.nextAttemptAt = null
+        row.heldAt = now
+        row.holdReason = code
+        events.publishEvent(SubmissionHeld(
+            row.publicId, row.kind, code, row.retryCount + 1,
+            OpsRequestContext(row.requestPlatform, row.requestCountry, row.requestLanguage, row.requestAppVersion),
+        ))
+    }
+
     private fun decide(row: StorySubmission, status: SubmissionStatus, issues: List<ModerationIssue>, code: String?, imageErrors: List<SubmissionImageError> = emptyList()) {
+        // 일괄 검수 행은 실패로 끝내지 않고 실패 코드를 보류 원인으로 보류해 공개를 유지한다(MODERATION 4-1-15, 결정 20).
+        if (status == SubmissionStatus.FAILED && row.backfill) {
+            hold(row, requireNotNull(code) { "Failed submission requires an error code" })
+            return
+        }
         row.status = status
         row.issues = issues
         row.imageErrors = imageErrors
