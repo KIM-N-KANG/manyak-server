@@ -175,7 +175,9 @@ class AuthorBlockReadPathIntegrationTests : MockedBoundaryIntegrationTest() {
     @Test fun `만료 토큰과 토큰 없음은 목록과 탐색과 검색과 홈에서 차단 없이 200이다`() {
         blockAuthor()
         val expired = "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.invalid"
-        for (path in listOf("/api/v1/stories", "/api/v1/stories/explore", "/api/v1/stories/home")) {
+        // 검색은 OpenSearch 장애로 대체 검색(DB)을 타게 해 색인 없이도 차단 조건이 걸리는 쿼리를 지나게 한다.
+        doThrow(IOException("unavailable")).`when`(openSearch).search(any(SearchRequest::class.java), eq(StorySearchDocument::class.java))
+        for (path in listOf("/api/v1/stories", "/api/v1/stories/explore", "/api/v1/stories/search?q=왕국&limit=50", "/api/v1/stories/home")) {
             for (auth in listOf(null, expired, "Basic abc")) {
                 assertThat(body(get(path, auth)).toString()).contains(blockedStories.first().publicId.toString())
             }
