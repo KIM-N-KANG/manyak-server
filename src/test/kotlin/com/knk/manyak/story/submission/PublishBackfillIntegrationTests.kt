@@ -69,8 +69,8 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         logger.detachAppender(logs)
     }
 
-    private fun settings(enabled: Boolean = true, maxPending: Int = 2, failureStreak: Int = 5) =
-        PublishBackfillSettings(enabled, maxPending, deadline.toString(), failureStreak, 4, Clock.fixed(now, ZoneOffset.UTC))
+    private fun settings(enabled: Boolean = true, maxPending: Int = 2, failureStreak: Int = 5, enqueueFailureLimit: Int = 20) =
+        PublishBackfillSettings(enabled, maxPending, deadline.toString(), failureStreak, 4, Clock.fixed(now, ZoneOffset.UTC), enqueueFailureLimit)
     private val meters = io.micrometer.core.instrument.simple.SimpleMeterRegistry()
     private fun job(settings: PublishBackfillSettings = settings(), writer: PublishBackfillWriter = this.writer) = PublishBackfillJob(settings, store, writer,
         PublishBackfillPauseNotifier(OpsSlack({ _, text -> slackPosts.add(text) }, "https://admin.test"), "https://hooks.test/moderation"), meters)
@@ -379,17 +379,27 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         assertThat(events.stream(StoryModerationCompleted::class.java).count()).isZero()
     }
 
+    /** [broken]에 든 스토리만 [error]를 던지고 나머지는 실제로 넣는 작성기. 호출된 스토리 ID를 [calls]에 남긴다. */
+    private fun failingWriter(broken: Set<Long>, calls: MutableList<Long> = mutableListOf(), error: () -> Exception): PublishBackfillWriter {
+        val failing = org.mockito.Mockito.mock(PublishBackfillWriter::class.java)
+        org.mockito.Mockito.doAnswer { call ->
+            val id = call.getArgument<Long>(0)
+            calls += id
+            if (id in broken) throw error() else writer.enqueue(id)
+        }.`when`(failing).enqueue(org.mockito.ArgumentMatchers.anyLong())
+        return failing
+    }
+
+    private fun failures(cause: String, error: String) =
+        meters.find(PublishBackfillJob.ENQUEUE_FAILURES).tags("cause", cause, "error", error).counter()?.count() ?: 0.0
+
     @Test
-    fun `한 스토리의 삽입이 예외로 실패하면 경고와 지표를 남기고 나머지를 넣으며 다음 주기에 그 스토리에서 멈추지 않는다`() {
+    fun `데이터 원인 삽입 실패는 경고와 지표를 남기고 나머지를 넣으며 다음 주기에 그 스토리에서 멈추지 않는다`() {
         val first = simplePublic(null, "첫째")
         val broken = simplePublic(null, "폼 조립 실패")
         val third = simplePublic(null, "셋째")
         val fourth = simplePublic(null, "넷째")
-        val failing = org.mockito.Mockito.mock(PublishBackfillWriter::class.java)
-        org.mockito.Mockito.doAnswer { call ->
-            val id = call.getArgument<Long>(0)
-            if (id == broken.id) throw IllegalStateException("Story form is unavailable") else writer.enqueue(id)
-        }.`when`(failing).enqueue(org.mockito.ArgumentMatchers.anyLong())
+        val failing = failingWriter(setOf(broken.id)) { PublishReviewFormUnavailableException() }
         val job = job(settings(maxPending = 3), failing)
 
         val run = job.run(now)
@@ -401,9 +411,12 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         assertThat(publishRowOf(broken)).isNull()
         assertThat(reload(broken).isPubliclyListed()).isTrue()
         val warning = logs.list.single { it.formattedMessage.startsWith("story_publish_backfill_enqueue_failed") }
+        assertThat(warning.level).isEqualTo(ch.qos.logback.classic.Level.WARN)
+        assertThat(warning.throwableProxy).isNull()
         assertThat(warning.formattedMessage).isEqualTo(
-            "story_publish_backfill_enqueue_failed story_public_id=${broken.publicId} error=IllegalStateException")
-        assertThat(meters.counter(PublishBackfillJob.ENQUEUE_FAILURES, "error", "IllegalStateException").count()).isEqualTo(1.0)
+            "story_publish_backfill_enqueue_failed story_public_id=${broken.publicId} cause=data error=PublishReviewFormUnavailableException")
+        assertThat(failures("data", "PublishReviewFormUnavailableException")).isEqualTo(1.0)
+        assertThat(job.excludedStories).isEqualTo(1)
 
         // 두 행이 끝나 자리가 생겨도 실패한 스토리를 다시 고르지 않고 다음 대상으로 넘어간다.
         jdbc.update("UPDATE story_submissions SET status = 'APPROVED', decided_at = now() WHERE backfill = TRUE")
@@ -418,5 +431,62 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         // 재기동한 인스턴스는 한 번 다시 시도한다.
         val restarted = job(settings(maxPending = 3), failing).run(now)
         assertThat(restarted.failed).isEqualTo(1)
+    }
+
+    @Test
+    fun `예상하지 못한 삽입 실패도 건너뛰되 메시지 없는 스택과 함께 ERROR로 남기고 지표 태그를 나눈다`() {
+        val broken = simplePublic(null, "버그")
+        val other = simplePublic(null, "정상")
+        val job = job(settings(maxPending = 3), failingWriter(setOf(broken.id)) {
+            IllegalStateException("사용자 입력 원문", RuntimeException("원인 원문"))
+        })
+
+        val run = job.run(now)
+
+        assertThat(run.inserted).isEqualTo(1)
+        assertThat(run.failed).isEqualTo(1)
+        assertThat(rowOf(other).backfill).isTrue()
+        val error = logs.list.single { it.formattedMessage.startsWith("story_publish_backfill_enqueue_failed") }
+        assertThat(error.level).isEqualTo(ch.qos.logback.classic.Level.ERROR)
+        assertThat(error.formattedMessage).isEqualTo(
+            "story_publish_backfill_enqueue_failed story_public_id=${broken.publicId} cause=unexpected error=IllegalStateException")
+        // 스택은 남기되 예외 메시지(스토리 내용이 섞일 수 있음)는 남기지 않는다. 원래 타입 이름이 메시지 자리에 오고 원인 사슬도 남는다.
+        val trace = error.throwableProxy
+        assertThat(trace.className).isEqualTo(PublishBackfillFailureTrace::class.java.name)
+        assertThat(trace.message).isEqualTo("java.lang.IllegalStateException")
+        assertThat(trace.stackTraceElementProxyArray.map { it.stackTraceElement.className }).contains(javaClass.name)
+        assertThat(trace.cause.message).isEqualTo("java.lang.RuntimeException")
+        assertThat(logs.list.map { it.formattedMessage }).noneMatch { it.contains("원문") }
+        assertThat(failures("unexpected", "IllegalStateException")).isEqualTo(1.0)
+        assertThat(failures("data", "IllegalStateException")).isZero()
+    }
+
+    @Test
+    fun `삽입 실패가 상한에 닿으면 더 기억하지 않고 주기를 멈추며 이후 주기도 멈춰 있고 ERROR와 지표를 한 번 남긴다`() {
+        val stories = (1..4).map { simplePublic(null, "실패 $it") }
+        val calls = mutableListOf<Long>()
+        val job = job(settings(maxPending = 3, enqueueFailureLimit = 2), failingWriter(stories.map { it.id }.toSet(), calls) { IllegalStateException("버그") })
+
+        val run = job.run(now)
+
+        // 두 번째 실패에서 상한에 닿아 셋째 대상은 시도하지 않는다.
+        assertThat(run.state).isEqualTo(PublishBackfillState.PAUSED)
+        assertThat(run.failed).isEqualTo(2)
+        assertThat(calls).containsExactly(stories[0].id, stories[1].id)
+        assertThat(job.excludedStories).isEqualTo(2)
+        val paused = logs.list.single { it.formattedMessage.startsWith("story_publish_backfill_paused") }
+        assertThat(paused.level).isEqualTo(ch.qos.logback.classic.Level.ERROR)
+        assertThat(paused.formattedMessage).isEqualTo("story_publish_backfill_paused reason=ENQUEUE_FAILURE_LIMIT failed_stories=2 limit=2")
+        assertThat(meters.counter(PublishBackfillJob.ENQUEUE_FAILURE_LIMIT_REACHED).count()).isEqualTo(1.0)
+        // 연속 실패 정지 알림(Slack)과는 다른 정지다.
+        assertThat(slackPosts).isEmpty()
+
+        // 다음 주기도 같은 상태라 멈춰 있고 더 시도하지 않으며 로그와 지표를 다시 남기지 않는다.
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.PAUSED)
+        assertThat(calls).hasSize(2)
+        assertThat(job.excludedStories).isEqualTo(2)
+        assertThat(messages("story_publish_backfill_paused")).hasSize(1)
+        assertThat(meters.counter(PublishBackfillJob.ENQUEUE_FAILURE_LIMIT_REACHED).count()).isEqualTo(1.0)
+        assertThat(backfillRows()).isEmpty()
     }
 }

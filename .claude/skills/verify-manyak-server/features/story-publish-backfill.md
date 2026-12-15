@@ -7,7 +7,7 @@
 - B1: 대기 중인 일괄 검수 행이 상한(`MANYAK_MODERATION_PUBLISH_BACKFILL_MAX_PENDING`, 기본 2) 미만일 때만 차이만큼 넣는다. 대상이 없으면 `story_publish_backfill_exhausted`를 한 번 남긴다.
 - B2: 일괄 검수 행이 대기 중이면 소유자의 내용 수정은 409, 공개 범위 단독 수정은 200이다. 결과 전에는 남에게 계속 공개된다.
 - B3: 승인은 스토리를 바꾸지 않는다.
-- B4: 상한이 슬롯 수 이상이거나, 켰는데 마감이 없거나 24시간을 넘으면 기동하지 않는다.
+- B4: 상한이 슬롯 수 이상이거나, 삽입 실패 상한(`MANYAK_MODERATION_PUBLISH_BACKFILL_ENQUEUE_FAILURE_LIMIT`, 기본 20)이 1 미만이거나, 켰는데 마감이 없거나 24시간을 넘으면 기동하지 않는다.
 
 ## Driving it with verify.sh
 

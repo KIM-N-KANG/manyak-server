@@ -16,6 +16,7 @@ import org.springframework.stereotype.Repository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.core.JacksonException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -25,6 +26,10 @@ import java.util.UUID
 /**
  * 일괄 검수 설정(MODERATION 6-1, 6-3). 검증에 실패하면 빈 생성이 실패해 기동하지 않는다.
  * 상한은 꺼져 있어도 1 이상, 슬롯 수 미만이어야 한다. 켜면 마감이 지금부터 24시간 안에 있어야 하고 연속 실패 기준이 1 이상이어야 한다.
+ *
+ * [enqueueFailureLimit]는 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리 수의 상한이다(꺼져 있어도 1 이상). 기본 20은 주기마다
+ * 많아야 상한(슬롯 수 미만, 기본 2)건을 시도하므로 열 주기 넘게 실패가 이어져야 닿는 값이다. 대상이 되는 기존 공개본 수에 비해
+ * 20건 실패는 데이터 한두 건이 아니라 버그 신호로 본다. 대상 조회에 실패 ID를 바인드 변수로 넘기므로 쿼리 크기도 이 값으로 묶인다.
  */
 @Component
 class PublishBackfillSettings(
@@ -34,12 +39,14 @@ class PublishBackfillSettings(
     @Value("\${manyak.moderation.publish-backfill.failure-streak:5}") val failureStreak: Int,
     @Value("\${manyak.ai.moderation.pool-size:4}") poolSize: Int,
     clock: Clock = Clock.systemUTC(),
+    @Value("\${manyak.moderation.publish-backfill.enqueue-failure-limit:20}") val enqueueFailureLimit: Int = 20,
 ) {
     /** 넣기를 멈추는 시각. 꺼져 있으면 비어 있을 수 있다. */
     val deadline: Instant? = deadline.trim().takeIf(String::isNotEmpty)?.let { OffsetDateTime.parse(it).toInstant() }
 
     init {
         require(maxPending in 1 until poolSize) { "Publish backfill max-pending must be at least 1 and less than the moderation pool size" }
+        require(enqueueFailureLimit >= 1) { "Publish backfill enqueue-failure-limit must be at least 1" }
         if (enabled) {
             val until = requireNotNull(this.deadline) { "Publish backfill deadline is required when enabled" }
             require(!until.isAfter(clock.instant().plus(MAX_RUN))) { "Publish backfill deadline must be within 24 hours" }
@@ -64,7 +71,11 @@ class PublishBackfillStore(private val jdbc: JdbcTemplate) {
         ORDER BY COALESCE(held_at, decided_at) DESC, id DESC LIMIT ?
     """.trimIndent(), { rs, _ -> rs.getInt("held") == 1 }, limit).takeWhile { it }.size
 
-    /** 대상 스토리의 내부 ID 오름차순 [limit]건. [skip]은 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리다. */
+    /**
+     * 대상 스토리의 내부 ID 오름차순 [limit]건. [skip]은 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리이고 크기가 실패 상한으로
+     * 묶여(기본 20) 바인드 변수도 그만큼만 는다. 정렬 커서(마지막 실패 ID 다음부터)는 쓰지 않는다. 커서 아래에서 다시 대상이 된
+     * 스토리(충돌로 건너뛴 뒤 남의 행이 지워진 경우 등)를 이 인스턴스가 끝까지 놓치기 때문이다.
+     */
     fun targets(limit: Int, skip: Collection<Long> = emptyList()): List<Long> {
         val excluded = if (skip.isEmpty()) "" else " AND s.id NOT IN (${skip.joinToString(",") { "?" }})"
         return jdbc.queryForList("SELECT s.id FROM stories s WHERE $TARGET$excluded ORDER BY s.id LIMIT ?", Long::class.java,
@@ -121,7 +132,7 @@ class PublishBackfillPauseNotifier(
 }
 
 enum class PublishBackfillState { DISABLED, PAUSED, FULL, EXHAUSTED, ENQUEUED }
-enum class PublishBackfillPause { DEADLINE, CONSECUTIVE_FAILURES }
+enum class PublishBackfillPause { DEADLINE, CONSECUTIVE_FAILURES, ENQUEUE_FAILURE_LIMIT }
 data class PublishBackfillRun(val state: PublishBackfillState, val inserted: Int = 0, val skippedConflict: Int = 0, val pendingBefore: Int = 0, val failed: Int = 0)
 
 /**
@@ -129,10 +140,13 @@ data class PublishBackfillRun(val state: PublishBackfillState, val inserted: Int
  * 상한 미만일 때만 차이만큼 넣는다. 마감과 연속 실패 정지는 DB 상태와 시각으로 판정해 재기동해도 유지된다.
  * 정지와 소진 로그는 상태가 바뀐 첫 주기에만 남긴다.
  *
- * 한 스토리의 삽입이 DB 장애가 아닌 예외(폼 조립 실패 등)로 실패하면 경고와 지표를 남기고 그 스토리를 이 인스턴스에서 기억해
- * 다음 대상으로 넘어간다. 대상은 내부 ID 오름차순이라 기억하지 않으면 매 주기 같은 스토리에서 멈춘다. DB 표시 대신 메모리에 두어
- * 마이그레이션이 없고, 인스턴스마다 한 번씩, 재기동 뒤 한 번 다시 시도한다. 삽입 실패는 행이 없어 연속 실패 정지(최근 끝나거나
- * 보류된 행) 판정에 들어가지 않는다(4-1-15). DB 장애는 모든 스토리를 건너뛰게 만들지 않도록 주기를 끝내고 다음 주기에 다시 한다.
+ * 한 스토리의 삽입이 DB 장애가 아닌 예외로 실패하면 지표를 남기고 그 스토리를 이 인스턴스에서 기억해 다음 대상으로 넘어간다.
+ * 대상은 내부 ID 오름차순이라 기억하지 않으면 매 주기 같은 스토리에서 멈춘다. 스토리 데이터가 원인인 예외([dataCaused], 폼 저장값
+ * 없음과 JSON 변환 실패)는 경고로, 그 밖의 예외는 버그일 수 있어 메시지를 뺀 스택과 함께 ERROR로 남기고 지표 태그 `cause`로 나눈다.
+ * DB 표시 대신 메모리에 두어 마이그레이션이 없고, 인스턴스마다 한 번씩, 재기동 뒤 한 번 다시 시도한다. 기억한 스토리가 실패
+ * 상한에 닿으면 더 넣지 않고 멈춘다(정지 사유 ENQUEUE_FAILURE_LIMIT, 재기동 전까지 유지). 실패가 많으면 버그 신호라 계속 돌지 않는다.
+ * 삽입 실패는 행이 없어 연속 실패 정지(최근 끝나거나 보류된 행) 판정에 들어가지 않는다(4-1-15). DB 장애는 모든 스토리를
+ * 건너뛰게 만들지 않도록 주기를 끝내고 다음 주기에 다시 한다.
  */
 @Component
 class PublishBackfillJob(
@@ -146,6 +160,9 @@ class PublishBackfillJob(
     private var pause: PublishBackfillPause? = null
     private var exhausted = false
     private val failedStories = mutableSetOf<Long>()
+
+    /** 이 인스턴스가 삽입 실패로 건너뛰는 스토리 수. 실패 상한을 넘지 않는다. */
+    val excludedStories: Int get() = failedStories.size
 
     @Scheduled(fixedDelayString = "\${manyak.moderation.publish-backfill.interval:60000}",
         initialDelayString = "\${manyak.moderation.publish-backfill.interval:60000}")
@@ -163,6 +180,7 @@ class PublishBackfillJob(
     fun run(now: Instant): PublishBackfillRun {
         if (!settings.enabled || !PublishReviewGate.enforced) return PublishBackfillRun(PublishBackfillState.DISABLED)
         if (!now.isBefore(requireNotNull(settings.deadline))) return paused(PublishBackfillPause.DEADLINE, 0)
+        if (failedStories.size >= settings.enqueueFailureLimit) return paused(PublishBackfillPause.ENQUEUE_FAILURE_LIMIT, 0)
         val streak = store.heldStreak(settings.failureStreak)
         if (streak >= settings.failureStreak) return paused(PublishBackfillPause.CONSECUTIVE_FAILURES, streak)
         pause = null
@@ -180,7 +198,7 @@ class PublishBackfillJob(
         var inserted = 0
         var skipped = 0
         var failed = 0
-        targets.forEach { storyId ->
+        for (storyId in targets) {
             val added = try {
                 writer.enqueue(storyId)
             } catch (_: DataIntegrityViolationException) {
@@ -190,7 +208,11 @@ class PublishBackfillJob(
             } catch (ex: Exception) {
                 failed(storyId, ex)
                 failed++
-                return@forEach
+                if (failedStories.size >= settings.enqueueFailureLimit) {
+                    paused(PublishBackfillPause.ENQUEUE_FAILURE_LIMIT, 0)
+                    return PublishBackfillRun(PublishBackfillState.PAUSED, inserted, skipped, pendingBefore, failed)
+                }
+                continue
             }
             if (added) inserted++ else skipped++
         }
@@ -201,22 +223,58 @@ class PublishBackfillJob(
     private fun failed(storyId: Long, ex: Exception) {
         failedStories += storyId
         val error = ex.javaClass.simpleName
-        // 공개 식별자와 예외 타입만 남긴다. 예외 메시지에는 스토리 내용이 섞일 수 있다.
-        log.warn("story_publish_backfill_enqueue_failed story_public_id={} error={}", store.publicIdOf(storyId), error)
-        meters.counter(ENQUEUE_FAILURES, "error", error).increment()
+        val publicId = store.publicIdOf(storyId)
+        // 공개 식별자와 예외 타입만 남긴다. 예외 메시지에는 스토리 내용이 섞일 수 있어 스택에서도 뺀다.
+        if (dataCaused(ex)) {
+            log.warn("story_publish_backfill_enqueue_failed story_public_id={} cause={} error={}", publicId, CAUSE_DATA, error)
+        } else {
+            log.error("story_publish_backfill_enqueue_failed story_public_id={} cause={} error={}", publicId, CAUSE_UNEXPECTED, error,
+                PublishBackfillFailureTrace.of(ex))
+        }
+        meters.counter(ENQUEUE_FAILURES, "cause", if (dataCaused(ex)) CAUSE_DATA else CAUSE_UNEXPECTED, "error", error).increment()
     }
 
+    /**
+     * 스토리 데이터가 원인인 삽입 실패. 일괄 경로(행 잠금, 대상 재확인, 폼 조립, 해시, 행 저장)에서 데이터 때문에 나는 예외는
+     * 폼 저장값 없음과 저장값의 JSON 변환 실패뿐이다. 값이 열 제약을 넘으면 DataIntegrityViolationException으로 충돌에 센다.
+     */
+    private fun dataCaused(ex: Exception) = ex is PublishReviewFormUnavailableException || ex is JacksonException
+
     companion object {
-        /** 스토리 단위 삽입 실패 건수(태그 `error` = 예외 클래스 이름). */
+        /** 스토리 단위 삽입 실패 건수(태그 `cause` = data 또는 unexpected, `error` = 예외 클래스 이름). */
         const val ENQUEUE_FAILURES = "story.publish_backfill.enqueue_failures"
+        /** 삽입 실패 상한에 닿아 멈춘 횟수. 정지 상태로 바뀔 때 한 번 센다. */
+        const val ENQUEUE_FAILURE_LIMIT_REACHED = "story.publish_backfill.enqueue_failure_limit_reached"
+        private const val CAUSE_DATA = "data"
+        private const val CAUSE_UNEXPECTED = "unexpected"
     }
 
     private fun paused(reason: PublishBackfillPause, heldStreak: Int): PublishBackfillRun {
         if (pause != reason) {
             pause = reason
-            log.info("story_publish_backfill_paused reason={} held_streak={}", reason, heldStreak)
+            if (reason == PublishBackfillPause.ENQUEUE_FAILURE_LIMIT) {
+                log.error("story_publish_backfill_paused reason={} failed_stories={} limit={}", reason, failedStories.size, settings.enqueueFailureLimit)
+                meters.counter(ENQUEUE_FAILURE_LIMIT_REACHED).increment()
+            } else {
+                log.info("story_publish_backfill_paused reason={} held_streak={}", reason, heldStreak)
+            }
             if (reason == PublishBackfillPause.CONSECUTIVE_FAILURES) notifier.paused(heldStreak)
         }
         return PublishBackfillRun(PublishBackfillState.PAUSED)
+    }
+}
+
+/**
+ * 메시지를 뺀 스택 사본. 원래 예외 타입 이름을 메시지 자리에 두고 스택과 원인 사슬(최대 [MAX_DEPTH]단계)만 옮긴다.
+ * 예외 메시지에는 스토리 내용이나 SQL 값이 섞일 수 있어 로그에 남기지 않는다.
+ */
+class PublishBackfillFailureTrace private constructor(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true) {
+    companion object {
+        private const val MAX_DEPTH = 8
+
+        fun of(ex: Throwable, depth: Int = 0): PublishBackfillFailureTrace {
+            val cause = ex.cause?.takeIf { depth < MAX_DEPTH && it !== ex }?.let { of(it, depth + 1) }
+            return PublishBackfillFailureTrace(ex.javaClass.name, cause).also { it.stackTrace = ex.stackTrace }
+        }
     }
 }

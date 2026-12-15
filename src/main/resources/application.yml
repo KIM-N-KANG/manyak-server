@@ -360,6 +360,8 @@ manyak:
       deadline: ${MANYAK_MODERATION_PUBLISH_BACKFILL_DEADLINE:}
       # 최근 끝난 일괄 검수 행이 이 건수만큼 모두 보류면 넣기를 멈춘다.
       failure-streak: ${MANYAK_MODERATION_PUBLISH_BACKFILL_FAILURE_STREAK:5}
+      # 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리 수의 상한. 닿으면 재기동 전까지 넣기를 멈춘다(1 이상).
+      enqueue-failure-limit: ${MANYAK_MODERATION_PUBLISH_BACKFILL_ENQUEUE_FAILURE_LIMIT:20}
       interval: ${MANYAK_MODERATION_PUBLISH_BACKFILL_INTERVAL:60000}
   asset:
     # 프로필 프리셋 이미지(static/profile-presets/{명사}.png) 서빙 base URL(스펙 §4-5 B7).

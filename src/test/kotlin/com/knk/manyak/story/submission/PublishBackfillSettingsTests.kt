@@ -13,8 +13,8 @@ class PublishBackfillSettingsTests {
     private val now = Instant.parse("2026-12-16T01:00:00Z")
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
     private fun settings(enabled: Boolean = true, maxPending: Int = 2, deadline: String = now.plus(Duration.ofHours(12)).toString(),
-                         failureStreak: Int = 5, poolSize: Int = 4) =
-        PublishBackfillSettings(enabled, maxPending, deadline, failureStreak, poolSize, clock)
+                         failureStreak: Int = 5, poolSize: Int = 4, enqueueFailureLimit: Int = 20) =
+        PublishBackfillSettings(enabled, maxPending, deadline, failureStreak, poolSize, clock, enqueueFailureLimit)
 
     @Test fun `기본값은 꺼짐이고 마감 없이도 기동한다`() {
         val defaults = settings(enabled = false, deadline = "")
@@ -41,5 +41,13 @@ class PublishBackfillSettingsTests {
     @Test fun `켜면 연속 실패 기준은 1 이상이어야 한다`() {
         assertThat(settings(failureStreak = 1).failureStreak).isEqualTo(1)
         assertThatThrownBy { settings(failureStreak = 0) }.isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test fun `삽입 실패 상한은 기본 20이고 1 이상이어야 한다`() {
+        assertThat(settings().enqueueFailureLimit).isEqualTo(20)
+        assertThat(settings(enqueueFailureLimit = 1).enqueueFailureLimit).isEqualTo(1)
+        assertThatThrownBy { settings(enqueueFailureLimit = 0) }.isInstanceOf(IllegalArgumentException::class.java)
+        // 꺼져 있어도 검증한다.
+        assertThatThrownBy { settings(enabled = false, deadline = "", enqueueFailureLimit = 0) }.isInstanceOf(IllegalArgumentException::class.java)
     }
 }
