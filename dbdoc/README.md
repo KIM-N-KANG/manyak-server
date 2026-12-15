@@ -69,6 +69,7 @@
 | [public.home_section_genres](public.home_section_genres.md) | 2 |  | BASE TABLE |
 | [public.home_section_stories](public.home_section_stories.md) | 3 |  | BASE TABLE |
 | [public.user_blocks](public.user_blocks.md) | 6 |  | BASE TABLE |
+| [public.story_submissions_publish_archive](public.story_submissions_publish_archive.md) | 27 | 이전 이미지 롤백 동안 승인된 공개 검수 행의 임시 보관. 평소 비어 있음 | BASE TABLE |
 
 ## Relations
 
@@ -874,6 +875,35 @@ erDiagram
   bigint blocked_user_id FK
   bigint story_id FK
   timestamp_with_time_zone created_at
+}
+"public.story_submissions_publish_archive" {
+  bigint id
+  uuid public_id
+  bigint user_id
+  bigint story_id
+  varchar_10_ kind
+  jsonb payload
+  jsonb input_form
+  jsonb image_copies
+  varchar_10_ status
+  jsonb issues
+  varchar_40_ error_code
+  integer attempt
+  timestamp_with_time_zone dispatched_at
+  timestamp_with_time_zone created_at
+  timestamp_with_time_zone updated_at
+  timestamp_with_time_zone decided_at
+  jsonb image_errors
+  integer retry_count
+  timestamp_with_time_zone next_attempt_at
+  timestamp_with_time_zone held_at
+  text hold_reason
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
+  character_64_ content_hash
+  boolean backfill
 }
 ```
 
