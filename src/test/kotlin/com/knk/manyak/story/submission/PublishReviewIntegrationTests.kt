@@ -178,6 +178,25 @@ class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
     }
 
     @Test
+    fun `일괄 검수 행의 승인은 아무것도 바꾸지 않고 스냅샷 갱신과 색인 요청과 완료 이벤트를 내지 않는다`() {
+        // MODERATION 4-1-15 승인: 아무것도 바꾸지 않고 알리지 않음. 새 완성본의 승인은 첫 시험이 스냅샷과 색인을 본다.
+        val owner = member()
+        val story = stories.save(Story(userId = owner.id, title = "기존 공개본"))
+        val row = rows.save(StorySubmission(userId = owner.id, storyId = story.id, kind = SubmissionKind.PUBLISH, payload = "{}", backfill = true))
+        assertThat(snapshots.findById(story.id)).isEmpty
+
+        approve(row)
+
+        val saved = reload(story)
+        assertThat(saved.publishReviewStatus).isNull()
+        assertThat(saved.visibility).isEqualTo(StoryVisibility.PUBLIC)
+        assertThat(rows.findById(row.id).orElseThrow().status).isEqualTo(SubmissionStatus.APPROVED)
+        assertThat(snapshots.findById(story.id)).isEmpty
+        assertThat(events.stream(StoryIndexRequestedEvent::class.java).filter { it.storyId == story.id }.count()).isZero()
+        assertThat(events.stream(StoryModerationCompleted::class.java).count()).isZero()
+    }
+
+    @Test
     fun `비공개 완성은 REQUIRED만 남기고 공개 검수 행을 만들지 않는다`() {
         val story = complete(member(), StoryVisibility.PRIVATE)
         assertThat(story.publishReviewStatus).isEqualTo(PublishReviewStatus.REQUIRED)

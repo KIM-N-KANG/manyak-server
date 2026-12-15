@@ -110,6 +110,12 @@ class PublishReviewService(
     @Transactional(propagation = Propagation.MANDATORY)
     fun decided(row: StorySubmission, story: Story, status: SubmissionStatus): StoryModerationCompleted? {
         val before = story.publishReviewStatus
+        if (status == SubmissionStatus.APPROVED && row.backfill) {
+            // 일괄 검수 승인은 이미 공개 중인 스토리에 아무것도 바꾸지 않고 알리지 않는다(MODERATION 4-1-15).
+            // 표시가 없으므로 지울 것도 없고, 스냅샷과 색인도 그대로다. 종료 로그만 남긴다.
+            events.publishEvent(PublishReviewCompleted(story.publicId, row.publicId, status, before == null, story.visibility))
+            return null
+        }
         if (status == SubmissionStatus.APPROVED) {
             story.publishReviewStatus = null
             snapshots.refresh(story)
