@@ -204,6 +204,53 @@ class StoryTakedownPostgresTests {
             assertThat(counted("existing")).isEqualTo(existing + 1)
         }
 
+        @org.junit.jupiter.api.Test fun `PostgreSQL에서 쌍 유니크 위반만 쌍 충돌로 판정하고 공개 식별자 유니크와 외래 키 위반은 아니다`() {
+            val first = java.util.UUID.randomUUID()
+            jdbc.update("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", first, blocker.id, owner.id)
+            fun violation(sql: String, vararg args: Any) = runCatching {
+                TransactionTemplate(manager).execute { jdbc.update(sql, *args) }
+            }.exceptionOrNull() as RuntimeException
+            val pair = violation("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", java.util.UUID.randomUUID(), blocker.id, owner.id)
+            val publicId = violation("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", first, owner.id, blocker.id)
+            val foreignKey = violation("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id, story_id) VALUES (?, ?, ?, ?)", java.util.UUID.randomUUID(), owner.id, blocker.id, -1L)
+            assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(pair)).isTrue()
+            assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(publicId)).isFalse()
+            assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(foreignKey)).isFalse()
+        }
+
+        @org.junit.jupiter.api.Test fun `쌍 유니크가 아닌 무결성 위반은 그 사이 같은 쌍이 커밋돼 있어도 성공으로 덮지 않는다`() {
+            // 삽입이 외래 키 위반으로 실패하기 직전에 다른 트랜잭션이 같은 쌍을 커밋하게 만든다. 트리거가 그 트랜잭션의 권고 잠금을 기다린 뒤 위반을 낸다.
+            jdbc.execute("""
+                CREATE OR REPLACE FUNCTION test_block_fk_violation() RETURNS trigger AS ${'$'}${'$'}
+                BEGIN
+                  IF NEW.story_id IS NOT NULL THEN
+                    PERFORM pg_advisory_xact_lock_shared(2476);
+                    RAISE EXCEPTION 'insert or update on table "user_blocks" violates foreign key constraint "user_blocks_story_id_fkey"'
+                      USING ERRCODE = 'foreign_key_violation', CONSTRAINT = 'user_blocks_story_id_fkey';
+                  END IF;
+                  RETURN NEW;
+                END ${'$'}${'$'} LANGUAGE plpgsql
+            """.trimIndent())
+            jdbc.execute("CREATE TRIGGER test_block_fk_violation BEFORE INSERT ON user_blocks FOR EACH ROW EXECUTE FUNCTION test_block_fk_violation()")
+            try {
+                val existing = counted("existing")
+                val (_, blocked) = overlap(
+                    {
+                        jdbc.execute("SELECT pg_advisory_xact_lock(2476)")
+                        jdbc.update("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", java.util.UUID.randomUUID(), blocker.id, owner.id)
+                    },
+                    { blockService.block(story.publicId.toString(), blocker.id) },
+                )
+                assertThat(blocked.exceptionOrNull()).isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+                assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(blocked.exceptionOrNull() as RuntimeException)).isFalse()
+                assertThat(rows()).isEqualTo(1) // 같은 쌍은 다른 트랜잭션의 행으로 남아 있다.
+                assertThat(counted("existing")).isEqualTo(existing)
+            } finally {
+                jdbc.execute("DROP TRIGGER IF EXISTS test_block_fk_violation ON user_blocks")
+                jdbc.execute("DROP FUNCTION IF EXISTS test_block_fk_violation()")
+            }
+        }
+
         @org.junit.jupiter.api.Test fun `작성자 탈퇴가 커밋 전이면 차단은 회원 행 공유 잠금에서 기다렸다가 탈퇴를 보고 거절된다`() {
             val (withdrawn, blocked) = overlap(
                 { withdrawals.withdraw(owner.id) },

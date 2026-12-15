@@ -324,4 +324,35 @@ class AuthorBlockIntegrationTests : IntegrationTest() {
         assertThat(rows()).isEmpty()
         assertThat(listOk()["items"].size()).isZero()
     }
+
+    @Autowired private lateinit var notifier: SlackAuthorBlockNotifier
+
+    @Test fun `커밋 뒤 알림 제출이 실행기에서 거부돼도 차단은 200이고 행이 남는다`() {
+        val original = org.springframework.test.util.ReflectionTestUtils.getField(notifier, "executor")
+        org.springframework.test.util.ReflectionTestUtils.setField(notifier, "executor",
+            java.util.concurrent.Executor { throw org.springframework.core.task.TaskRejectedException("포화") })
+        try {
+            val before = meters.find(SlackAuthorBlockNotifier.METRIC_REJECTED).counter()?.count() ?: 0.0
+            blockOk()
+            assertThat(rows()).hasSize(1)
+            assertThat(meters.find(SlackAuthorBlockNotifier.METRIC_REJECTED).counter()!!.count()).isEqualTo(before + 1)
+            assertThat(slack.quietly("report")).isEmpty()
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(notifier, "executor", original)
+        }
+    }
+
+    @Test fun `H2에서도 쌍 유니크 위반만 쌍 충돌로 판정하고 공개 식별자 유니크 위반은 아니다`() {
+        val first = blocks.saveAndFlush(UserBlock(blockerUserId = me.id, blockedUserId = author.id, storyId = null))
+        val pair = runCatching { blocks.saveAndFlush(UserBlock(blockerUserId = me.id, blockedUserId = author.id, storyId = null)) }
+            .exceptionOrNull()
+        val publicId = runCatching {
+            blocks.saveAndFlush(UserBlock(publicId = first.publicId, blockerUserId = author.id, blockedUserId = me.id, storyId = null))
+        }.exceptionOrNull()
+
+        assertThat(pair).isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+        assertThat(publicId).isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+        assertThat(AuthorBlockService.isPairConflict(pair as RuntimeException)).isTrue()
+        assertThat(AuthorBlockService.isPairConflict(publicId as RuntimeException)).isFalse()
+    }
 }

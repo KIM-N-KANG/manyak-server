@@ -54,7 +54,8 @@ class AuthorBlockService(
             if (ex.statusCode == HttpStatus.NOT_FOUND) count("not_found")
             throw ex
         } catch (ex: DataIntegrityViolationException) {
-            // 같은 쌍을 동시에 넣은 경합이면 먼저 커밋된 행이 있다. 없으면 다른 무결성 오류다.
+            // 쌍 유니크 위반일 때만 같은 쌍을 동시에 넣은 경합이다. 다른 제약 위반은 그 사이 같은 쌍이 생겼어도 실패로 올린다.
+            if (!isPairConflict(ex)) throw ex
             readTx.execute { existingAfterConflict(storyId, requesterId) } ?: throw ex
         }
         count(if (outcome.created) "created" else "existing")
@@ -161,6 +162,22 @@ class AuthorBlockService(
 
     companion object {
         const val METRIC = "story.author_block.requests"
+        private const val PAIR_CONSTRAINT = "uq_user_blocks_pair"
+        private const val UNIQUE_VIOLATION = "23505"
+
+        /**
+         * 쌍 유니크(`uq_user_blocks_pair`) 위반인지. 원인 사슬에 SQLState 23505(두 DB 공통)가 있고 위반한 제약 이름이 쌍 제약일 때만 참이다.
+         * 제약 이름은 Hibernate가 방언별로 뽑은 값을 먼저 쓰고 없으면 드라이버 메시지에서 찾는다. PostgreSQL은 제약 이름 그대로
+         * (`uq_user_blocks_pair`), H2는 대문자 인덱스 이름(`PUBLIC.UQ_USER_BLOCKS_PAIR_INDEX_8 ON ...`)이라 소문자로 바꿔 포함 여부를 본다.
+         * 공개 식별자 유니크(`uq_user_blocks_public_id`)는 이름이 달라 거짓이다.
+         */
+        fun isPairConflict(ex: RuntimeException): Boolean {
+            val causes = generateSequence<Throwable>(ex) { it.cause }.take(16).toList()
+            val sql = causes.filterIsInstance<java.sql.SQLException>().firstOrNull { it.sqlState == UNIQUE_VIOLATION } ?: return false
+            val name = causes.filterIsInstance<org.hibernate.exception.ConstraintViolationException>().firstNotNullOfOrNull { it.constraintName }
+                ?: sql.message
+            return name?.lowercase()?.contains(PAIR_CONSTRAINT) == true
+        }
         const val DEFAULT_LIMIT = 20
         const val MAX_LIMIT = 50
     }
