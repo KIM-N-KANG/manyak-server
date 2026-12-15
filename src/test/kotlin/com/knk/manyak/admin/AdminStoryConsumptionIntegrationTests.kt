@@ -84,6 +84,13 @@ class AdminStoryConsumptionIntegrationTests : AdminMetricsIntegrationTest() {
         assertThat(read("?from=2020-01-01&to=2020-01-01")["publicStories"].asLong()).isEqualTo(3)
     }
 
+    @Test fun `공개 수는 공개 검수 표시를 보지 않아 승인 전 간편 제작 공개본도 센다`() {
+        // MODERATION 4-1-14 관리자 통계, ADMIN 4-1-26 공개 스토리 정의(KNK-2478).
+        story()
+        stories.saveAndFlush(story().apply { publishReviewStatus = com.knk.manyak.story.dto.PublishReviewStatus.PENDING })
+        assertThat(read("?from=2026-10-20&to=2026-10-20")["publicStories"].asLong()).isEqualTo(2)
+    }
+
     @Test fun `소비는 본인 게스트 삭제 팀 채팅을 제외하고 비공개 삭제 스토리를 순위에 포함한다`() {
         val s = story()
         val d = user(); val e = user()

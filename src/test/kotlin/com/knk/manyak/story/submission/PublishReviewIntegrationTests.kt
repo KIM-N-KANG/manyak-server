@@ -335,6 +335,22 @@ class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
         service.update(story.publicId.toString(), UpdateStoryRequest(visibility = StoryVisibility.PUBLIC), owner.id)
         assertThat(reload(story).publishReviewStatus).isEqualTo(PublishReviewStatus.PENDING)
         assertThat(rows.findAll().map { it.kind }).containsExactly(SubmissionKind.PUBLISH)
+        // 끝난 수정본 반려 행은 지워져 미승인 목록에서도 사라진다(MODERATION 5-5-11 수정 반려 뒤 공개 전환).
+        assertThat(service.list(owner.id, 20)).isEmpty()
+    }
+
+    @Test
+    fun `공개 검수 대기 중에는 표지와 인물 이미지 삭제가 409다`() {
+        val owner = member()
+        val story = complete(owner)
+        assertThat(publishRow(story)!!.status).isEqualTo(SubmissionStatus.PENDING)
+        val base = "/api/v1/stories/${story.publicId}"
+        client.delete().uri("$base/thumbnail").header("Authorization", bearer(owner)).exchange().expectStatus().isEqualTo(409)
+        client.delete().uri("$base/characters/${UUID.randomUUID()}/images/${UUID.randomUUID()}").header("Authorization", bearer(owner))
+            .exchange().expectStatus().isEqualTo(409)
+
+        approve(publishRow(story)!!)
+        client.delete().uri("$base/thumbnail").header("Authorization", bearer(owner)).exchange().expectStatus().isNoContent
     }
 
     @Test
