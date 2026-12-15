@@ -13,7 +13,7 @@ import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 /**
- * 실제 PostgreSQL에서 V135(간편 제작 공개 검수)의 채움과 체크 제약, 소유 회원 없는 행의 관리자 조회를 확인한다
+ * 실제 PostgreSQL에서 V136(간편 제작 공개 검수)의 채움과 체크 제약, 소유 회원 없는 행의 관리자 조회를 확인한다
  * (MODERATION 5-5-11 저장소 제약, 5-5-12 마이그레이션). 테스트 프로필의 H2는 Flyway를 건너뛰어 이 검증을 대신하지 못한다.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -61,7 +61,7 @@ class PublishReviewPostgresTests {
         assertThat(flag("generalPrivate")).isNull()
 
         // 승인으로 지운 표시는 재실행이 되살리지 않는다(승인 제출본이 있어 제외). 이미 채운 값도 그대로다.
-        val fill = java.io.File("src/main/resources/db/migration/V135__simple_story_publish_review.sql").readText()
+        val fill = java.io.File("src/main/resources/db/migration/V136__simple_story_publish_review.sql").readText()
             .substringAfter("-- 4)").substringAfter("\n").substringAfter("\n")
         jdbc.update("UPDATE stories SET publish_review_status = 'REJECTED' WHERE id = ?", stories.getValue("unreviewedPrivate"))
         assertThat(jdbc.update(fill)).isEqualTo(0)
