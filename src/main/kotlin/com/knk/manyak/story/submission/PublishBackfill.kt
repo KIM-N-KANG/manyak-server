@@ -6,7 +6,9 @@ import com.knk.manyak.story.dto.PublishReviewGate
 import com.knk.manyak.story.repository.StoryRepository
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
+import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -62,9 +64,12 @@ class PublishBackfillStore(private val jdbc: JdbcTemplate) {
         ORDER BY COALESCE(held_at, decided_at) DESC, id DESC LIMIT ?
     """.trimIndent(), { rs, _ -> rs.getInt("held") == 1 }, limit).takeWhile { it }.size
 
-    /** 대상 스토리의 내부 ID 오름차순 [limit]건. */
-    fun targets(limit: Int): List<Long> =
-        jdbc.queryForList("SELECT s.id FROM stories s WHERE $TARGET ORDER BY s.id LIMIT ?", Long::class.java, limit).filterNotNull()
+    /** 대상 스토리의 내부 ID 오름차순 [limit]건. [skip]은 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리다. */
+    fun targets(limit: Int, skip: Collection<Long> = emptyList()): List<Long> {
+        val excluded = if (skip.isEmpty()) "" else " AND s.id NOT IN (${skip.joinToString(",") { "?" }})"
+        return jdbc.queryForList("SELECT s.id FROM stories s WHERE $TARGET$excluded ORDER BY s.id LIMIT ?", Long::class.java,
+            *(skip.map { it as Any } + limit).toTypedArray()).filterNotNull()
+    }
 
     fun isTarget(storyId: Long): Boolean =
         jdbc.queryForObject("SELECT count(*) FROM stories s WHERE s.id = ? AND $TARGET", Int::class.java, storyId)!! > 0
@@ -117,12 +122,17 @@ class PublishBackfillPauseNotifier(
 
 enum class PublishBackfillState { DISABLED, PAUSED, FULL, EXHAUSTED, ENQUEUED }
 enum class PublishBackfillPause { DEADLINE, CONSECUTIVE_FAILURES }
-data class PublishBackfillRun(val state: PublishBackfillState, val inserted: Int = 0, val skippedConflict: Int = 0, val pendingBefore: Int = 0)
+data class PublishBackfillRun(val state: PublishBackfillState, val inserted: Int = 0, val skippedConflict: Int = 0, val pendingBefore: Int = 0, val failed: Int = 0)
 
 /**
  * 기존 간편 제작 공개본 일괄 검수 채우기(MODERATION 4-1-15, 결정 16, 20). 설정이 켜진 인스턴스가 주기마다 대기 중인 일괄 검수 행이
  * 상한 미만일 때만 차이만큼 넣는다. 마감과 연속 실패 정지는 DB 상태와 시각으로 판정해 재기동해도 유지된다.
  * 정지와 소진 로그는 상태가 바뀐 첫 주기에만 남긴다.
+ *
+ * 한 스토리의 삽입이 DB 장애가 아닌 예외(폼 조립 실패 등)로 실패하면 경고와 지표를 남기고 그 스토리를 이 인스턴스에서 기억해
+ * 다음 대상으로 넘어간다. 대상은 내부 ID 오름차순이라 기억하지 않으면 매 주기 같은 스토리에서 멈춘다. DB 표시 대신 메모리에 두어
+ * 마이그레이션이 없고, 인스턴스마다 한 번씩, 재기동 뒤 한 번 다시 시도한다. 삽입 실패는 행이 없어 연속 실패 정지(최근 끝나거나
+ * 보류된 행) 판정에 들어가지 않는다(4-1-15). DB 장애는 모든 스토리를 건너뛰게 만들지 않도록 주기를 끝내고 다음 주기에 다시 한다.
  */
 @Component
 class PublishBackfillJob(
@@ -130,10 +140,12 @@ class PublishBackfillJob(
     private val store: PublishBackfillStore,
     private val writer: PublishBackfillWriter,
     private val notifier: PublishBackfillPauseNotifier,
+    private val meters: MeterRegistry,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private var pause: PublishBackfillPause? = null
     private var exhausted = false
+    private val failedStories = mutableSetOf<Long>()
 
     @Scheduled(fixedDelayString = "\${manyak.moderation.publish-backfill.interval:60000}",
         initialDelayString = "\${manyak.moderation.publish-backfill.interval:60000}")
@@ -158,7 +170,7 @@ class PublishBackfillJob(
         val pendingBefore = store.pendingCount()
         val room = settings.maxPending - pendingBefore
         if (room <= 0) return PublishBackfillRun(PublishBackfillState.FULL, pendingBefore = pendingBefore)
-        val targets = store.targets(room)
+        val targets = store.targets(room, failedStories)
         if (targets.isEmpty()) {
             if (!exhausted) log.info("story_publish_backfill_exhausted inserted=0 skipped_conflict=0 pending_before={}", pendingBefore)
             exhausted = true
@@ -167,12 +179,36 @@ class PublishBackfillJob(
         exhausted = false
         var inserted = 0
         var skipped = 0
+        var failed = 0
         targets.forEach { storyId ->
-            val added = try { writer.enqueue(storyId) } catch (_: DataIntegrityViolationException) { false }
+            val added = try {
+                writer.enqueue(storyId)
+            } catch (_: DataIntegrityViolationException) {
+                false
+            } catch (ex: DataAccessException) {
+                throw ex
+            } catch (ex: Exception) {
+                failed(storyId, ex)
+                failed++
+                return@forEach
+            }
             if (added) inserted++ else skipped++
         }
         log.info("story_publish_backfill_enqueued inserted={} skipped_conflict={} pending_before={}", inserted, skipped, pendingBefore)
-        return PublishBackfillRun(PublishBackfillState.ENQUEUED, inserted, skipped, pendingBefore)
+        return PublishBackfillRun(PublishBackfillState.ENQUEUED, inserted, skipped, pendingBefore, failed)
+    }
+
+    private fun failed(storyId: Long, ex: Exception) {
+        failedStories += storyId
+        val error = ex.javaClass.simpleName
+        // 공개 식별자와 예외 타입만 남긴다. 예외 메시지에는 스토리 내용이 섞일 수 있다.
+        log.warn("story_publish_backfill_enqueue_failed story_public_id={} error={}", store.publicIdOf(storyId), error)
+        meters.counter(ENQUEUE_FAILURES, "error", error).increment()
+    }
+
+    companion object {
+        /** 스토리 단위 삽입 실패 건수(태그 `error` = 예외 클래스 이름). */
+        const val ENQUEUE_FAILURES = "story.publish_backfill.enqueue_failures"
     }
 
     private fun paused(reason: PublishBackfillPause, heldStreak: Int): PublishBackfillRun {
