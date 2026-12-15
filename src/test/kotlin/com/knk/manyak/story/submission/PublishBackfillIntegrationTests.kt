@@ -1,0 +1,335 @@
+package com.knk.manyak.story.submission
+
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import com.knk.manyak.auth.dto.UserStatus
+import com.knk.manyak.auth.entity.User
+import com.knk.manyak.auth.repository.UserRepository
+import com.knk.manyak.global.observability.slack.OpsSlack
+import com.knk.manyak.story.dto.PublishReviewGate
+import com.knk.manyak.story.dto.PublishReviewStatus
+import com.knk.manyak.story.dto.StoryCreationSessionStatus
+import com.knk.manyak.story.dto.StoryVisibility
+import com.knk.manyak.story.entity.Story
+import com.knk.manyak.story.entity.StoryCreationSession
+import com.knk.manyak.story.repository.StoryCreationSessionRepository
+import com.knk.manyak.story.repository.StoryRepository
+import com.knk.manyak.support.DatabaseCleaner
+import com.knk.manyak.support.MockedBoundaryIntegrationTest
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.event.ApplicationEvents
+import org.springframework.test.context.event.RecordApplicationEvents
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** 기존 간편 제작 공개본 일괄 검수(KNK-2479, MODERATION 4-1-15, 5-5-12). 채우기 작업은 설정을 바꿔 가며 직접 만든다. */
+@RecordApplicationEvents
+class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
+    @Autowired lateinit var users: UserRepository
+    @Autowired lateinit var sessions: StoryCreationSessionRepository
+    @Autowired lateinit var stories: StoryRepository
+    @Autowired lateinit var rows: StorySubmissionRepository
+    @Autowired lateinit var store: PublishBackfillStore
+    @Autowired lateinit var writer: PublishBackfillWriter
+    @Autowired lateinit var transactions: SubmissionTransactions
+    @Autowired lateinit var claims: SubmissionClaimStore
+    @Autowired lateinit var cleaner: DatabaseCleaner
+    @Autowired lateinit var jdbc: JdbcTemplate
+    @Autowired lateinit var events: ApplicationEvents
+
+    private val now = Instant.parse("2026-12-16T01:00:00Z")
+    private val deadline = now.plus(Duration.ofHours(12))
+    private val lease = Duration.ofSeconds(300)
+    private val slackPosts = mutableListOf<String>()
+    private val logs = ListAppender<ILoggingEvent>()
+    private val logger = LoggerFactory.getLogger(PublishBackfillJob::class.java) as Logger
+
+    @BeforeEach fun setUp() {
+        cleaner.cleanAll()
+        PublishReviewGate.enforced = true
+        logs.start()
+        logger.addAppender(logs)
+    }
+    @AfterEach fun tearDown() {
+        PublishReviewGate.enforced = true
+        logger.detachAppender(logs)
+    }
+
+    private fun settings(enabled: Boolean = true, maxPending: Int = 2, failureStreak: Int = 5) =
+        PublishBackfillSettings(enabled, maxPending, deadline.toString(), failureStreak, 4, Clock.fixed(now, ZoneOffset.UTC))
+    private fun job(settings: PublishBackfillSettings = settings()) = PublishBackfillJob(settings, store, writer,
+        PublishBackfillPauseNotifier(OpsSlack({ _, text -> slackPosts.add(text) }, "https://admin.test"), "https://hooks.test/moderation"))
+
+    private fun member() = users.save(User(nickname = "작가", status = UserStatus.ACTIVE))
+
+    /** 검수 없이 공개된 간편 제작 완성본. 공개 검수 도입 전의 데이터와 같다. */
+    private fun simplePublic(owner: User?, title: String = "기존 공개본"): Story {
+        val story = stories.save(Story(userId = owner?.id, title = title))
+        sessions.save(StoryCreationSession(userId = owner?.id, status = StoryCreationSessionStatus.STORY_CREATED, storyId = story.id))
+        return story
+    }
+    private fun reload(story: Story) = stories.findById(story.id).orElseThrow()
+    private fun backfillRows() = rows.findAll().filter { it.backfill }
+    private fun rowOf(story: Story) = rows.findFirstByStoryIdAndKind(story.id, SubmissionKind.PUBLISH)!!
+    private fun messages(event: String) = logs.list.map { it.formattedMessage }.filter { it.startsWith(event) }
+    /** [row]만 선점되도록 다른 대기 행의 임대를 잡아 둔 채 선점한다. */
+    private fun claim(row: StorySubmission, at: Instant = Instant.now()): SubmissionRequested {
+        jdbc.update("UPDATE story_submissions SET dispatched_at = CASE WHEN id = ? THEN NULL ELSE ? END WHERE status = 'PENDING'",
+            row.id, Timestamp.from(at))
+        return claims.claim(at, lease, 10).single { it.id == row.id }
+    }
+    private fun run(row: StorySubmission, result: ModerationResult) = transactions.finish(row.id, claim(row).attempt, result)
+
+    /** 끝난 일괄 검수 행. [held]면 보류, 아니면 승인으로 [at]에 끝난다. */
+    private fun ended(held: Boolean, at: Instant) {
+        val story = simplePublic(null, "끝난 행")
+        val row = rows.save(StorySubmission(userId = null, storyId = story.id, kind = SubmissionKind.PUBLISH, payload = "{}", backfill = true))
+        if (held) jdbc.update("UPDATE story_submissions SET held_at = ?, hold_reason = 'MODEL_CALL_FAILED' WHERE id = ?", Timestamp.from(at), row.id)
+        else jdbc.update("UPDATE story_submissions SET status = 'APPROVED', decided_at = ? WHERE id = ?", Timestamp.from(at), row.id)
+    }
+
+    @Test
+    fun `대상은 검수받지 않은 간편 제작 공개본뿐이고 표시를 바꾸지 않아 공개가 유지된다`() {
+        val owner = member()
+        val target = simplePublic(owner)
+        simplePublic(owner).also {
+            rows.save(StorySubmission(userId = owner.id, storyId = it.id, kind = SubmissionKind.UPDATE, payload = "{}", status = SubmissionStatus.APPROVED))
+        }
+        stories.save(Story(userId = owner.id, title = "일반 제작본"))
+        simplePublic(owner).also { jdbc.update("UPDATE stories SET taken_down_at = now(), takedown_reason = 'ETC' WHERE id = ?", it.id) }
+        simplePublic(owner).also { jdbc.update("UPDATE stories SET visibility = 'PRIVATE' WHERE id = ?", it.id) }
+        simplePublic(owner).also { jdbc.update("UPDATE stories SET deleted_at = now() WHERE id = ?", it.id) }
+        simplePublic(owner).also { jdbc.update("UPDATE stories SET publish_review_status = 'PENDING' WHERE id = ?", it.id) }
+        // 미승인(반려) 수정본이 있으면 미승인 유니크 인덱스 때문에 넣을 수 없어 뺀다(집계 쿼리 2).
+        simplePublic(owner).also {
+            rows.save(StorySubmission(userId = owner.id, storyId = it.id, kind = SubmissionKind.UPDATE, payload = "{}", status = SubmissionStatus.REJECTED))
+        }
+
+        val result = job(settings(maxPending = 3)).run(now)
+
+        assertThat(result.inserted).isEqualTo(1)
+        val row = backfillRows().single()
+        assertThat(row.storyId).isEqualTo(target.id)
+        assertThat(row.kind).isEqualTo(SubmissionKind.PUBLISH)
+        assertThat(row.userId).isEqualTo(owner.id)
+        assertThat(row.contentHash).hasSize(64)
+        assertThat(reload(target).publishReviewStatus).isNull()
+        assertThat(reload(target).isPubliclyListed()).isTrue()
+        assertThat(messages("story_publish_backfill_enqueued")).containsExactly(
+            "story_publish_backfill_enqueued inserted=1 skipped_conflict=0 pending_before=0")
+        // 접수 로그(story_publish_review_requested)는 간편 제작 완성과 공개 전환에만 남는다.
+        assertThat(events.stream(PublishReviewRequested::class.java).count()).isZero()
+    }
+
+    @Test
+    fun `대기 중인 일괄 검수 행이 상한 미만일 때 차이만큼만 넣고 보류 행은 세지 않는다`() {
+        val targets = (1..10).map { simplePublic(null, "대상 $it") }
+        rows.save(StorySubmission(userId = null, storyId = targets[0].id, kind = SubmissionKind.PUBLISH, payload = "{}", backfill = true))
+        ended(held = true, at = now.minusSeconds(60))
+
+        val first = job().run(now)
+        assertThat(first.inserted).isEqualTo(1)
+        assertThat(first.pendingBefore).isEqualTo(1)
+        assertThat(backfillRows().map { it.storyId }).contains(targets[1].id).doesNotContain(targets[2].id)
+
+        val full = job().run(now)
+        assertThat(full.state).isEqualTo(PublishBackfillState.FULL)
+        assertThat(full.inserted).isZero()
+    }
+
+    @Test
+    fun `대상이 없으면 소진 로그를 한 번 남기고 넣지 않는다`() {
+        val job = job()
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(backfillRows()).isEmpty()
+        assertThat(messages("story_publish_backfill_exhausted")).containsExactly(
+            "story_publish_backfill_exhausted inserted=0 skipped_conflict=0 pending_before=0")
+    }
+
+    @Test
+    fun `최근 끝난 일괄 검수 행 N-1건만 보류면 계속 넣는다`() {
+        ended(held = false, at = now.minusSeconds(600))
+        (1..4).forEach { ended(held = true, at = now.minusSeconds(60L * it)) }
+        val target = simplePublic(null)
+
+        val result = job().run(now)
+
+        assertThat(result.state).isEqualTo(PublishBackfillState.ENQUEUED)
+        assertThat(rowOf(target).backfill).isTrue()
+        assertThat(messages("story_publish_backfill_paused")).isEmpty()
+        assertThat(slackPosts).isEmpty()
+    }
+
+    @Test
+    fun `최근 끝난 일괄 검수 행 N건이 모두 보류면 멈추고 로그와 Slack을 한 번 남기며 해제하면 다시 넣는다`() {
+        ended(held = false, at = now.minusSeconds(3600))
+        (1..5).forEach { ended(held = true, at = now.minusSeconds(60L * it)) }
+        val target = simplePublic(null)
+        val job = job()
+
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.PAUSED)
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.PAUSED)
+        // DB 상태로 판정하므로 재기동한 인스턴스도 멈춘다.
+        assertThat(job().run(now).state).isEqualTo(PublishBackfillState.PAUSED)
+        assertThat(rows.findFirstByStoryIdAndKind(target.id, SubmissionKind.PUBLISH)).isNull()
+        assertThat(messages("story_publish_backfill_paused").distinct()).containsExactly(
+            "story_publish_backfill_paused reason=CONSECUTIVE_FAILURES held_streak=5")
+        assertThat(slackPosts.first()).startsWith("*일괄 검수 정지 연속 보류 5건*")
+
+        // 관리자 해제는 행을 대기로 돌린다. 최근 끝난 5건에 승인 행이 들어와 조건이 풀린다.
+        jdbc.update("UPDATE story_submissions SET held_at = NULL, hold_reason = NULL WHERE id = (SELECT MIN(id) FROM story_submissions WHERE held_at IS NOT NULL)")
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.ENQUEUED)
+        assertThat(rowOf(target).backfill).isTrue()
+        assertThat(messages("story_publish_backfill_paused")).hasSize(2)
+        assertThat(slackPosts).hasSize(2)
+    }
+
+    @Test
+    fun `마감 직전까지는 넣고 마감부터는 넣지 않으며 정지 로그는 한 번이다`() {
+        val first = simplePublic(null, "첫째")
+        val job = job(settings(maxPending = 1))
+
+        assertThat(job.run(deadline.minusMillis(1)).inserted).isEqualTo(1)
+        val inserted = rowOf(first)
+        simplePublic(null, "둘째")
+        jdbc.update("UPDATE story_submissions SET status = 'APPROVED', decided_at = now() WHERE id = ?", inserted.id)
+
+        assertThat(job.run(deadline).state).isEqualTo(PublishBackfillState.PAUSED)
+        assertThat(job.run(deadline.plusSeconds(60)).state).isEqualTo(PublishBackfillState.PAUSED)
+        assertThat(backfillRows()).hasSize(1)
+        assertThat(messages("story_publish_backfill_paused")).containsExactly("story_publish_backfill_paused reason=DEADLINE held_streak=0")
+        assertThat(slackPosts).isEmpty()
+    }
+
+    @Test
+    fun `일괄 검수 설정이 꺼지면 넣지 않는다`() {
+        simplePublic(null)
+        assertThat(job(settings(enabled = false)).run(now).state).isEqualTo(PublishBackfillState.DISABLED)
+        assertThat(backfillRows()).isEmpty()
+    }
+
+    @Test
+    fun `실행 중 공개 검수 설정을 끄면 더 넣지 않고 이미 넣은 행은 끝까지 실행된다`() {
+        val owner = member()
+        val first = simplePublic(owner, "첫째")
+        val second = simplePublic(owner, "둘째")
+        val job = job()
+        assertThat(job.run(now).inserted).isEqualTo(2)
+        val third = simplePublic(owner, "셋째")
+        jdbc.update("UPDATE story_submissions SET status = 'APPROVED', decided_at = now() WHERE story_id = ?", second.id)
+
+        PublishReviewGate.enforced = false
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.DISABLED)
+        assertThat(rows.findFirstByStoryIdAndKind(third.id, SubmissionKind.PUBLISH)).isNull()
+
+        // 이미 넣은 행은 설정과 무관하게 실행되고 반려면 비공개가 된다.
+        run(rowOf(first), ModerationResult("REJECTED", listOf(ModerationIssue("title", "TEXT", "EXTREME_GORE", "잔혹")), null))
+        assertThat(reload(first).visibility).isEqualTo(StoryVisibility.PRIVATE)
+        assertThat(reload(first).publishReviewStatus).isEqualTo(PublishReviewStatus.REJECTED)
+    }
+
+    @Test
+    fun `승인은 아무것도 바꾸지 않고 알리지 않으며 다음 주기 대상에서 빠진다`() {
+        val owner = member()
+        val story = simplePublic(owner)
+        job().run(now)
+        run(rowOf(story), ModerationResult("APPROVED", emptyList(), null))
+
+        val approved = reload(story)
+        assertThat(approved.publishReviewStatus).isNull()
+        assertThat(approved.visibility).isEqualTo(StoryVisibility.PUBLIC)
+        assertThat(approved.isPubliclyListed()).isTrue()
+        assertThat(events.stream(StoryModerationCompleted::class.java).count()).isZero()
+        assertThat(job().run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+    }
+
+    @Test
+    fun `회원 소유 반려는 비공개와 완료 이벤트, 게스트 소유 반려는 알림 없이 비공개로 남는다`() {
+        val owner = member()
+        val owned = simplePublic(owner, "회원 소유")
+        val guest = simplePublic(null, "게스트 소유")
+        job().run(now)
+        val rejection = ModerationResult("REJECTED", listOf(ModerationIssue("title", "TEXT", "EXTREME_GORE", "잔혹")), null)
+
+        run(rowOf(owned), rejection)
+        run(rowOf(guest), rejection)
+
+        listOf(owned, guest).map(::reload).forEach {
+            assertThat(it.publishReviewStatus).isEqualTo(PublishReviewStatus.REJECTED)
+            assertThat(it.visibility).isEqualTo(StoryVisibility.PRIVATE)
+            assertThat(it.isPubliclyListed()).isFalse()
+        }
+        val completed = events.stream(StoryModerationCompleted::class.java).toList()
+        assertThat(completed).hasSize(1)
+        assertThat(completed.single().userId).isEqualTo(owner.id)
+        assertThat(completed.single().status).isEqualTo(SubmissionStatus.REJECTED)
+    }
+
+    @Test
+    fun `최종 실패는 실패가 아니라 실패 코드로 보류되고 공개가 유지된다`() {
+        val owner = member()
+        val image = simplePublic(owner, "영구 이미지 오류")
+        val format = simplePublic(owner, "형식 오류")
+        val retried = simplePublic(null, "재시도 소진")
+        job(settings(maxPending = 3)).run(now)
+
+        run(rowOf(image), ModerationResult("REJECTED", emptyList(), "IMAGE_INVALID", listOf(ModerationImageError("thumbnailUrl", "IMAGE_INVALID"))))
+        val formatWork = claim(rowOf(format))
+        transactions.fail(formatWork.id, formatWork.attempt, "MODERATION_UNAVAILABLE", retryAllowed = false)
+        val retriedRow = rowOf(retried)
+        repeat(3) {
+            val due = rows.findById(retriedRow.id).orElseThrow().nextAttemptAt ?: Instant.now()
+            val work = claim(retriedRow, due)
+            transactions.fail(retriedRow.id, work.attempt, "MODEL_CALL_FAILED")
+        }
+
+        mapOf(image to "IMAGE_INVALID", format to "MODERATION_UNAVAILABLE", retried to "MODEL_CALL_FAILED").forEach { (story, code) ->
+            val row = rowOf(story)
+            assertThat(row.status).isEqualTo(SubmissionStatus.PENDING)
+            assertThat(row.heldAt).isNotNull()
+            assertThat(row.holdReason).isEqualTo(code)
+            assertThat(reload(story).publishReviewStatus).isNull()
+            assertThat(reload(story).isPubliclyListed()).isTrue()
+        }
+        assertThat(events.stream(SubmissionHeld::class.java).toList().map { it.reason })
+            .containsExactlyInAnyOrder("IMAGE_INVALID", "MODERATION_UNAVAILABLE", "MODEL_CALL_FAILED")
+        assertThat(events.stream(StoryModerationCompleted::class.java).count()).isZero()
+    }
+
+    @Test
+    fun `두 인스턴스가 같은 대상을 동시에 넣어도 한 행만 남고 주기는 예외 없이 끝난다`() {
+        val target = simplePublic(null)
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        val results = (1..2).map { pool.submit<PublishBackfillRun> { start.await(); job().run(now) } }
+        start.countDown()
+        val runs = results.map { it.get(30, TimeUnit.SECONDS) }
+        pool.shutdown()
+
+        assertThat(rows.findAll().filter { it.storyId == target.id }).hasSize(1)
+        assertThat(runs.sumOf { it.inserted }).isEqualTo(1)
+    }
+
+    @Test
+    fun `대상 확인 뒤 다른 인스턴스가 먼저 넣은 스토리는 충돌로 건너뛴다`() {
+        val target = simplePublic(null)
+        rows.save(StorySubmission(userId = null, storyId = target.id, kind = SubmissionKind.PUBLISH, payload = "{}", backfill = true,
+            status = SubmissionStatus.APPROVED))
+        assertThat(writer.enqueue(target.id)).isFalse()
+        assertThat(rows.findAll().filter { it.storyId == target.id }).hasSize(1)
+    }
+}

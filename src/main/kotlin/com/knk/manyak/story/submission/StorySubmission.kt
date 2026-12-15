@@ -100,5 +100,6 @@ interface StorySubmissionRepository : JpaRepository<StorySubmission, Long> {
 
 data class SubmissionAccepted(val submissionId: String, val status: SubmissionStatus = SubmissionStatus.PENDING)
 data class SubmissionMetadata(val submissionId: String, val status: SubmissionStatus, val issues: List<ModerationIssue>, val errorCode: String?, val imageErrors: List<SubmissionImageError>)
-data class SubmissionRequested(val id: Long, val attempt: Int)
+/** 선점 1회. [kind]와 [backfill]은 실행 스팬의 태그로만 쓴다(MODERATION 5-4-5). */
+data class SubmissionRequested(val id: Long, val attempt: Int, val kind: SubmissionKind? = null, val backfill: Boolean = false)
 data class StoryModerationCompleted(val userId: Long, val submissionId: String, val storyId: String?, val status: SubmissionStatus, val attempt: Int, val title: String)
