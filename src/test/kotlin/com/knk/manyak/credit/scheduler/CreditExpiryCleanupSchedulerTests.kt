@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
 import java.time.Clock
@@ -23,9 +24,22 @@ class CreditExpiryCleanupSchedulerTests {
         lotRepository,
         walletService,
         StructuredLogger(),
-        Clock.fixed(now, ZoneOffset.UTC),
         batchSize = 2,
+        clock = Clock.fixed(now, ZoneOffset.UTC),
     )
+
+    @Test
+    fun `Clock 빈이 없는 기본 컨텍스트에서도 스케줄러 빈을 만든다`() {
+        ApplicationContextRunner()
+            .withBean(CreditLotRepository::class.java, { lotRepository })
+            .withBean(CreditWalletService::class.java, { walletService })
+            .withBean(StructuredLogger::class.java)
+            .withBean(CreditExpiryCleanupScheduler::class.java)
+            .run { context ->
+                assertThat(context).hasNotFailed()
+                assertThat(context).hasSingleBean(CreditExpiryCleanupScheduler::class.java)
+            }
+    }
 
     @Test
     fun `배치는 후보 회원을 중복 제거하고 회원 실패 뒤에도 다음 회원을 처리한다`() {

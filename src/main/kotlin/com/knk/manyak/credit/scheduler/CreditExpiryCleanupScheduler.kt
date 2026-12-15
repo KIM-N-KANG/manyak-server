@@ -21,8 +21,8 @@ class CreditExpiryCleanupScheduler(
     private val lotRepository: CreditLotRepository,
     private val walletService: CreditWalletService,
     private val structuredLogger: StructuredLogger,
-    private val clock: Clock,
     @Value("\${manyak.credit.expiry-cleanup.batch-size:1000}") private val batchSize: Int,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     init {
         require(batchSize > 0) { "만료 정리 배치 크기는 양수여야 합니다: $batchSize" }
