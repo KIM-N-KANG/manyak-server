@@ -49,6 +49,7 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
     @Autowired lateinit var cleaner: DatabaseCleaner
     @Autowired lateinit var jdbc: JdbcTemplate
     @Autowired lateinit var events: ApplicationEvents
+    @Autowired lateinit var images: SubmissionImages
 
     private val now = Instant.parse("2026-12-16T01:00:00Z")
     private val deadline = now.plus(Duration.ofHours(12))
@@ -331,5 +332,47 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
             status = SubmissionStatus.APPROVED))
         assertThat(writer.enqueue(target.id)).isFalse()
         assertThat(rows.findAll().filter { it.storyId == target.id }).hasSize(1)
+    }
+
+    /** 실행기를 끝까지 돌린다. 재시도 예약이 있으면 그 시각에 다시 선점해 회차마다 같은 클라이언트를 부른다. */
+    private fun execute(story: Story, client: StoryModerationClient, times: Int) {
+        val row = rowOf(story)
+        repeat(times) {
+            val due = rows.findById(row.id).orElseThrow().nextAttemptAt ?: Instant.now()
+            SubmissionExecutor(transactions, client, images).run(claim(row, due))
+        }
+    }
+
+    @Test
+    fun `실행기의 시간 초과, 예외, 모델 장애 응답, 형식 오류는 모두 반려가 아니라 보류로 끝나 공개가 유지된다`() {
+        val owner = member()
+        val timeout = simplePublic(owner, "시간 초과")
+        val crash = simplePublic(owner, "예외")
+        val model = simplePublic(null, "모델 장애")
+        val format = simplePublic(null, "형식 오류")
+        job(settings(maxPending = 3)).run(now)
+
+        execute(timeout, { throw org.springframework.web.client.ResourceAccessException("timeout") }, 3)
+        execute(crash, { throw IllegalStateException("boom") }, 3)
+        execute(model, { ModerationResult("REJECTED", emptyList(), "MODEL_CALL_FAILED") }, 3)
+        // 보류 행은 상한에 세지 않으므로 다음 주기에 넷째가 들어간다.
+        job(settings(maxPending = 3)).run(now)
+        // 위반 항목이 보이는 형식 오류는 일반 행이면 재시도 없이 실패로 끝난다.
+        execute(format, { ModerationResult("SOMETHING", listOf(ModerationIssue("title", "TEXT", "DRUGS", "사유")), null) }, 1)
+
+        mapOf(timeout to "MODERATION_UNAVAILABLE", crash to "MODERATION_UNAVAILABLE", model to "MODEL_CALL_FAILED", format to "MODERATION_UNAVAILABLE")
+            .forEach { (story, code) ->
+                val row = rowOf(story)
+                assertThat(row.backfill).isTrue()
+                assertThat(row.status).describedAs(story.title).isEqualTo(SubmissionStatus.PENDING)
+                assertThat(row.heldAt).describedAs(story.title).isNotNull()
+                assertThat(row.holdReason).describedAs(story.title).isEqualTo(code)
+                assertThat(reload(story).publishReviewStatus).isNull()
+                assertThat(reload(story).visibility).isEqualTo(StoryVisibility.PUBLIC)
+                assertThat(reload(story).isPubliclyListed()).isTrue()
+            }
+        assertThat(events.stream(SubmissionHeld::class.java).count()).isEqualTo(4)
+        assertThat(events.stream(SubmissionHeld::class.java).toList().map { it.kind }.distinct()).containsExactly(SubmissionKind.PUBLISH)
+        assertThat(events.stream(StoryModerationCompleted::class.java).count()).isZero()
     }
 }
