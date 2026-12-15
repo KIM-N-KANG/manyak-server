@@ -59,8 +59,7 @@ class StorySubmissionService(
         if (publishRow != null) {
             // 일괄 검수 행(표시 없음)이 대기 중이면 내용 수정은 대기 중이라 거절한다. 그 밖에는 공개 검수 행을 지우고 수정본으로 접수한다.
             if (publishPending && story.publishReviewStatus == null) conflict()
-            submissions.delete(publishRow)
-            submissions.flush()
+            publishReviews.discard(publishRow, story)
         }
         requireNoPending(story.id)
         val previous = submissions.findFirstByStoryIdAndStatusNotAndKindNotOrderByCreatedAtDescIdDesc(story.id, SubmissionStatus.APPROVED, SubmissionKind.PUBLISH)

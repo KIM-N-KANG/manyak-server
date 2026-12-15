@@ -26,6 +26,9 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
@@ -40,6 +43,7 @@ import java.util.UUID
 
 /** 간편 제작 공개 검수(KNK-2478, MODERATION 5-5-11, STORY 5-5-10의 공개 검수 행). AI 검수는 결과를 직접 넣어 반영한다. */
 @RecordApplicationEvents
+@ExtendWith(OutputCaptureExtension::class)
 class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
     @Autowired lateinit var client: RestTestClient
     @Autowired lateinit var users: UserRepository
@@ -337,6 +341,50 @@ class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
         assertThat(rows.findAll().map { it.kind }).containsExactly(SubmissionKind.PUBLISH)
         // 끝난 수정본 반려 행은 지워져 미승인 목록에서도 사라진다(MODERATION 5-5-11 수정 반려 뒤 공개 전환).
         assertThat(service.list(owner.id, 20)).isEmpty()
+    }
+
+    private fun removedLines(output: CapturedOutput) = output.out.lines().filter { it.contains("moderation_finished_submission_removed") }
+
+    @Test
+    fun `끝난 미승인 행을 지우기 전에 식별자와 결과와 사유 분류만 구조화 로그 한 줄로 남긴다`(output: CapturedOutput) {
+        val owner = member()
+        // 수정본 반려 뒤 공개 전환: 끝난 UPDATE 행
+        val edited = complete(owner)
+        service.update(edited.publicId.toString(), UpdateStoryRequest(title = "고친 제목"), owner.id)
+        val update = rows.findAll().single()
+        reject(update)
+        service.update(edited.publicId.toString(), UpdateStoryRequest(visibility = StoryVisibility.PUBLIC), owner.id)
+        // 공개 검수 실패본 뒤 공개 전환: 끝난 PUBLISH 행
+        val failed = complete(owner)
+        val failedRow = publishRow(failed)!!
+        run(failedRow, ModerationResult("REJECTED", emptyList(), "IMAGE_INVALID", listOf(ModerationImageError("thumbnailUrl", "IMAGE_INVALID"))))
+        service.update(failed.publicId.toString(), UpdateStoryRequest(visibility = StoryVisibility.PUBLIC), owner.id)
+        // 공개 검수 반려본 뒤 내용 수정: 끝난 PUBLISH 행
+        val rejected = complete(owner)
+        val rejectedRow = publishRow(rejected)!!
+        reject(rejectedRow)
+        service.update(rejected.publicId.toString(), UpdateStoryRequest(title = "다시 고친 제목"), owner.id)
+
+        val lines = removedLines(output)
+        assertThat(lines).hasSize(3)
+        val updateLine = lines.single { it.contains("submission_public_id=${update.publicId}") }
+        assertThat(updateLine).contains("story_public_id=${edited.publicId}", "kind=UPDATE", "status=REJECTED", "error_code=null", "issue_rules=EXTREME_GORE")
+        assertThat(lines.single { it.contains("submission_public_id=${failedRow.publicId}") })
+            .contains("kind=PUBLISH", "status=FAILED", "error_code=IMAGE_INVALID", "issue_rules=-")
+        assertThat(lines.single { it.contains("submission_public_id=${rejectedRow.publicId}") })
+            .contains("kind=PUBLISH", "status=REJECTED", "issue_rules=EXTREME_GORE")
+        // 사용자 입력 원문(반려 사유 문장, 제목)과 회원 식별 정보는 남기지 않는다.
+        lines.forEach { line ->
+            assertThat(line).doesNotContain("잔혹한 묘사", "고친 제목", owner.publicId.toString(), "user_id")
+        }
+    }
+
+    @Test
+    fun `대기 중인 공개 검수 행을 내용 수정으로 바꿀 때는 끝난 행이 아니라 삭제 로그를 남기지 않는다`(output: CapturedOutput) {
+        val owner = member()
+        val story = complete(owner)
+        service.update(story.publicId.toString(), UpdateStoryRequest(title = "고친 제목"), owner.id)
+        assertThat(removedLines(output)).isEmpty()
     }
 
     @Test

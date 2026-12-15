@@ -83,7 +83,7 @@ class PublishReviewService(
         }
         if (!PublishReviewGate.enforced) {
             story.publishReviewStatus = null
-            publishRow?.takeIf { it.status != SubmissionStatus.PENDING }?.let(::remove)
+            publishRow?.takeIf { it.status != SubmissionStatus.PENDING }?.let { discard(it, story) }
             edit.updateStory(story.publicId.toString(), userId, request)
             return
         }
@@ -93,11 +93,11 @@ class PublishReviewService(
             reuseRejection(story, publishRow)
             return
         }
-        publishRow?.takeIf { it.status != SubmissionStatus.PENDING }?.let(::remove)
+        publishRow?.takeIf { it.status != SubmissionStatus.PENDING }?.let { discard(it, story) }
         // 수정본 반려로 표시가 REJECTED가 된 스토리는 미승인 행이 남아 있다. 소유자가 현재 내용의 공개를 고른 것이므로
         // 그 행을 지워 미승인 유니크 인덱스를 비운다(대기 중이면 호출자가 이미 409로 거절했다).
         submissions.findFirstByStoryIdAndStatusNotAndKindNotOrderByCreatedAtDescIdDesc(story.id, SubmissionStatus.APPROVED, SubmissionKind.PUBLISH)
-            ?.let { submissions.lockById(it.id) }?.takeIf { it.status != SubmissionStatus.PENDING }?.let(::remove)
+            ?.let { submissions.lockById(it.id) }?.takeIf { it.status != SubmissionStatus.PENDING }?.let { discard(it, story) }
         story.publishReviewStatus = PublishReviewStatus.PENDING
         edit.updateStory(story.publicId.toString(), userId, request)
         enqueue(story, PublishReviewTrigger.VISIBILITY_CHANGE, form, hash)
@@ -166,9 +166,24 @@ class PublishReviewService(
         return mapper.valueToTree<ObjectNode>(current.form).apply { putNull("submission") }
     }
 
-    private fun remove(row: StorySubmission) {
+    /**
+     * 공개 검수 경로가 기존 행을 지운다(MODERATION 4-1-14). 끝난 행(반려본, 실패본)이면 지우기 직전에 구조화 로그
+     * `moderation_finished_submission_removed`를 한 줄 남긴다(MODERATION 5-4-3). 사용자 입력 원문(반려 사유 문장, 폼)과
+     * 회원 식별 정보는 넣지 않고 사유 분류(`rule`)만 싣는다. 대기 행을 수정본으로 바꾸는 경우는 끝난 행이 아니라 남기지 않는다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun discard(row: StorySubmission, story: Story) {
+        if (row.status != SubmissionStatus.PENDING) {
+            val rules = row.issues.map { it.rule }.filter { it.isNotBlank() }.distinct().sorted()
+            log.info("moderation_finished_submission_removed story_public_id={} submission_public_id={} kind={} status={} error_code={} issue_rules={}",
+                story.publicId, row.publicId, row.kind, row.status, row.errorCode, rules.joinToString(",").ifEmpty { "-" })
+        }
         submissions.delete(row)
         entityManager.flush()
+    }
+
+    private companion object {
+        val log = LoggerFactory.getLogger(PublishReviewService::class.java)
     }
 }
 
