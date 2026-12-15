@@ -116,4 +116,10 @@ object ApiErrorCodes {
      * 그 신원으로 **로그인**은 여전히 가능하다(재가입 경로가 받는다) — 막히는 건 다른 계정에 붙이는 것뿐이다.
      */
     const val SOCIAL_ACCOUNT_WITHDRAWN = "SOCIAL_ACCOUNT_WITHDRAWN"
+
+    /** 작성자 차단(400): 요청자 본인의 스토리로 차단을 요청했다(MODERATION 4-2-11). */
+    const val CANNOT_BLOCK_SELF = "CANNOT_BLOCK_SELF"
+
+    /** 작성자 차단(400): 게스트 소유, 공식 계정, 탈퇴한 작성자의 스토리라 차단할 수 없다(MODERATION 4-2-11). */
+    const val AUTHOR_NOT_BLOCKABLE = "AUTHOR_NOT_BLOCKABLE"
 }

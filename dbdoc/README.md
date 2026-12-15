@@ -68,6 +68,7 @@
 | [public.home_sections](public.home_sections.md) | 11 |  | BASE TABLE |
 | [public.home_section_genres](public.home_section_genres.md) | 2 |  | BASE TABLE |
 | [public.home_section_stories](public.home_section_stories.md) | 3 |  | BASE TABLE |
+| [public.user_blocks](public.user_blocks.md) | 6 |  | BASE TABLE |
 
 ## Relations
 
@@ -150,6 +151,9 @@ erDiagram
 "public.home_section_genres" }o--|| "public.home_sections" : "FOREIGN KEY (section_id) REFERENCES home_sections(id) ON DELETE CASCADE"
 "public.home_section_stories" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.home_section_stories" }o--|| "public.home_sections" : "FOREIGN KEY (section_id) REFERENCES home_sections(id) ON DELETE CASCADE"
+"public.user_blocks" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE SET NULL"
+"public.user_blocks" }o--|| "public.users" : "FOREIGN KEY (blocked_user_id) REFERENCES users(id) ON DELETE CASCADE"
+"public.user_blocks" }o--|| "public.users" : "FOREIGN KEY (blocker_user_id) REFERENCES users(id) ON DELETE CASCADE"
 
 "public.story_creation_tags" {
   bigint id
@@ -859,6 +863,14 @@ erDiagram
   bigint section_id FK
   bigint story_id FK
   integer sort_order
+}
+"public.user_blocks" {
+  bigint id
+  uuid public_id
+  bigint blocker_user_id FK
+  bigint blocked_user_id FK
+  bigint story_id FK
+  timestamp_with_time_zone created_at
 }
 ```
 
