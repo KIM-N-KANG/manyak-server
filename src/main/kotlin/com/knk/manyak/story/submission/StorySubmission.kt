@@ -86,7 +86,8 @@ interface StorySubmissionRepository : JpaRepository<StorySubmission, Long> {
     fun lockPendingForStory(storyId: Long): List<StorySubmission>
     fun existsByStoryIdAndStatus(storyId: Long, status: SubmissionStatus): Boolean
     fun findFirstByStoryIdAndStatusNotAndKindNotOrderByCreatedAtDescIdDesc(storyId: Long, status: SubmissionStatus, kind: SubmissionKind): StorySubmission?
-    fun findFirstByStoryIdAndKind(storyId: Long, kind: SubmissionKind): StorySubmission?
+    /** 승인되지 않은 행은 스토리당 하나라 결과가 하나다(`uq_story_submissions_unapproved`). 승인된 공개 검수 행은 감사용으로 남아 여럿일 수 있다. */
+    fun findFirstByStoryIdAndKindAndStatusNot(storyId: Long, kind: SubmissionKind, status: SubmissionStatus): StorySubmission?
     fun findByUserIdAndStatusNotAndKindNotOrderByCreatedAtDescIdDesc(userId: Long, status: SubmissionStatus, kind: SubmissionKind, pageable: Pageable): List<StorySubmission>
     @Modifying @Query("delete from StorySubmission s where s.storyId = :storyId")
     fun deleteForStory(storyId: Long)

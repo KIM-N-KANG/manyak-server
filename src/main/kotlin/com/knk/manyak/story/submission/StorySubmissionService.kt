@@ -47,7 +47,8 @@ class StorySubmissionService(
         requireMember(userId)
         val story = ownedStory(storyId, userId, true)
         // 공개 검수 행은 미승인 수정본으로 보지 않는다. 처리는 MODERATION 4-1-2의 표를 따른다.
-        val publishRow = submissions.findFirstByStoryIdAndKind(story.id, SubmissionKind.PUBLISH)?.let { submissions.lockById(it.id) }
+        // 승인된 공개 검수 행은 감사용으로 남기므로 여기서 다루지 않는다(MODERATION 2-5, 3-2).
+        val publishRow = submissions.findFirstByStoryIdAndKindAndStatusNot(story.id, SubmissionKind.PUBLISH, SubmissionStatus.APPROVED)?.let { submissions.lockById(it.id) }
         val publishPending = publishRow?.status == SubmissionStatus.PENDING
         if (request.visibility != null && request.copy(visibility = null) == UpdateStoryRequest() &&
             !(story.takenDownAt != null && request.visibility == com.knk.manyak.story.dto.StoryVisibility.PUBLIC)) {

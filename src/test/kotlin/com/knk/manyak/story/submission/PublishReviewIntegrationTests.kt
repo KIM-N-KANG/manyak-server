@@ -88,7 +88,7 @@ class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
         return stories.findByPublicIdAndDeletedAtIsNull(UUID.fromString(json.path("id").asText()))!!
     }
 
-    private fun publishRow(story: Story) = rows.findFirstByStoryIdAndKind(story.id, SubmissionKind.PUBLISH)
+    private fun publishRow(story: Story) = rows.findFirstByStoryIdAndKindAndStatusNot(story.id, SubmissionKind.PUBLISH, SubmissionStatus.APPROVED)
     private fun reload(story: Story) = stories.findById(story.id).orElseThrow()
     private fun run(row: StorySubmission, result: ModerationResult) {
         val work = claims.claim(Instant.now(), lease, 10).single { it.id == row.id }
@@ -421,6 +421,55 @@ class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
         val owner = member()
         val story = complete(owner)
         service.update(story.publicId.toString(), UpdateStoryRequest(title = "고친 제목"), owner.id)
+        assertThat(removedLines(output)).isEmpty()
+    }
+
+    private fun publishRows(story: Story) = rows.findAll().filter { it.storyId == story.id && it.kind == SubmissionKind.PUBLISH }
+
+    @Test
+    fun `승인된 공개 검수 행은 내용 수정 뒤에도 감사용으로 남고 삭제 로그를 남기지 않는다`(output: CapturedOutput) {
+        val owner = member()
+        val story = complete(owner)
+        val approvedRow = publishRow(story)!!
+        approve(approvedRow)
+        assertThat(reload(story).publishReviewStatus).isNull()
+
+        val accepted = service.update(story.publicId.toString(), UpdateStoryRequest(title = "고친 제목"), owner.id)
+
+        assertThat(accepted).isInstanceOf(SubmissionAccepted::class.java)
+        assertThat(rows.findById(approvedRow.id).orElseThrow().status).isEqualTo(SubmissionStatus.APPROVED)
+        assertThat(rows.findAll().filter { it.storyId == story.id }.map { it.kind to it.status })
+            .containsExactlyInAnyOrder(SubmissionKind.PUBLISH to SubmissionStatus.APPROVED, SubmissionKind.UPDATE to SubmissionStatus.PENDING)
+        assertThat(removedLines(output)).isEmpty()
+    }
+
+    @Test
+    fun `승인된 공개 검수 행이 있어도 공개 전환은 새 행으로 접수하고 승인 행은 남긴다`(output: CapturedOutput) {
+        val owner = member()
+        val story = complete(owner)
+        val firstApproved = publishRow(story)!!
+        approve(firstApproved)
+        // 승인 뒤에는 표시가 비어 정상 흐름으로는 다시 REQUIRED나 REJECTED가 되지 않는다. 승인 행과 새 공개 검수 행이
+        // 함께 있을 때 접수 경로와 미승인 유일 인덱스를 확인하려고 표시를 직접 둔다.
+        stories.save(reload(story).apply { publishReviewStatus = PublishReviewStatus.REJECTED; visibility = StoryVisibility.PRIVATE })
+
+        service.update(story.publicId.toString(), UpdateStoryRequest(visibility = StoryVisibility.PUBLIC), owner.id)
+
+        assertThat(reload(story).publishReviewStatus).isEqualTo(PublishReviewStatus.PENDING)
+        val pending = publishRows(story).single { it.status == SubmissionStatus.PENDING }
+        assertThat(pending.id).isNotEqualTo(firstApproved.id)
+        assertThat(rows.findById(firstApproved.id).orElseThrow().status).isEqualTo(SubmissionStatus.APPROVED)
+        assertThat(removedLines(output)).isEmpty()
+
+        approve(pending)
+        assertThat(publishRows(story).map { it.status }).containsExactly(SubmissionStatus.APPROVED, SubmissionStatus.APPROVED)
+        assertThat(reload(story).publishReviewStatus).isNull()
+        assertThat(exposedEverywhere(story)).isTrue()
+
+        // 승인 행이 둘이어도 내용 수정은 막히지 않고 승인 행은 그대로다.
+        assertThat(service.update(story.publicId.toString(), UpdateStoryRequest(title = "고친 제목"), owner.id))
+            .isInstanceOf(SubmissionAccepted::class.java)
+        assertThat(publishRows(story)).hasSize(2)
         assertThat(removedLines(output)).isEmpty()
     }
 
