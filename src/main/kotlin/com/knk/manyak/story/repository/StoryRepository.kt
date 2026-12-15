@@ -15,6 +15,10 @@ import org.springframework.data.repository.query.Param
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * 공개 목록과 탐색 후보의 `reviewEnforced`는 공개 검수 설정([com.knk.manyak.story.dto.PublishReviewGate.enforced])이다.
+ * 참이면 공개 검수 표시가 있는 스토리를 뺀다(STORY 3-1-7 공개 여부).
+ */
 interface StoryRepository : JpaRepository<Story, Long> {
     @Query("""
         SELECT s.publicId AS publicId, s.thumbnailImageUrl AS thumbnailImageUrl,
@@ -22,11 +26,12 @@ interface StoryRepository : JpaRepository<Story, Long> {
         FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:requesterId IS NULL OR s.userId IS NULL OR s.userId <> :requesterId)
           AND $NOT_BLOCKED
     """)
-    fun findExploreCandidates(@Param("requesterId") requesterId: Long?, @Param("viewerId") viewerId: Long?): List<StoryExploreCandidate>
+    fun findExploreCandidates(@Param("reviewEnforced") reviewEnforced: Boolean, @Param("requesterId") requesterId: Long?, @Param("viewerId") viewerId: Long?): List<StoryExploreCandidate>
 
     /**
      * 검색 대체 검색(STORY 4-1-3)의 후보. 제목, 한 줄 소개, 장르 문자열 가운데 하나가 [pattern]과 LIKE로 맞는 스토리를
@@ -102,13 +107,14 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
         ORDER BY s.createdAt DESC, s.publicId DESC
         """,
     )
-    fun findPublicLatest(@Param("ownerId") ownerId: Long?,
+    fun findPublicLatest(@Param("reviewEnforced") reviewEnforced: Boolean, @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?, pageable: Pageable): List<Story>
 
     /** 최신순 다음 페이지. keyset 조건이라 페이지 사이에 행이 끼어들어도 중복·누락이 없다. */
@@ -117,6 +123,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
@@ -125,6 +132,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         """,
     )
     fun findPublicLatestAfter(
+        @Param("reviewEnforced") reviewEnforced: Boolean,
         @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?,
         @Param("createdAt") createdAt: Instant,
@@ -138,13 +146,14 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
         ORDER BY $POPULAR_SCORE DESC, s.publicId DESC
         """,
     )
-    fun findPublicPopular(@Param("ownerId") ownerId: Long?,
+    fun findPublicPopular(@Param("reviewEnforced") reviewEnforced: Boolean, @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?, pageable: Pageable): List<Story>
 
     /** 인기순 다음 페이지. 점수가 같은 동률 구간은 `public_id`로 갈라 결정적으로 이어진다. */
@@ -153,6 +162,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
@@ -163,6 +173,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         """,
     )
     fun findPublicPopularAfter(
+        @Param("reviewEnforced") reviewEnforced: Boolean,
         @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?,
         @Param("score") score: Long,
@@ -180,13 +191,14 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
         ORDER BY $LIKE_COUNT DESC, s.publicId DESC
         """,
     )
-    fun findPublicLikes(@Param("ownerId") ownerId: Long?,
+    fun findPublicLikes(@Param("reviewEnforced") reviewEnforced: Boolean, @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?, pageable: Pageable): List<Story>
 
     /** 좋아요순 다음 페이지. 1차 키가 좋아요 수라 동률 구간은 `public_id`로 갈라 결정적으로 이어진다. */
@@ -195,6 +207,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
@@ -205,6 +218,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         """,
     )
     fun findPublicLikesAfter(
+        @Param("reviewEnforced") reviewEnforced: Boolean,
         @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?,
         @Param("likeCount") likeCount: Long,
@@ -222,13 +236,14 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
         ORDER BY $TURN_COUNT DESC, s.publicId DESC
         """,
     )
-    fun findPublicChats(@Param("ownerId") ownerId: Long?,
+    fun findPublicChats(@Param("reviewEnforced") reviewEnforced: Boolean, @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?, pageable: Pageable): List<Story>
 
     /** 채팅순 다음 페이지. 동률 구간은 좋아요순과 같이 `public_id`로 갈라 결정적으로 이어진다. */
@@ -237,6 +252,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         SELECT s FROM Story s
         WHERE s.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
           AND s.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+          AND (:reviewEnforced = false OR s.publishReviewStatus IS NULL)
           AND s.deletedAt IS NULL
           AND (:ownerId IS NULL OR s.userId = :ownerId)
           AND $NOT_BLOCKED
@@ -247,6 +263,7 @@ interface StoryRepository : JpaRepository<Story, Long> {
         """,
     )
     fun findPublicChatsAfter(
+        @Param("reviewEnforced") reviewEnforced: Boolean,
         @Param("ownerId") ownerId: Long?,
         @Param("viewerId") viewerId: Long?,
         @Param("turnCount") turnCount: Long,

@@ -82,6 +82,7 @@ erDiagram
   timestamp_with_time_zone taken_down_at
   varchar_30_ takedown_reason
   varchar_100_ takedown_reason_detail
+  varchar_20_ publish_review_status
 }
 ```
 

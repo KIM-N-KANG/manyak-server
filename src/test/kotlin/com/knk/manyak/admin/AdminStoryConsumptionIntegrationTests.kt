@@ -6,6 +6,8 @@ import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.chat.dto.MessageRole
 import com.knk.manyak.chat.entity.*
 import com.knk.manyak.chat.repository.*
+import com.knk.manyak.story.dto.PublishReviewGate
+import com.knk.manyak.story.dto.PublishReviewStatus
 import com.knk.manyak.story.dto.StoryStatus
 import com.knk.manyak.story.dto.StoryVisibility
 import com.knk.manyak.story.entity.*
@@ -82,6 +84,34 @@ class AdminStoryConsumptionIntegrationTests : AdminMetricsIntegrationTest() {
         assertThat(body["playedStories"].asLong()).isZero()
         assertThat(body["playedRate"].asDouble()).isZero()
         assertThat(read("?from=2020-01-01&to=2020-01-01")["publicStories"].asLong()).isEqualTo(3)
+    }
+
+    @Test fun `공개 수는 공개 검수 대기를 빼고 비공개인 REQUIRED와 REJECTED는 공개 조건에서 이미 빠진다`() {
+        // ADMIN 4-1-26 공개 스토리: 남이 볼 수 있는 것만 센다(KNK-2478, MODERATION 4-1-14 관리자 통계).
+        fun flagged(flag: PublishReviewStatus?, visibility: StoryVisibility = StoryVisibility.PUBLIC) =
+            stories.saveAndFlush(story(visibility = visibility).apply { publishReviewStatus = flag })
+        val visible = flagged(null)
+        val pending = flagged(PublishReviewStatus.PENDING)
+        flagged(PublishReviewStatus.REQUIRED, StoryVisibility.PRIVATE)
+        flagged(PublishReviewStatus.REJECTED, StoryVisibility.PRIVATE)
+        // 다른 회원의 채팅이 있어도 대기 중인 스토리는 플레이된 공개 스토리로 세지 않는다. 순위에는 그대로 나온다.
+        val reader = user()
+        chat(visible, reader); chat(pending, reader)
+
+        val body = read()
+        assertThat(body["publicStories"].asLong()).isEqualTo(1)
+        assertThat(body["playedStories"].asLong()).isEqualTo(1)
+        assertThat(body["ranking"].toList().map { it["storyId"].asText() }).contains(pending.publicId.toString())
+    }
+
+    @Test fun `공개 검수 설정을 끄면 대기 표시를 무시하고 공개 스토리로 센다`() {
+        stories.saveAndFlush(story().apply { publishReviewStatus = PublishReviewStatus.PENDING })
+        PublishReviewGate.enforced = false
+        try {
+            assertThat(read("?from=2026-10-20&to=2026-10-20")["publicStories"].asLong()).isEqualTo(1)
+        } finally {
+            PublishReviewGate.enforced = true
+        }
     }
 
     @Test fun `소비는 본인 게스트 삭제 팀 채팅을 제외하고 비공개 삭제 스토리를 순위에 포함한다`() {

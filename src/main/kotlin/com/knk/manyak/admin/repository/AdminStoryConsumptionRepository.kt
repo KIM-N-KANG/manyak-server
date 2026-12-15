@@ -3,6 +3,7 @@ package com.knk.manyak.admin.repository
 import com.knk.manyak.admin.dto.AdminStoryConsumptionRank
 import com.knk.manyak.admin.dto.AdminStoryCreators
 import com.knk.manyak.adminkit.query.AdminQuery
+import com.knk.manyak.story.dto.PublishReviewGate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
 import java.time.Instant
@@ -21,19 +22,23 @@ class AdminStoryConsumptionRepository(private val jdbc: NamedParameterJdbcTempla
     // 공식 계정의 콘텐츠는 팀 제외의 예외다. 창작자와 채팅 소유자는 일반 팀 제외를 적용한다.
     private fun storyOwner(excluded: List<Long>) =
         if (excluded.isEmpty()) "1=1" else "(s.user_id NOT IN (:excluded) OR s.user_id=:officialId)"
-    private fun published(alias: String) = "$alias.status='PUBLISHED' AND $alias.visibility='PUBLIC' AND $alias.deleted_at IS NULL AND $alias.user_id IS NOT NULL"
+    // ADMIN 4-1-26 공개 스토리: 남이 볼 수 있는 스토리만 센다. 공개 검수 대기(PENDING)는 빼고, 설정을 끄면 STORY의 공개 판정처럼
+    // 표시를 무시한다. REQUIRED와 REJECTED는 체크 제약상 비공개라 visibility 조건에서 이미 빠진다(MODERATION 4-1-14).
+    private fun published(alias: String) = "$alias.status='PUBLISHED' AND $alias.visibility='PUBLIC' AND $alias.deleted_at IS NULL AND $alias.user_id IS NOT NULL" +
+        " AND (:reviewEnforced = FALSE OR $alias.publish_review_status IS NULL)"
     private fun params(from: Instant, until: Instant, excluded: List<Long>, officialId: Long?) =
-        mapOf("from" to from.atOffset(ZoneOffset.UTC), "until" to until.atOffset(ZoneOffset.UTC), "officialId" to officialId) +
+        mapOf("from" to from.atOffset(ZoneOffset.UTC), "until" to until.atOffset(ZoneOffset.UTC), "officialId" to officialId,
+            "reviewEnforced" to PublishReviewGate.enforced) +
             if (excluded.isEmpty()) emptyMap() else mapOf("excluded" to excluded)
 
     private fun consumption(excluded: List<Long>) = """WITH consumption AS (
-        SELECT s.id,s.public_id,s.title,s.user_id,s.status,s.visibility,s.deleted_at,
+        SELECT s.id,s.public_id,s.title,s.user_id,s.status,s.visibility,s.deleted_at,s.publish_review_status,
             COUNT(*) AS chats,COUNT(DISTINCT c.user_id) AS players,SUM(CAST(c.current_turn AS BIGINT)) AS turns
         FROM stories s JOIN story_chats c ON c.story_id=s.id
         WHERE c.created_at>=:from AND c.created_at<=:until AND c.deleted_at IS NULL
             AND c.user_id IS NOT NULL AND c.user_id<>s.user_id
             AND ${owner("c.user_id", excluded)} AND ${storyOwner(excluded)}
-        GROUP BY s.id,s.public_id,s.title,s.user_id,s.status,s.visibility,s.deleted_at
+        GROUP BY s.id,s.public_id,s.title,s.user_id,s.status,s.visibility,s.deleted_at,s.publish_review_status
     )"""
 
     internal fun counts(from: Instant, until: Instant, excluded: List<Long>, officialId: Long?): AdminStoryConsumptionCounts =

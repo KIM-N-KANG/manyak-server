@@ -10,7 +10,7 @@
 | ---- | ---- | ------- | -------- | -------- | ------- | ------- |
 | id | bigint | nextval('story_submissions_id_seq'::regclass) | false |  |  |  |
 | public_id | uuid |  | false |  |  |  |
-| user_id | bigint |  | false |  | [public.users](public.users.md) |  |
+| user_id | bigint |  | true |  | [public.users](public.users.md) | 소유 회원. 공개 검수(PUBLISH)는 접수 시점의 스토리 소유 회원이며 게스트 소유와 탈퇴 정리 뒤는 NULL |
 | story_id | bigint |  | true |  | [public.stories](public.stories.md) |  |
 | kind | varchar(10) |  | false |  |  |  |
 | payload | jsonb |  | false |  |  |  |
@@ -33,21 +33,26 @@
 | request_country | varchar(2) |  | true |  |  |  |
 | request_language | varchar(8) |  | true |  |  |  |
 | request_app_version | varchar(50) |  | true |  |  |  |
+| content_hash | character(64) |  | true |  |  | 공개 검수 접수 때 검수 대상 필드로 계산한 v1 SHA-256. 내용이 같은 반려 재사용 판정 |
+| backfill | boolean | false | false |  |  | 일괄 검수 채우기 작업이 넣은 공개 검수 행. 선점은 거짓인 행을 먼저 |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
 | ck_story_submissions_approved_target | CHECK | CHECK ((((status)::text <> 'APPROVED'::text) OR (story_id IS NOT NULL))) |
+| ck_story_submissions_backfill | CHECK | CHECK (((NOT backfill) OR ((kind)::text = 'PUBLISH'::text))) |
+| ck_story_submissions_content_hash | CHECK | CHECK (((content_hash IS NULL) OR ((kind)::text = 'PUBLISH'::text))) |
 | ck_story_submissions_decision | CHECK | CHECK ((((status)::text = 'PENDING'::text) = (decided_at IS NULL))) |
 | ck_story_submissions_error | CHECK | CHECK ((((status)::text = 'FAILED'::text) = (error_code IS NOT NULL))) |
 | ck_story_submissions_hold | CHECK | CHECK ((((held_at IS NULL) AND (hold_reason IS NULL)) OR ((held_at IS NOT NULL) AND (hold_reason IS NOT NULL) AND ((status)::text = 'PENDING'::text) AND (next_attempt_at IS NULL)))) |
 | ck_story_submissions_json | CHECK | CHECK (((jsonb_typeof(payload) = 'object'::text) AND (jsonb_typeof(issues) = 'array'::text))) |
+| ck_story_submissions_owner | CHECK | CHECK ((((kind)::text = 'PUBLISH'::text) OR (user_id IS NOT NULL))) |
 | ck_story_submissions_target | CHECK | CHECK ((((kind)::text = 'CREATE'::text) OR (story_id IS NOT NULL))) |
 | story_submissions_attempt_check | CHECK | CHECK ((attempt > 0)) |
 | story_submissions_image_copies_check | CHECK | CHECK ((jsonb_typeof(image_copies) = 'object'::text)) |
 | story_submissions_image_errors_check | CHECK | CHECK ((jsonb_typeof(image_errors) = 'array'::text)) |
-| story_submissions_kind_check | CHECK | CHECK (((kind)::text = ANY ((ARRAY['CREATE'::character varying, 'UPDATE'::character varying])::text[]))) |
+| story_submissions_kind_check | CHECK | CHECK (((kind)::text = ANY ((ARRAY['CREATE'::character varying, 'UPDATE'::character varying, 'PUBLISH'::character varying])::text[]))) |
 | story_submissions_retry_count_check | CHECK | CHECK (((retry_count >= 0) AND (retry_count <= 2))) |
 | story_submissions_status_check | CHECK | CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'FAILED'::character varying])::text[]))) |
 | story_submissions_story_id_fkey | FOREIGN KEY | FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE |
@@ -64,14 +69,14 @@
 | uq_story_submissions_pending | CREATE UNIQUE INDEX uq_story_submissions_pending ON public.story_submissions USING btree (story_id) WHERE ((story_id IS NOT NULL) AND ((status)::text = 'PENDING'::text)) |
 | uq_story_submissions_unapproved | CREATE UNIQUE INDEX uq_story_submissions_unapproved ON public.story_submissions USING btree (story_id) WHERE ((story_id IS NOT NULL) AND ((status)::text <> 'APPROVED'::text)) |
 | ix_story_submissions_owner | CREATE INDEX ix_story_submissions_owner ON public.story_submissions USING btree (user_id, created_at DESC, id DESC) |
-| ix_story_submissions_claim | CREATE INDEX ix_story_submissions_claim ON public.story_submissions USING btree (id, next_attempt_at, dispatched_at) WHERE (((status)::text = 'PENDING'::text) AND (held_at IS NULL)) |
+| ix_story_submissions_claim | CREATE INDEX ix_story_submissions_claim ON public.story_submissions USING btree (backfill, id, next_attempt_at, dispatched_at) WHERE (((status)::text = 'PENDING'::text) AND (held_at IS NULL)) |
 
 ## Relations
 
 ```mermaid
 erDiagram
 
-"public.story_submissions" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+"public.story_submissions" }o--o| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_submissions" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 
 "public.story_submissions" {
@@ -100,6 +105,8 @@ erDiagram
   varchar_2_ request_country
   varchar_8_ request_language
   varchar_50_ request_app_version
+  character_64_ content_hash
+  boolean backfill
 }
 "public.users" {
   bigint id
@@ -143,6 +150,7 @@ erDiagram
   timestamp_with_time_zone taken_down_at
   varchar_30_ takedown_reason
   varchar_100_ takedown_reason_detail
+  varchar_20_ publish_review_status
 }
 ```
 

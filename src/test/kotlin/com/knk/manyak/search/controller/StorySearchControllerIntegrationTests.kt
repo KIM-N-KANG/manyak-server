@@ -270,8 +270,11 @@ class StorySearchControllerIntegrationTests : MockedBoundaryIntegrationTest() {
             }
         }
 
-        val public = completeGuest(StoryVisibility.PUBLIC, deviceId)
+        val pending = completeGuest(StoryVisibility.PUBLIC, deviceId)
         val private = completeGuest(StoryVisibility.PRIVATE, privateDeviceId)
+        // KNK-2478 공개 검수: 승인 전 공개 완성본은 검색 문서에서도 숨는다. 이관 검증을 위해 승인된 상태(표시 해제)로 둔다.
+        assertFalse(reader.read(pending.id)!!.visible)
+        val public = stories.save(pending.apply { publishReviewStatus = null })
         assertTrue(reader.read(public.id)!!.visible)
         assertNull(reader.read(public.id)!!.author)
         assertFalse(reader.read(private.id)!!.visible)
@@ -486,7 +489,8 @@ class StorySearchControllerIntegrationTests : MockedBoundaryIntegrationTest() {
         val result = complete().expectBody(SimpleStoryCreateResponse::class.java).returnResult().responseBody!!
         val story = stories.findByPublicIdAndDeletedAtIsNull(UUID.fromString(result.id))!!
         indexed(story.id)
-        assertTrue(reader.read(story.id)!!.visible)
+        // KNK-2478 공개 검수: 승인 전에는 색인하되 검색 노출(visible)은 끈다. 승인 뒤 재색인 요청은 PublishReviewIntegrationTests가 본다.
+        assertFalse(reader.read(story.id)!!.visible)
         complete()
         verify(indexer, after(200).never()).index(story.id)
     }

@@ -22,6 +22,7 @@ import com.knk.manyak.story.dto.StoryStartSettingResponse
 import com.knk.manyak.story.dto.StorySummaryResponse
 import com.knk.manyak.story.dto.toMainEventResponse
 import com.knk.manyak.story.entity.Lorebook
+import com.knk.manyak.story.dto.PublishReviewGate
 import com.knk.manyak.story.entity.Story
 import com.knk.manyak.story.entity.StoryCharacterImage
 import com.knk.manyak.story.entity.StoryReport
@@ -87,7 +88,7 @@ class StoryService(
         // 공개 후보 전체의 식별자와 표지 정보를 읽는 O(N) 메모리와 O(N log N) 정렬이다.
         // 규모가 커지면 DB별 해시 함수로 정렬과 keyset 조회를 내려야 한다.
         // 차단한 작성자도 후보 쿼리에서 빼므로 같은 시드의 다음 페이지도 같은 조건으로 이어진다(STORY 4-1-30).
-        val fetched = storyRepository.findExploreCandidates(userId, userId).asSequence()
+        val fetched = storyRepository.findExploreCandidates(PublishReviewGate.enforced, userId, userId).asSequence()
             .filter { imageUrlResolver.visibleThumbnailSmUrlFor(it.thumbnailImageUrl, it.thumbnailImageKey, it.thumbnailModerationStatus) != null }
             .map { StoryExploreCursor(seed, StoryExploreCursor.hash(seed, it.publicId), it.publicId) }
             .filter { cursor == null || order.compare(it, cursor) > 0 }
@@ -177,30 +178,32 @@ class StoryService(
         }
         // 다음 페이지 유무 판정용으로 한 건 더 읽는다. 응답에는 limit개까지만 싣는다.
         val pageable = PageRequest.of(0, limit + 1)
+        // 공개 검수 표시가 있는 스토리는 공개 목록에서 뺀다. 설정이 꺼져 있으면 표시를 보지 않는다(STORY 3-1-7).
+        val reviewEnforced = PublishReviewGate.enforced
         val fetched = when (sort) {
             StoryListSort.POPULAR ->
                 if (cursor == null) {
-                    storyRepository.findPublicPopular(ownerId, viewerId, pageable)
+                    storyRepository.findPublicPopular(reviewEnforced, ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicPopularAfter(ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
+                    storyRepository.findPublicPopularAfter(reviewEnforced, ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
                 }
             StoryListSort.LATEST ->
                 if (cursor == null) {
-                    storyRepository.findPublicLatest(ownerId, viewerId, pageable)
+                    storyRepository.findPublicLatest(reviewEnforced, ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicLatestAfter(ownerId, viewerId, instantOfEpochNanos(cursor.sortValue), cursor.publicId, pageable)
+                    storyRepository.findPublicLatestAfter(reviewEnforced, ownerId, viewerId, instantOfEpochNanos(cursor.sortValue), cursor.publicId, pageable)
                 }
             StoryListSort.LIKES ->
                 if (cursor == null) {
-                    storyRepository.findPublicLikes(ownerId, viewerId, pageable)
+                    storyRepository.findPublicLikes(reviewEnforced, ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicLikesAfter(ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
+                    storyRepository.findPublicLikesAfter(reviewEnforced, ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
                 }
             StoryListSort.CHATS ->
                 if (cursor == null) {
-                    storyRepository.findPublicChats(ownerId, viewerId, pageable)
+                    storyRepository.findPublicChats(reviewEnforced, ownerId, viewerId, pageable)
                 } else {
-                    storyRepository.findPublicChatsAfter(ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
+                    storyRepository.findPublicChatsAfter(reviewEnforced, ownerId, viewerId, cursor.sortValue, cursor.publicId, pageable)
                 }
         }
         val page = fetched.take(limit)

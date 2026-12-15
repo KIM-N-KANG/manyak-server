@@ -23,12 +23,15 @@
 | taken_down_at | timestamp with time zone |  | true |  |  |  |
 | takedown_reason | varchar(30) |  | true |  |  |  |
 | takedown_reason_detail | varchar(100) |  | true |  |  |  |
+| publish_review_status | varchar(20) |  | true |  |  | 간편 제작 공개 검수 표시(PENDING, REQUIRED, REJECTED). 값이 있으면 다른 사용자에게 공개되지 않음 |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
 | ck_stories_protagonist_name_length | CHECK | CHECK (((protagonist_name IS NULL) OR ((char_length(protagonist_name) >= 1) AND (char_length(protagonist_name) <= 30)))) |
+| ck_stories_publish_review_private | CHECK | CHECK (((publish_review_status IS NULL) OR ((publish_review_status)::text = 'PENDING'::text) OR ((visibility)::text = 'PRIVATE'::text))) |
+| ck_stories_publish_review_status | CHECK | CHECK (((publish_review_status)::text = ANY ((ARRAY['PENDING'::character varying, 'REQUIRED'::character varying, 'REJECTED'::character varying])::text[]))) |
 | ck_stories_status | CHECK | CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying])::text[]))) |
 | ck_stories_thumbnail_moderation | CHECK | CHECK (((thumbnail_moderation_status)::text = ANY ((ARRAY['APPROVED'::character varying, 'PENDING'::character varying, 'REJECTED'::character varying])::text[]))) |
 | ck_stories_visibility | CHECK | CHECK (((visibility)::text = ANY ((ARRAY['PUBLIC'::character varying, 'PRIVATE'::character varying])::text[]))) |
@@ -90,6 +93,7 @@ erDiagram
   timestamp_with_time_zone taken_down_at
   varchar_30_ takedown_reason
   varchar_100_ takedown_reason_detail
+  varchar_20_ publish_review_status
 }
 "public.story_settings" {
   bigint id
@@ -249,6 +253,8 @@ erDiagram
   varchar_2_ request_country
   varchar_8_ request_language
   varchar_50_ request_app_version
+  character_64_ content_hash
+  boolean backfill
 }
 "public.home_section_stories" {
   bigint section_id FK
