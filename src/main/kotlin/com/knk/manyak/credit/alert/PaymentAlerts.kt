@@ -86,7 +86,7 @@ class PaymentSlackNotifier(
         slack.send(webhookUrl, "결제", text(alert))
     }
 
-    /** 제목은 사건, 가격, 수량. 채널은 메타의 플랫폼으로 드러난다(저장한 요청 플랫폼, 없으면 채널로 정한 플랫폼). 링크와 멘션은 없다. */
+    /** 구매는 가격과 상품을 나누고 요청에 실제로 있는 선택 메타만 표시한다. 링크와 멘션은 없다. */
     internal fun text(alert: PaymentAlert): String {
         val channelPlatform = when (alert.provider) {
             CreditOrderProvider.GROBLE -> "Web"
@@ -94,32 +94,44 @@ class PaymentSlackNotifier(
             CreditOrderProvider.APP_STORE -> "iOS"
         }
         val price = SlackText.won(alert.priceKrw)
+        val purchase = alert.kind == PaymentAlert.Kind.PURCHASE
         val title = when (alert.kind) {
-            PaymentAlert.Kind.PURCHASE -> (if (alert.sandbox) "🧪 결제(테스트)" else "💳 결제") + " $price ${purchaseAmount(alert)}"
+            PaymentAlert.Kind.PURCHASE -> (if (alert.sandbox) "🧪 결제(테스트)" else "💳 결제") + " $price"
             PaymentAlert.Kind.REFUND -> "↩️ 환불 $price ${credits(alert.amount)} 회수" +
                 (alert.shortfall?.takeIf { it > 0 }?.let { " (부족 ${count(it)})" } ?: "")
             PaymentAlert.Kind.REINSTATE -> "🔁 환불 번복 $price ${credits(alert.amount)} 재적립"
         }
         val request = alert.request
+        val product = if (purchase) "상품: ${purchaseAmount(alert)}" else ""
+        val meta = if (purchase) purchaseMeta(alert, request) else SlackText.meta(
+            SlackText.nickname(accounts.profileOf(alert.userId)?.nickname), SlackText.platform(request.platform) ?: channelPlatform,
+            alert.storeCountry ?: request.country, request.language, request.appVersion,
+        )
         return SlackText.message(
             SlackText.title(title),
-            SlackText.meta(
-                SlackText.nickname(accounts.profileOf(alert.userId)?.nickname), SlackText.platform(request.platform) ?: channelPlatform,
-                alert.storeCountry ?: request.country, request.language, request.appVersion,
-            ),
+            product,
+            meta,
         )
     }
 
-    /**
-     * 앱 이프 충전 화면의 상품 표기("4,800 이프 +200 이프")를 쓴다. 적립 수량은 주문에 고정한 총량이 기준이다(설정은
-     * 주문 뒤 바뀔 수 있다). 현재 설정의 그 상품 기본과 보너스의 합이 총량과 같을 때만 둘로 나눠 보이고, 다르거나 상품이
-     * 없으면 총량만 쓴다. 세 결제 채널이 같은 규칙을 쓴다.
-     */
+    private fun purchaseMeta(alert: PaymentAlert, request: OpsRequestContext): String {
+        val platformAndVersion = listOfNotNull(
+            SlackText.platform(request.platform), request.appVersion?.takeIf(String::isNotBlank)?.let(SlackText::escape),
+        ).joinToString(" ").takeIf(String::isNotEmpty)
+        return listOf(
+            SlackText.nickname(accounts.profileOf(alert.userId)?.nickname), platformAndVersion,
+            alert.storeCountry ?: request.country, request.language,
+        ).filterNot { it.isNullOrBlank() }.joinToString(" | ")
+    }
+
+    /** 적립 수량은 주문에 고정한 총량이 기준이다. 현재 설정의 기본과 보너스 합이 총량과 같을 때만 나눠 보이고, 아니면 총량만 쓴다. */
     private fun purchaseAmount(alert: PaymentAlert): String {
         val product = products.products.firstOrNull { it.id == alert.productId }?.takeIf { it.base + it.bonus == alert.amount }
-            ?: return credits(alert.amount)
-        return credits(product.base) + if (product.bonus > 0) " +${credits(product.bonus)}" else ""
+            ?: return productCredits(alert.amount)
+        return productCredits(product.base) + if (product.bonus > 0) " +${count(product.bonus)}보너스" else ""
     }
+
+    private fun productCredits(value: Long) = "${count(value)}이프"
 
     private fun credits(value: Long) = "%,d 이프".format(value)
 
