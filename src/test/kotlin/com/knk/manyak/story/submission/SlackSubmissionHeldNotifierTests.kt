@@ -40,6 +40,15 @@ class SlackSubmissionHeldNotifierTests {
         )
     }
 
+    @Test fun `제목의 제출 종류는 생성, 수정, 공개 검수로 표기한다`() {
+        // MODERATION 5-4-7 보류 알림 {제출 종류}, PUBLISH는 4-2의 간편 제작 공개 검수(KNK-2478).
+        val notifier = SlackSubmissionHeldNotifier(OpsSlack(RestSlackWebhookTransport(), "https://admin.test"), "unused")
+        val labels = SubmissionKind.entries.associateWith { kind ->
+            notifier.text(SubmissionHeld(UUID.randomUUID(), kind, "R", 1)).substringAfter("검수 보류 ").substringBefore(" R*")
+        }
+        assertEquals(mapOf(SubmissionKind.CREATE to "생성", SubmissionKind.UPDATE to "수정", SubmissionKind.PUBLISH to "공개 검수"), labels)
+    }
+
     @Test fun `미설정과 웹훅 실패는 보류 처리를 깨지 않는다`() {
         val event = SubmissionHeld(UUID.randomUUID(), SubmissionKind.UPDATE, "MODERATION_UNAVAILABLE", 3)
         assertDoesNotThrow { SlackSubmissionHeldNotifier(slack, "").onHeld(event) }

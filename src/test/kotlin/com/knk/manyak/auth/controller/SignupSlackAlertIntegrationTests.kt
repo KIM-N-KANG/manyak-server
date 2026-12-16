@@ -89,11 +89,12 @@ class SignupSlackAlertIntegrationTests : IntegrationTest() {
     @Test fun `탈퇴 뒤 같은 소셜 신원으로 재가입하면 재가입으로 알린다`() {
         val token = login("google", "rejoin-sub")
         client.delete().uri("/api/v1/users/me").header("Authorization", "Bearer $token").exchange().expectStatus().isNoContent
-        slack.await("signup")
+        // 탈퇴 알림도 같은 채널로 온다(가입, 탈퇴 순).
+        assertThat(slack.await("signup", 2).map { it.lines()[0] }).containsExactly("*🎉 가입 Google*", "*👋 탈퇴 Google*")
 
         login("google", "rejoin-sub")
 
-        val rejoined = slack.await("signup", 2).last()
+        val rejoined = slack.await("signup", 3).last()
         assertThat(rejoined.lines()[0]).isEqualTo("*🎉 재가입 Google*")
     }
 

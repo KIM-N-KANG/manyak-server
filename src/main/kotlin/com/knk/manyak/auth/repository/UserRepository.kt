@@ -47,6 +47,11 @@ interface UserRepository : JpaRepository<User, Long> {
     @Query("SELECT u FROM User u WHERE u.id = :id")
     fun findByIdForUpdate(@Param("id") id: Long): User?
 
+    /** 공유 잠금(PostgreSQL `FOR SHARE`). 탈퇴, 정지의 갱신과 충돌하고 다른 공유 잠금과는 양립한다. */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT u FROM User u WHERE u.id = :id")
+    fun findByIdForShare(@Param("id") id: Long): User?
+
     /**
      * 정규화 키(KNK-1147)로 닉네임이 이미 쓰이는지 본다. **V82 부분 유니크 인덱스와 같은 식과 미삭제 조건**을 써야 사전 조회와
      * 저장 결과가 어긋나지 않는다(`replace(lower(nickname), ' ', '')` — [com.knk.manyak.auth.service.nicknameKeyOf]).

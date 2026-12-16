@@ -1,5 +1,6 @@
 package com.knk.manyak.auth.service
 
+import com.knk.manyak.auth.alert.AccountWithdrawn
 import com.knk.manyak.auth.dto.SocialProvider
 import com.knk.manyak.auth.dto.UserStatus
 import com.knk.manyak.auth.event.AppleTokenRevocationRequested
@@ -8,6 +9,7 @@ import com.knk.manyak.auth.social.AppleTokenCipher
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.auth.token.RefreshTokenStore
 import com.knk.manyak.global.observability.analytics.ServerAnalytics
+import com.knk.manyak.global.observability.slack.OpsRequestContextResolver
 import com.knk.manyak.auth.event.UserWithdrawnEvent
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
@@ -32,6 +34,7 @@ import java.time.temporal.ChronoUnit
  * - refresh는 전 family 폐기, 잔여 access 토큰은 해석 계층(CurrentUserIdArgumentResolver)이 전면 401로 무효화한다.
  * - 다른 모듈의 회원 데이터(제출본·초안·디바이스 푸시 토큰·알림 내역)는 [UserWithdrawnEvent]를 받은 각 모듈의 동기
  *   리스너가 같은 트랜잭션 안에서 하드 삭제한다(KNK-2063). 리스너가 실패하면 탈퇴 전체가 롤백된다.
+ * - 운영 Slack 알림은 별도 이벤트 [AccountWithdrawn]으로 커밋 뒤 비동기로 보낸다(KNK-2450, ACCOUNT 5-4-7).
  */
 @Service
 class UserWithdrawalService(
@@ -41,11 +44,14 @@ class UserWithdrawalService(
     private val analytics: ServerAnalytics,
     private val events: ApplicationEventPublisher,
     private val appleTokenCipher: AppleTokenCipher,
+    private val requestContexts: OpsRequestContextResolver,
 ) {
 
     @Transactional
     fun withdraw(userId: Long?, appleAuthorizationCode: String? = null) {
         val id = userId ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증입니다.")
+        // 알림의 요청 값. 커밋 뒤 비동기 리스너는 요청을 읽지 못하므로 요청 스레드에서 잡는다.
+        val request = requestContexts.current()
         // 사용자 행을 **잠그고** 읽는다(KNK-1053, Codex 4차 리뷰 P1). [User]에는 `@Version`도 `@DynamicUpdate`도
         // 없어 dirty checking UPDATE가 전 컬럼을 자기 스냅샷으로 덮는다. 잠그지 않으면 탈퇴가 읽은 뒤 커밋된
         // 동시 갱신이 통째로 되돌아간다 — `inviter_user_id`(초대 제출 소진)가 NULL로 복구되면 그 tombstone으로
@@ -85,6 +91,8 @@ class UserWithdrawalService(
         val appleSubject = apple?.providerUserId
         // 저장된 갱신 토큰은 연동을 끊기 전에 복호화해 이벤트에 담고 컬럼은 지운다. 복호화에 실패하면 코드 경로로 넘어간다.
         val storedAppleRefreshToken = apple?.appleRefreshToken?.let(appleTokenCipher::decrypt)
+        // 알림의 가입 경로. 연동을 끊기 전에 활성 연동 중 가장 먼저 연결된 것을 고른다(같은 시각이면 먼저 저장된 행).
+        val signupProvider = socials.filter { it.deletedAt == null }.minWithOrNull(compareBy({ it.connectedAt }, { it.id }))?.provider
         socials.forEach { social ->
             social.deletedAt = now
             social.email = null
@@ -104,6 +112,8 @@ class UserWithdrawalService(
                 AppleTokenRevocationRequested(user.publicId.toString(), appleAuthorizationCode, appleSubject, storedAppleRefreshToken),
             )
         }
+        // 롤백되면 보내지 않는다(AFTER_COMMIT). 닉네임은 담지 않는다.
+        events.publishEvent(AccountWithdrawn(signupProvider, request))
         analytics.withdrawalSucceeded(
             user.publicId.toString(), ChronoUnit.DAYS.between(user.createdAt, now),
             user.withdrawnFromStatus == UserStatus.SUSPENDED,

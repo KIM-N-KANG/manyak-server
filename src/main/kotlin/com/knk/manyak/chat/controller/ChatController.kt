@@ -284,6 +284,11 @@ class ChatController(
                 content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
             ),
             ApiResponse(
+                responseCode = "401",
+                description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다. SSE를 열기 전 동기 JSON으로 응답합니다.",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
                 responseCode = "402",
                 description = "이프 잔액 부족(회원) 또는 게스트 체험 한도 소진. SSE를 열기 전 동기 JSON으로 응답합니다.",
                 content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
@@ -310,7 +315,7 @@ class ChatController(
         @Parameter(description = "채팅 ID(공개 식별자)")
         @PathVariable chatId: String,
         @Valid @RequestBody request: ContinueChatRequest,
-        // optional 인증: 유효 access 토큰이면 로그인 사용자 내부 id, 익명이면 null.
+        // 게스트 허용 인증: 유효 앱 토큰이면 로그인 사용자 내부 id, 토큰이 없으면 게스트(null). 무효 토큰은 필터가 401로 끝낸다.
         @CurrentUserId userId: Long?,
         // 게스트 체험 한도 판정용(스펙 §4-3-7). 회원 요청은 사용하지 않는다.
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,
@@ -373,6 +378,11 @@ class ChatController(
                 content = [Content(schema = Schema(implementation = ChatChoicesResponse::class))],
             ),
             ApiResponse(
+                responseCode = "401",
+                description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다.",
+                content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
                 responseCode = "403",
                 description = "회원 소유 채팅에 소유자가 아닌 요청(토큰 누락·타 회원)",
                 content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
@@ -400,7 +410,7 @@ class ChatController(
         @PathVariable chatId: String,
         @Parameter(description = "턴 ID(마지막 턴의 ASSISTANT 메시지 ID)")
         @PathVariable turnId: Long,
-        // optional 인증: 유효 access 토큰이면 로그인 사용자 내부 id, 익명이면 null.
+        // 게스트 허용 인증: 유효 앱 토큰이면 로그인 사용자 내부 id, 토큰이 없으면 게스트(null). 무효 토큰은 필터가 401로 끝낸다.
         @CurrentUserId userId: Long?,
     ): ChatChoicesResponse = chatService.generateChoices(chatId = chatId, turnId = turnId, userId = userId)
 
@@ -434,6 +444,11 @@ class ChatController(
                 content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
             ),
             ApiResponse(
+                responseCode = "401",
+                description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다. SSE를 열기 전 동기 JSON으로 응답합니다.",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
                 responseCode = "402",
                 description = "이프 잔액 부족(회원) 또는 게스트 체험 한도 소진. SSE를 열기 전 동기 JSON으로 응답합니다.",
                 content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
@@ -464,7 +479,7 @@ class ChatController(
         @Parameter(description = "채팅 ID(공개 식별자)")
         @PathVariable chatId: String,
         @Valid @RequestBody request: RegenerateChatRequest,
-        // optional 인증: 유효 access 토큰이면 로그인 사용자 내부 id, 익명이면 null.
+        // 게스트 허용 인증: 유효 앱 토큰이면 로그인 사용자 내부 id, 토큰이 없으면 게스트(null). 무효 토큰은 필터가 401로 끝낸다.
         @CurrentUserId userId: Long?,
         // 게스트 체험 한도 판정용(스펙 §4-3-7). 회원 요청은 사용하지 않는다.
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,
@@ -485,6 +500,42 @@ class ChatController(
         }
     }
     @Operation(summary = "채팅 입력 수정", description = "대상 턴부터 숨기고 새 입력으로 생성합니다. 엔딩에 도달한 채팅도 허용하며 과금과 체험은 이어쓰기와 같습니다.")
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "SSE 스트리밍 시작 성공", content = [Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE)]),
+            ApiResponse(
+                responseCode = "401",
+                description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다. SSE를 열기 전 동기 JSON으로 응답합니다.",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "400",
+                description = "요청 값이 올바르지 않음(turnId 누락·0 이하, userInput 공백·3,001자 이상, userSource 허용값 밖, 게스트의 X-Manyak-Device-Id 헤더 누락)",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "402",
+                description = "INSUFFICIENT_CREDIT: 회원의 이프 부족, GUEST_TRIAL_LIMIT_EXCEEDED: 게스트의 턴 체험 소진. SSE를 열기 전 동기 JSON으로 응답합니다.",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "403",
+                description = "정지 계정 또는 채팅 소유자가 아님",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "404",
+                description = "채팅이 없거나 삭제됨, 턴이 없거나 숨긴 턴",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "CHAT_TURN_IN_PROGRESS: 같은 채팅의 이어쓰기, 재생성, 입력 수정이 생성 중",
+                content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE: 생성 상태 Redis 획득 오류. 과금 없음", content = [Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = Schema(implementation = ApiErrorResponse::class))]),
+        ],
+    )
     @PostMapping(
         "/chats/{chatId}/turns/edit/stream",
         produces = [MediaType.TEXT_EVENT_STREAM_VALUE],
@@ -493,7 +544,7 @@ class ChatController(
         @Parameter(description = "채팅 ID(공개 식별자)")
         @PathVariable chatId: String,
         @Valid @RequestBody request: EditChatRequest,
-        // optional 인증: 유효 access 토큰이면 로그인 사용자 내부 id, 익명이면 null.
+        // 게스트 허용 인증: 유효 앱 토큰이면 로그인 사용자 내부 id, 토큰이 없으면 게스트(null). 무효 토큰은 필터가 401로 끝낸다.
         @CurrentUserId userId: Long?,
         // 게스트 체험 한도 판정용(스펙 §4-3-7). 회원 요청은 사용하지 않는다.
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,

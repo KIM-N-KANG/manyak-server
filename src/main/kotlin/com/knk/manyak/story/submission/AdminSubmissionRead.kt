@@ -41,7 +41,11 @@ data class AdminSubmissionImageResult(val path: String, val label: String, val m
 data class AdminSubmissionDetail(@get:JsonUnwrapped val summary: AdminSubmissionSummary, val fields: AdminSubmissionFields,
     val issues: List<ModerationIssue>, val imageResults: List<AdminSubmissionImageResult>, val retryCount: Int, val updatedAt: Instant)
 
-/** 목록 검색·페이지·정렬은 DB에서 수행하고 폼 원문은 목록에서 읽지 않는다. */
+/**
+ * 목록 검색·페이지·정렬은 DB에서 수행하고 폼 원문은 목록에서 읽지 않는다.
+ * 회원을 INNER JOIN하므로 소유 회원이 없는 공개 검수 행은 목록과 상세에 나오지 않는다. 계약은 `owner` null을 허용하지만
+ * 관리자 웹이 null을 그리는 변경을 운영에 배포하기 전까지 제외를 유지한다(MODERATION 4-1-14 관리자 API).
+ */
 @Repository
 class AdminSubmissionReadRepository(private val jdbc: NamedParameterJdbcTemplate, private val mapper: ObjectMapper) {
     private val title = "COALESCE(t.title, jsonb_extract_path_text(s.payload, 'title'))"

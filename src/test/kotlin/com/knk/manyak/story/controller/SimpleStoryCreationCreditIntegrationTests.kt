@@ -318,13 +318,16 @@ class SimpleStoryCreationCreditIntegrationTests : ScriptedAiIntegrationTest() {
     }
 
     @Test
-    fun `무효 토큰(게스트)도 차감되지 않는다`() {
+    fun `무효 토큰은 게스트로 내리지 않고 401이며 차감과 AI 호출과 저장이 없다`() {
+        // 간편 제작 완성은 게스트 허용 경로라 무효 토큰을 거절한다(STORY 4-2-1, KNK-2462).
         val storyline = persistStoryline()
 
-        postSimpleStory(storyline, "Bearer not-a-real-jwt.forged.token").expectStatus().isCreated
+        postSimpleStory(storyline, "Bearer not-a-real-jwt.forged.token").expectStatus().isUnauthorized
+            .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
 
         assertThat(creditTransactionRepository.findAll()).isEmpty()
-        assertThat(storyRepository.findAll().first().userId).isNull()
+        assertThat(compileStoryCalls.get()).isZero()
+        assertThat(storyRepository.findAll()).isEmpty()
     }
 
     @Autowired private lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate

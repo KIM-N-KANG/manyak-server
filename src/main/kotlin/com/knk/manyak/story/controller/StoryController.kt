@@ -161,7 +161,7 @@ class StoryController(
     @Operation(
         summary = "공개 스토리 목록 조회",
         description = "발행·공개 상태의 회원 스토리 카드를 커서 페이지네이션으로 반환합니다(KNK-149). 인증은 필요 " +
-            "없고 요청자 신원도 쓰지 않습니다. 정렬은 popular(기본, 인기순)·latest(등록 최신순)·likes(좋아요 많은 순)·" +
+            "없습니다. 유효한 회원 토큰이 있으면 그 회원이 차단한 작성자의 스토리를 뺍니다(토큰이 없거나 무효면 차단 없이 응답). 정렬은 popular(기본, 인기순)·latest(등록 최신순)·likes(좋아요 많은 순)·" +
             "chats(누적 턴 수 많은 순)이고, filter는 all(기본)과 original(마냑 공식 계정 소유만)입니다. " +
             "다음 페이지는 응답의 nextCursor를 **같은 filter·sort로** 다시 넘겨 읽습니다. 소프트 삭제·비공개·" +
             "초안과 게스트 제작 스토리(소유자 없음)는 제외합니다.",
@@ -190,12 +190,14 @@ class StoryController(
         @RequestParam(defaultValue = "$DEFAULT_LIMIT") limit: Int,
         @Parameter(description = "이전 응답의 nextCursor. 첫 페이지는 생략합니다.")
         @RequestParam(required = false) cursor: String?,
+        @CurrentUserId userId: Long?,
     ): StoryPageResponse =
         storyService.getPublicStories(
             filter = StoryListFilter.from(filter),
             sort = StoryListSort.from(sort),
             limit = limit.coerceIn(MIN_LIMIT, MAX_LIMIT),
             rawCursor = cursor,
+            viewerId = userId,
         )
 
     @Operation(summary = "탐색 목록 조회", description = "표지가 있는 공개 스토리를 무작위 순서로 반환합니다. 회원은 자신의 스토리가 제외됩니다. 다음 커서는 같은 순서를 유지합니다.")
@@ -227,7 +229,7 @@ class StoryController(
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "스토리를 찾을 수 없음",
+                description = "스토리를 찾을 수 없음. 요청 회원이 작성자를 차단했으면 code AUTHOR_BLOCKED",
                 content = [Content(schema = Schema(hidden = true))],
             ),
         ],

@@ -9,10 +9,12 @@ DELETE /api/v1/chats/{chatId} deleteChat
 DELETE /api/v1/stories/simple/storylines/{storylineId}/rating cancelStorylineRating
 DELETE /api/v1/stories/submissions/{id} delete_1
 DELETE /api/v1/stories/{storyId} deleteStory
+DELETE /api/v1/stories/{storyId}/author-block unblockAuthorByStory
 DELETE /api/v1/stories/{storyId}/characters/{characterId}/images/{imageId} deleteCharacterImage
 DELETE /api/v1/stories/{storyId}/like unlikeStory
 DELETE /api/v1/stories/{storyId}/thumbnail deleteThumbnail
 DELETE /api/v1/users/me withdraw
+DELETE /api/v1/users/me/blocks/{blockId} unblockAuthor
 DELETE /api/v1/users/me/personas/{personaId} delete_4
 DELETE /api/v1/users/me/push-tokens unregister
 DELETE /api/v1/users/me/story-drafts/{draftId} delete
@@ -104,6 +106,7 @@ GET /api/v1/stories/submissions list_7
 GET /api/v1/stories/submissions/{id} get_1
 GET /api/v1/stories/{storyId} getStoryDetail
 GET /api/v1/stories/{storyId}/edit getEditForm
+GET /api/v1/users/me/blocks getMyBlocks
 GET /api/v1/users/me/chats getMyChats
 GET /api/v1/users/me/consents getConsents
 GET /api/v1/users/me/credits getMyCredits
@@ -165,6 +168,7 @@ POST /api/v1/stories/general createGeneralStory
 POST /api/v1/stories/images/presign presignDraftImage
 POST /api/v1/stories/simple createSimpleStory
 POST /api/v1/stories/simple/storylines generateSimpleStorylines
+POST /api/v1/stories/{storyId}/author-block blockAuthor
 POST /api/v1/stories/{storyId}/images/presign presign
 POST /api/v1/stories/{storyId}/like likeStory
 POST /api/v1/stories/{storyId}/reports reportStory

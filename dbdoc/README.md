@@ -9,7 +9,7 @@
 | [public.story_creation_session_tags](public.story_creation_session_tags.md) | 5 |  | BASE TABLE |
 | [public.story_creation_storylines](public.story_creation_storylines.md) | 6 |  | BASE TABLE |
 | [public.story_creation_storyline_recommended_infos](public.story_creation_storyline_recommended_infos.md) | 5 |  | BASE TABLE |
-| [public.stories](public.stories.md) | 19 |  | BASE TABLE |
+| [public.stories](public.stories.md) | 20 |  | BASE TABLE |
 | [public.story_settings](public.story_settings.md) | 8 |  | BASE TABLE |
 | [public.story_start_settings](public.story_start_settings.md) | 8 |  | BASE TABLE |
 | [public.story_suggested_inputs](public.story_suggested_inputs.md) | 5 |  | BASE TABLE |
@@ -50,7 +50,7 @@
 | [public.user_consents](public.user_consents.md) | 4 |  | BASE TABLE |
 | [public.guest_consents](public.guest_consents.md) | 4 |  | BASE TABLE |
 | [public.push_outbox](public.push_outbox.md) | 10 |  | BASE TABLE |
-| [public.story_submissions](public.story_submissions.md) | 25 | 일반 제작 등록·수정 검수 제출본. 승인 전 라이브와 분리 | BASE TABLE |
+| [public.story_submissions](public.story_submissions.md) | 27 | 일반 제작 등록·수정 검수 제출본. 승인 전 라이브와 분리 | BASE TABLE |
 | [public.story_creation_tag_aliases](public.story_creation_tag_aliases.md) | 4 |  | BASE TABLE |
 | [public.user_personas](public.user_personas.md) | 8 |  | BASE TABLE |
 | [public.art_styles](public.art_styles.md) | 8 |  | BASE TABLE |
@@ -68,6 +68,8 @@
 | [public.home_sections](public.home_sections.md) | 11 |  | BASE TABLE |
 | [public.home_section_genres](public.home_section_genres.md) | 2 |  | BASE TABLE |
 | [public.home_section_stories](public.home_section_stories.md) | 3 |  | BASE TABLE |
+| [public.user_blocks](public.user_blocks.md) | 6 |  | BASE TABLE |
+| [public.story_submissions_publish_archive](public.story_submissions_publish_archive.md) | 27 | 이전 이미지 롤백 동안 승인된 공개 검수 행의 임시 보관. 평소 비어 있음 | BASE TABLE |
 
 ## Relations
 
@@ -132,7 +134,7 @@ erDiagram
 "public.credit_orders" }o--o| "public.credit_transactions" : "FOREIGN KEY (credit_transaction_id) REFERENCES credit_transactions(id)"
 "public.user_consents" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id)"
 "public.story_submissions" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
-"public.story_submissions" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+"public.story_submissions" }o--o| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_creation_tag_aliases" }o--|| "public.story_creation_tags" : "FOREIGN KEY (tag_id) REFERENCES story_creation_tags(id)"
 "public.user_personas" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id)"
 "public.story_drafts" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id)"
@@ -150,6 +152,9 @@ erDiagram
 "public.home_section_genres" }o--|| "public.home_sections" : "FOREIGN KEY (section_id) REFERENCES home_sections(id) ON DELETE CASCADE"
 "public.home_section_stories" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.home_section_stories" }o--|| "public.home_sections" : "FOREIGN KEY (section_id) REFERENCES home_sections(id) ON DELETE CASCADE"
+"public.user_blocks" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE SET NULL"
+"public.user_blocks" }o--|| "public.users" : "FOREIGN KEY (blocked_user_id) REFERENCES users(id) ON DELETE CASCADE"
+"public.user_blocks" }o--|| "public.users" : "FOREIGN KEY (blocker_user_id) REFERENCES users(id) ON DELETE CASCADE"
 
 "public.story_creation_tags" {
   bigint id
@@ -216,6 +221,7 @@ erDiagram
   timestamp_with_time_zone taken_down_at
   varchar_30_ takedown_reason
   varchar_100_ takedown_reason_detail
+  varchar_20_ publish_review_status
 }
 "public.story_settings" {
   bigint id
@@ -677,6 +683,8 @@ erDiagram
   varchar_2_ request_country
   varchar_8_ request_language
   varchar_50_ request_app_version
+  character_64_ content_hash
+  boolean backfill
 }
 "public.story_creation_tag_aliases" {
   bigint id
@@ -859,6 +867,43 @@ erDiagram
   bigint section_id FK
   bigint story_id FK
   integer sort_order
+}
+"public.user_blocks" {
+  bigint id
+  uuid public_id
+  bigint blocker_user_id FK
+  bigint blocked_user_id FK
+  bigint story_id FK
+  timestamp_with_time_zone created_at
+}
+"public.story_submissions_publish_archive" {
+  bigint id
+  uuid public_id
+  bigint user_id
+  bigint story_id
+  varchar_10_ kind
+  jsonb payload
+  jsonb input_form
+  jsonb image_copies
+  varchar_10_ status
+  jsonb issues
+  varchar_40_ error_code
+  integer attempt
+  timestamp_with_time_zone dispatched_at
+  timestamp_with_time_zone created_at
+  timestamp_with_time_zone updated_at
+  timestamp_with_time_zone decided_at
+  jsonb image_errors
+  integer retry_count
+  timestamp_with_time_zone next_attempt_at
+  timestamp_with_time_zone held_at
+  text hold_reason
+  varchar_16_ request_platform
+  varchar_2_ request_country
+  varchar_8_ request_language
+  varchar_50_ request_app_version
+  character_64_ content_hash
+  boolean backfill
 }
 ```
 

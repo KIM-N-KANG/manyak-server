@@ -39,9 +39,9 @@ class AdminMetricReadRepository(private val jdbc: NamedParameterJdbcTemplate) {
     private fun params(range: AnalyticsRange, excluded: List<Long>) = mapOf("start" to range.from.atStartOfDay(AdminDateRange.KST).toOffsetDateTime(),
         "end" to range.to.plusDays(1).atStartOfDay(AdminDateRange.KST).toOffsetDateTime(), "excluded" to excluded)
     private fun exclude(column: String, excluded: List<Long>) = if (excluded.isEmpty()) "" else " AND ($column IS NULL OR $column NOT IN (:excluded))"
-    // 연동 행이 하나도 없는 회원은 재가입으로 연동을 새 계정에 넘긴 예전 계정이라 뺀다(탈퇴 tombstone 행도 행으로 센다).
+    // 가입 수는 AdminQuery.signedUpMember와 같은 회원을 센다. 일별 쿼리는 첫 연동 행 하나에만 JOIN해 같은 기준이 된다.
     fun signupsBefore(range: AnalyticsRange, excluded: List<Long>): Long = jdbc.queryForObject(
-        "SELECT COUNT(*) FROM users u WHERE u.created_at < :start AND EXISTS (SELECT 1 FROM social_accounts a WHERE a.user_id=u.id) ${exclude("u.id", excluded)}",
+        "SELECT COUNT(*) FROM users u WHERE u.created_at < :start AND ${AdminQuery.signedUpMember("u.id")} ${exclude("u.id", excluded)}",
         params(range, excluded), Long::class.java) ?: 0L
     fun signups(range: AnalyticsRange, excluded: List<Long>): List<Map<String, Any?>> = jdbc.queryForList("""
         SELECT ${day("u.created_at")} AS metric_day, COUNT(*) AS total,

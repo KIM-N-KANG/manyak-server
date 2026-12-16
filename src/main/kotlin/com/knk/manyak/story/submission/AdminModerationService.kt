@@ -81,7 +81,8 @@ class AdminModerationService(
 class AdminModerationStore(private val jdbc: NamedParameterJdbcTemplate) {
     fun holds(query: AdminHoldListRequest): AdminHoldPage {
         val orderBy = query.orderBy()
-        val from = """FROM story_submissions s JOIN users u ON u.id = s.user_id LEFT JOIN stories t ON t.id = s.story_id
+        // 공개 검수 행은 소유 회원이 없을 수 있어 보류 목록만 회원을 LEFT JOIN한다(MODERATION 4-2-8).
+        val from = """FROM story_submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN stories t ON t.id = s.story_id
             WHERE s.status = 'PENDING' AND s.held_at IS NOT NULL"""
         val total = jdbc.queryForObject("SELECT COUNT(*) $from", emptyMap<String, Any>(), Long::class.java)!!
         val items = if (query.offset >= total) emptyList() else jdbc.query("""SELECT s.public_id, s.kind, t.public_id AS story_public_id,

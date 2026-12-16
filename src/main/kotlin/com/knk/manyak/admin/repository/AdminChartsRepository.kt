@@ -21,7 +21,7 @@ class AdminChartsRepository(private val jdbc: NamedParameterJdbcTemplate) {
                 metrics.keys.forEach { values[it] = rs.getLong(it) }
             }
         }
-        read("users", "created_at", "id", mapOf("joined" to "COUNT(*)"))
+        read("users u", "u.created_at", "u.id", mapOf("joined" to "COUNT(*)"), AdminQuery.signedUpMember("u.id"))
         read("story_chats", "created_at", "user_id", mapOf("chats" to "COUNT(*)"))
         read("story_messages m JOIN story_chats c ON c.id=m.chat_id", "m.created_at", "c.user_id", mapOf("turns" to "COUNT(*)"), "m.role='ASSISTANT' AND ${AdminQuery.generatedAssistant()}")
         read("stories", "created_at", "user_id", mapOf("stories" to "COUNT(*)"))

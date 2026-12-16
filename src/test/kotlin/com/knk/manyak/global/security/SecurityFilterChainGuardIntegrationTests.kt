@@ -88,6 +88,10 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             "OptionalJwtAuthenticationFilter",
             "BearerTokenAuthenticationFilter",
             "DeletedAccountRejectionFilter",
+            // 게스트 요청 제한(KNK-2463)은 인증과 탈퇴 계정 거절 뒤에 있어야 유효한 회원 토큰 요청을 게스트로 세지 않는다.
+            // 판정 순서는 무효 토큰 거절, 본문 상한 A4(KNK-2464), 주소별 상한 A1과 A3이다(BACKEND 1-8).
+            "GuestBodyLimitFilter",
+            "GuestRequestLimitFilter",
             // Spring Security 7.0의 리소스 서버가 기본으로 넣던 DPoP용 AuthenticationFilter는 7.1부터 dPoP { }로 켤 때만
             // 들어간다(KNK-2094). DPoP 토큰을 쓰지 않으므로 켜지 않는다.
             "RequestCacheAwareFilter",
@@ -172,7 +176,7 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
      * InternalPushEligibilityControllerIntegrationTests 등 내부 API 테스트가 덮는다.
      */
     @Test
-    fun `공개 경로는 토큰 없이 인가를 통과하고 Bearer 해석 생략 경로는 무효 토큰도 통과한다`() {
+    fun `공개 경로는 토큰 없이 인가를 통과하고 게스트 허용을 뺀 Bearer 해석 생략 경로는 무효 토큰도 통과한다`() {
         val soft = SoftAssertions()
         for (row in PUBLIC_ROUTES) {
             val anonymous = exchange(row.method, row.path, token = null, headers = row.headers)
@@ -180,7 +184,7 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             val forged = exchange(row.method, row.path, FORGED_TOKEN, row.headers)
             soft.assertThat(isSecurityRejection(forged))
                 .describedAs("무효 토큰 ${row.method} ${row.path} -> ${forged.status}")
-                .isEqualTo(!row.skipsBearer)
+                .isEqualTo(row.rejectsInvalidToken)
         }
         soft.assertAll()
     }
@@ -251,6 +255,8 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
         /** 리소스 서버가 토큰을 읽지 않는 경로(Bearer 해석 생략, 선택 인증, 공개 정적 자산, 내부 경로). */
         val skipsBearer: Boolean,
         val headers: Map<String, String> = emptyMap(),
+        /** 무효 토큰을 401로 거절하는지. 리소스 서버가 읽는 경로와 게스트 허용 경로(KNK-2462)가 거절한다. */
+        val rejectsInvalidToken: Boolean = !skipsBearer,
     )
 
     private companion object {
@@ -259,7 +265,8 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
         val BODY_METHODS = setOf(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH)
         val ID: String = UUID.randomUUID().toString()
 
-        private fun route(method: HttpMethod, path: String, skipsBearer: Boolean = true) = PublicRoute(method, path, skipsBearer)
+        private fun route(method: HttpMethod, path: String, skipsBearer: Boolean = true, rejectsInvalidToken: Boolean = !skipsBearer) =
+            PublicRoute(method, path, skipsBearer, rejectsInvalidToken = rejectsInvalidToken)
 
         /** SecurityConfig 앱 체인의 permitAll 매처 전체. 경로 변수에는 임의 값을 넣는다. */
         val PUBLIC_ROUTES = listOf(
@@ -275,7 +282,7 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             route(HttpMethod.GET, "/error", skipsBearer = false),
             // 공개 정적 자산.
             route(HttpMethod.GET, "/profile-presets/missing.png"),
-            // 선택 인증(OPTIONAL_AUTH_MATCHERS).
+            // 선택 인증(OPTIONAL_AUTH_MATCHERS)과 게스트 허용(GUEST_ALLOWED_MATCHERS). 게스트 허용은 무효 토큰을 거절한다.
             route(HttpMethod.POST, "/api/v1/chats"),
             route(HttpMethod.POST, "/api/v1/chats/batch"),
             route(HttpMethod.GET, "/api/v1/chats/models"),
@@ -285,10 +292,10 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             route(HttpMethod.DELETE, "/api/v1/chats/$ID"),
             route(HttpMethod.POST, "/api/v1/chats/$ID/shares"),
             route(HttpMethod.GET, "/api/v1/shares/$ID"),
-            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/stream"),
-            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/regenerate/stream"),
-            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/edit/stream"),
-            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/1/choices"),
+            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/stream", rejectsInvalidToken = true),
+            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/regenerate/stream", rejectsInvalidToken = true),
+            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/edit/stream", rejectsInvalidToken = true),
+            route(HttpMethod.POST, "/api/v1/chats/$ID/turns/1/choices", rejectsInvalidToken = true),
             route(HttpMethod.GET, "/api/v1/stories/lorebooks"),
             route(HttpMethod.GET, "/api/v1/stories"),
             route(HttpMethod.GET, "/api/v1/stories/search"),
@@ -298,8 +305,8 @@ class SecurityFilterChainGuardIntegrationTests : IntegrationTest() {
             route(HttpMethod.GET, "/api/v1/stories/$ID/edit"),
             route(HttpMethod.GET, "/api/v1/stories/art-styles"),
             route(HttpMethod.GET, "/api/v1/stories/simple/tags"),
-            route(HttpMethod.POST, "/api/v1/stories/simple/storylines"),
-            route(HttpMethod.POST, "/api/v1/stories/simple"),
+            route(HttpMethod.POST, "/api/v1/stories/simple/storylines", rejectsInvalidToken = true),
+            route(HttpMethod.POST, "/api/v1/stories/simple", rejectsInvalidToken = true),
             route(HttpMethod.PUT, "/api/v1/stories/simple/storylines/1/rating"),
             route(HttpMethod.DELETE, "/api/v1/stories/simple/storylines/1/rating"),
             route(HttpMethod.GET, "/api/v1/stories/simple/creation-requests/$ID"),

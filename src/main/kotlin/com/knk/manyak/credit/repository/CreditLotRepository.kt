@@ -3,6 +3,7 @@ package com.knk.manyak.credit.repository
 import com.knk.manyak.credit.dto.CreditExpiryTarget
 import com.knk.manyak.credit.entity.CreditLot
 import jakarta.persistence.LockModeType
+import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
@@ -52,6 +53,23 @@ interface CreditLotRepository : JpaRepository<CreditLot, Long> {
         """,
     )
     fun findActiveForUpdate(@Param("userId") userId: Long): List<CreditLot>
+
+    /** 만료된 로트 행을 인덱스 순서대로 제한 조회한다. 호출부가 지갑 id를 중복 제거하고 처리 트랜잭션에서 다시 조회한다. */
+    @Query(
+        value = """
+        SELECT l.user_id
+        FROM credit_lots l
+        WHERE l.remaining > 0 AND l.expires_at IS NOT NULL AND l.expires_at <= :now
+        ORDER BY l.expires_at, l.user_id
+        """,
+        nativeQuery = true,
+    )
+    fun findExpiredUserIds(@Param("now") now: Instant, pageable: Pageable): List<Long>
+
+    /** 지갑 락을 획득한 뒤 재조회해 다른 쓰기 경로가 먼저 정리한 만료 로트를 건너뛴다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT l FROM CreditLot l WHERE l.userId = :userId AND l.remaining > 0 AND l.expiresAt IS NOT NULL AND l.expiresAt <= :now ORDER BY l.expiresAt ASC, l.id ASC")
+    fun findExpiredActiveForUpdate(@Param("userId") userId: Long, @Param("now") now: Instant, pageable: Pageable): List<CreditLot>
 
     /**
      * 활성 잔액(미만료·잔여>0 로트 잔여의 합). 만료분을 [now] 기준으로 제외하는 부수효과 없는 조회다 —

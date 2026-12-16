@@ -10,6 +10,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
  *
  * - [IntegrationTest]가 켜 둔 공식 계정·내부 API·결제 웹훅 시크릿과 Google Play, App Store 결제 설정을 비우고, Langfuse·Amplitude·Play 키도 비우며 springdoc을 끈다.
  *   각 클래스는 자기 기능의 미구성 동작만 보므로 다른 기능이 함께 꺼져 있어도 결과가 같다.
+ * - 게스트 허용 경로의 무효 토큰 거절도 끈다(롤백 스위치, KNK-2462). 이 조합의 다른 클래스는 게스트 허용 경로에 무효 토큰을 보내지 않는다.
  * - 검색 클라이언트·색인기는 목이다(공식 계정 미구성 검색 카드 검증).
  *
  * 켜면 흐름이 바뀌는 동의 게이트는 [ConsentGateIntegrationTest]로 따로 둔다. 게이트가 켜지면 동의하지 않은 회원의 API가
@@ -40,6 +41,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
         "manyak.admin.play-stats.service-account-key-base64=",
         "springdoc.api-docs.enabled=false",
         "springdoc.swagger-ui.enabled=false",
+        "manyak.request-limit.reject-invalid-token=false",
     ],
 )
 @MockitoBean(types = [OpenSearchClient::class, StorySearchIndexer::class])

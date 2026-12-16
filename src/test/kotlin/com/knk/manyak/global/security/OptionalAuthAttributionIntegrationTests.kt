@@ -53,6 +53,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * - 토큰 없음 → 201/200 + user_id == null
  *
  * 대상: feedback, chat 생성, simple story 생성(AI 클라이언트는 @Primary 페이크로 대체).
+ * simple story 생성은 인증 수준이 게스트 허용으로 바뀌어(KNK-2462) 만료와 위조 토큰이 401이다.
+ * 게스트 허용 경로 전체의 판정은 [GuestAllowedAuthIntegrationTests]가 본다.
  */
 class OptionalAuthAttributionIntegrationTests : ScriptedAiIntegrationTest() {
     @BeforeEach fun installScriptedAi() {
@@ -262,13 +264,16 @@ class OptionalAuthAttributionIntegrationTests : ScriptedAiIntegrationTest() {
     }
 
     @Test
-    fun `만료 토큰으로 간편 스토리를 생성하면 401이 아니라 201이고 story user_id는 null이다`() {
+    fun `만료 토큰으로 간편 스토리를 생성하면 게스트로 내리지 않고 401이며 AI 호출과 저장이 없다`() {
+        // 간편 제작 완성은 인증 수준 게스트 허용이다(STORY 4-2-1, KNK-2462). 무효 토큰은 익명으로 처리하지 않는다.
         val user = saveUser()
         val storyline = persistStoryline()
 
-        postSimpleStory(storyline, "Bearer ${expiredToken(user)}").expectStatus().isCreated
+        postSimpleStory(storyline, "Bearer ${expiredToken(user)}").expectStatus().isUnauthorized
+            .expectHeader().valueEquals("WWW-Authenticate", "Bearer")
 
-        assertThat(storyRepository.findAll().first().userId).isNull()
+        assertThat(compileStoryCalls.get()).isZero()
+        assertThat(storyRepository.findAll()).isEmpty()
     }
 
     @Test

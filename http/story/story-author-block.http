@@ -1,0 +1,282 @@
+### 작성자 차단 API 수동 검증 (KNK-2476, MODERATION 4-2-11~4-2-14)
+### IntelliJ HTTP Client / VS Code REST Client 호환. 위에서부터 순서대로 실행합니다.
+###
+### 계약:
+###   - POST   /api/v1/stories/{storyId}/author-block   200 차단 항목(blockId, nickname, profileImageUrl, blockedAt), 재요청도 같은 항목으로 200
+###   - DELETE /api/v1/stories/{storyId}/author-block   204(차단이 없어도), 없는 스토리 404, 공개 범위는 보지 않음
+###   - GET    /api/v1/users/me/blocks?limit&cursor       200 { items, nextCursor }, limit 1~50(기본 20, 범위 밖 보정), 잘못된 cursor 400
+###   - DELETE /api/v1/users/me/blocks/{blockId}         204(이미 해제, 다른 회원 항목도), UUID 아니면 404
+###   - 400 CANNOT_BLOCK_SELF(본인 스토리), 400 AUTHOR_NOT_BLOCKABLE(게스트 소유, 공식 계정, 탈퇴 작성자), 토큰 없음 401
+###   - 응답에 작성자의 회원 식별자가 없다. 정지 회원도 처리한다.
+###   - 새 차단만 커밋 뒤 신고 웹훅(manyak.slack.report-webhook-url)으로 Slack 1건. 미설정이면 author_block_notification_failed 경고만.
+###
+### 사전 준비:
+###   - 서버 실행: ./gradlew bootRun (기본 포트 8080), Postgres 기동: docker compose up -d
+###   - 서로 다른 회원 세 명의 access 토큰: authorToken(작성자), accessToken(차단하는 회원), otherToken(다른 회원)
+###   - 검증 스킬: .claude/skills/verify-manyak-server/scripts/verify.sh http <run> story/story-author-block.http authorToken=.. accessToken=.. otherToken=..
+
+@baseUrl = http://localhost:8080
+@authorToken = PUT_AUTHOR_ACCESS_TOKEN_HERE
+@accessToken = PUT_BLOCKER_ACCESS_TOKEN_HERE
+@otherToken = PUT_OTHER_ACCESS_TOKEN_HERE
+
+### 0. 백엔드 상태 확인
+GET {{baseUrl}}/actuator/health
+Accept: application/json
+
+> {%
+    client.global.set("guestDeviceId", "author-block-verify-" + Date.now());
+%}
+
+### 1. 장르 조회 (준비)
+GET {{baseUrl}}/api/v1/stories/genres
+
+> {%
+    client.global.set("blockGenreIds", JSON.stringify([response.body.genres[0].id]));
+%}
+
+### 2. 작성자 스토리라인 생성 (준비 1/2)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{authorToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": {{blockGenreIds}}, "protagonist": {"customTags": ["신중한"]} }
+
+> {%
+    client.test("스토리라인 201", () => client.assert(response.status === 201, `actual=${response.status}`));
+    client.global.set("blockSimpleCreationId", response.body.simpleCreationId);
+    client.global.set("blockStorylineId", response.body.storylines[0].id);
+%}
+
+### 3. 작성자 스토리 완성 (준비 2/2) — 기본 공개 범위 PUBLIC
+POST {{baseUrl}}/api/v1/stories/simple
+Authorization: Bearer {{authorToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$uuid}}", "simpleCreationId": {{blockSimpleCreationId}}, "storylineId": {{blockStorylineId}} }
+
+> {%
+    client.test("완성 201", () => client.assert(response.status === 201, `actual=${response.status}`));
+    client.global.set("blockStoryId", response.body.id);
+%}
+
+### 4. (에러) 토큰 없이 차단 → 401
+POST {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+
+> {%
+    client.test("토큰 없는 차단은 401", () => client.assert(response.status === 401, `actual=${response.status}`));
+%}
+
+### 5. (에러) 작성자가 자기 스토리로 차단 → 400 CANNOT_BLOCK_SELF
+POST {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+Authorization: Bearer {{authorToken}}
+
+> {%
+    client.test("본인 스토리는 400 CANNOT_BLOCK_SELF", () => {
+        client.assert(response.status === 400 && response.body.code === "CANNOT_BLOCK_SELF", `actual=${response.status} ${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 6. 작성자 차단 (핵심 검증)
+POST {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    const b = response.body;
+    client.test("차단은 200이고 차단 항목 네 필드만 있다", () => {
+        client.assert(response.status === 200, `actual=${response.status}`);
+        // HTTP Client가 응답 객체에 붙이는 함수(onEachLine 등)는 빼고 본다.
+        const fields = Object.keys(b).filter(k => typeof b[k] !== "function").sort();
+        client.assert(JSON.stringify(fields) === JSON.stringify(["blockId", "blockedAt", "nickname", "profileImageUrl"]),
+            `필드가 다릅니다. actual=${JSON.stringify(fields)}`);
+        client.assert(/^[0-9a-f-]{36}$/.test(b.blockId), `blockId가 UUID가 아닙니다. actual=${b.blockId}`);
+        client.assert(typeof b.nickname === "string" && b.nickname.length > 0, "nickname이 없습니다.");
+        client.assert(b.blockedAt.endsWith("Z"), `blockedAt이 UTC가 아닙니다. actual=${b.blockedAt}`);
+    });
+    client.global.set("blockId", b.blockId);
+    client.global.set("blockedAt", b.blockedAt);
+%}
+
+### 7. 같은 작성자 다시 차단 → 같은 항목 200(행과 Slack이 늘지 않음)
+POST {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("재차단은 같은 blockId와 blockedAt", () => {
+        client.assert(response.status === 200, `actual=${response.status}`);
+        client.assert(response.body.blockId === client.global.get("blockId"), `actual=${response.body.blockId}`);
+        client.assert(response.body.blockedAt === client.global.get("blockedAt"), `actual=${response.body.blockedAt}`);
+    });
+%}
+
+### 8. 내 차단 목록 → 방금 차단한 항목 하나
+GET {{baseUrl}}/api/v1/users/me/blocks
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("목록에 차단 항목이 하나 있고 다음 커서가 없다", () => {
+        client.assert(response.status === 200, `actual=${response.status}`);
+        client.assert(response.body.items.length === 1 && response.body.items[0].blockId === client.global.get("blockId"),
+            `actual=${JSON.stringify(response.body)}`);
+        client.assert(response.body.nextCursor === null, `actual=${response.body.nextCursor}`);
+    });
+%}
+
+### 9. 다른 회원의 차단 목록은 비어 있다
+GET {{baseUrl}}/api/v1/users/me/blocks
+Authorization: Bearer {{otherToken}}
+
+> {%
+    client.test("빈 목록은 빈 배열과 null 커서", () => {
+        client.assert(response.status === 200 && response.body.items.length === 0 && response.body.nextCursor === null,
+            `actual=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 10. (에러) 정수가 아닌 limit → 400
+GET {{baseUrl}}/api/v1/users/me/blocks?limit=abc
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("정수가 아닌 limit은 400", () => client.assert(response.status === 400, `actual=${response.status}`));
+%}
+
+### 11. (에러) 해석할 수 없는 cursor → 400
+GET {{baseUrl}}/api/v1/users/me/blocks?cursor=not-a-cursor
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("잘못된 cursor는 400", () => client.assert(response.status === 400, `actual=${response.status}`));
+%}
+
+### 12. 다른 회원이 내 blockId로 해제 → 204, 내 차단은 남음(13번에서 확인)
+DELETE {{baseUrl}}/api/v1/users/me/blocks/{{blockId}}
+Authorization: Bearer {{otherToken}}
+
+> {%
+    client.test("다른 회원의 항목 해제도 204", () => client.assert(response.status === 204, `actual=${response.status}`));
+%}
+
+### 13. 내 목록에 차단이 그대로 있다
+GET {{baseUrl}}/api/v1/users/me/blocks
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("다른 회원의 해제 요청은 내 행을 지우지 않는다", () => {
+        client.assert(response.body.items.length === 1, `actual=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 14. 스토리 기준 해제 → 204
+DELETE {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("스토리 기준 해제 204", () => client.assert(response.status === 204, `actual=${response.status}`));
+%}
+
+### 15. 해제 뒤 목록이 비어 있다
+GET {{baseUrl}}/api/v1/users/me/blocks
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("해제 뒤 빈 목록", () => client.assert(response.body.items.length === 0, `actual=${JSON.stringify(response.body)}`));
+%}
+
+### 16. 차단이 없어도 스토리 기준 해제는 204
+DELETE {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("차단 없이 해제도 204", () => client.assert(response.status === 204, `actual=${response.status}`));
+%}
+
+### 17. 다시 차단 뒤 목록 항목으로 해제 (차단 1/2)
+POST {{baseUrl}}/api/v1/stories/{{blockStoryId}}/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    // 테스트 본문은 핸들러 끝에서 돌 수 있어 덮어쓰기 전 값을 먼저 잡아 둔다.
+    const previousBlockId = client.global.get("blockId");
+    client.test("다시 차단 200, 새 blockId", () => {
+        client.assert(response.status === 200 && response.body.blockId !== previousBlockId, `actual=${JSON.stringify(response.body)} previous=${previousBlockId}`);
+    });
+    client.global.set("blockId", response.body.blockId);
+%}
+
+### 18. 목록 항목으로 해제 (2/2)
+DELETE {{baseUrl}}/api/v1/users/me/blocks/{{blockId}}
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("목록 항목 해제 204", () => client.assert(response.status === 204, `actual=${response.status}`));
+%}
+
+### 19. 같은 항목 반복 해제 → 204
+DELETE {{baseUrl}}/api/v1/users/me/blocks/{{blockId}}
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("반복 해제 204", () => client.assert(response.status === 204, `actual=${response.status}`));
+%}
+
+### 20. (에러) UUID가 아닌 blockId → 404
+DELETE {{baseUrl}}/api/v1/users/me/blocks/not-a-uuid
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("UUID 아닌 blockId 404", () => client.assert(response.status === 404, `actual=${response.status}`));
+%}
+
+### 21. (에러) 없는 스토리로 차단 → 404
+POST {{baseUrl}}/api/v1/stories/00000000-0000-0000-0000-000000000000/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("없는 스토리 404", () => client.assert(response.status === 404, `actual=${response.status}`));
+%}
+
+### 22. (에러) 없는 스토리로 해제 → 404
+DELETE {{baseUrl}}/api/v1/stories/not-a-uuid/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("UUID 아닌 스토리 해제 404", () => client.assert(response.status === 404, `actual=${response.status}`));
+%}
+
+### 23. 게스트 소유 스토리 준비 (1/2)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+
+{ "requestId": "{{$uuid}}", "genreTagIds": {{blockGenreIds}}, "protagonist": {"customTags": ["신중한"]} }
+
+> {%
+    client.global.set("guestSimpleCreationId", response.body.simpleCreationId);
+    client.global.set("guestStorylineId", response.body.storylines[0].id);
+%}
+
+### 24. 게스트 소유 스토리 준비 (2/2)
+POST {{baseUrl}}/api/v1/stories/simple
+X-Manyak-Device-Id: {{guestDeviceId}}
+Content-Type: application/json
+
+{ "requestId": "{{$uuid}}", "simpleCreationId": {{guestSimpleCreationId}}, "storylineId": {{guestStorylineId}} }
+
+> {%
+    client.global.set("guestStoryId", response.body.id);
+%}
+
+### 25. (에러) 게스트 소유 스토리 차단 → 400 AUTHOR_NOT_BLOCKABLE
+POST {{baseUrl}}/api/v1/stories/{{guestStoryId}}/author-block
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("게스트 소유 스토리는 400 AUTHOR_NOT_BLOCKABLE", () => {
+        client.assert(response.status === 400 && response.body.code === "AUTHOR_NOT_BLOCKABLE", `actual=${response.status} ${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 26. 자유 조회 — 실제 DB의 내 차단 목록을 눈으로 확인
+GET {{baseUrl}}/api/v1/users/me/blocks?limit=50
+Authorization: Bearer {{accessToken}}

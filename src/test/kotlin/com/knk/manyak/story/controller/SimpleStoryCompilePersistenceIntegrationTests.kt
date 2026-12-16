@@ -269,32 +269,36 @@ class SimpleStoryCompilePersistenceIntegrationTests : ScriptedAiIntegrationTest(
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = [true, false])
-    fun `회원과 게스트가 공개 범위를 생략하면 공개로 저장하고 공개 스냅샷을 만든다`(member: Boolean) {
+    fun `회원과 게스트가 공개 범위를 생략하면 공개로 저장하고 공개 검수 승인 전에는 공개 스냅샷을 만들지 않는다`(member: Boolean) {
         val token = if (member) jwt.issueAccessToken(users.save(com.knk.manyak.auth.entity.User(nickname = "기본공개제작자")).publicId) else null
         postSimpleStory(persistStorylineWithGenre("로맨스"), token = token).expectStatus().isCreated
         val story = storyRepository.findAll().single()
         assertThat(story.visibility).isEqualTo(com.knk.manyak.story.dto.StoryVisibility.PUBLIC)
-        assertThat(snapshots.existsById(story.id)).isTrue()
+        // KNK-2478 공개 검수: 승인 전에는 남에게 보이지 않으므로 스냅샷은 승인 때 만든다(MODERATION 4-1-14).
+        assertThat(story.publishReviewStatus).isEqualTo(com.knk.manyak.story.dto.PublishReviewStatus.PENDING)
+        assertThat(snapshots.existsById(story.id)).isFalse()
     }
 
     @Test
-    fun `회원 공개 완성은 공개로 저장하고 공개 스냅샷을 만든다`() {
+    fun `회원 공개 완성은 공개로 저장하고 공개 검수 승인 전에는 공개 스냅샷을 만들지 않는다`() {
         val user = users.save(com.knk.manyak.auth.entity.User(nickname = "공개제작자"))
         postSimpleStory(persistStorylineWithGenre("로맨스"), "PUBLIC", jwt.issueAccessToken(user.publicId))
             .expectStatus().isCreated
         val story = storyRepository.findAll().single()
         assertThat(story.userId).isEqualTo(user.id)
         assertThat(story.visibility).isEqualTo(com.knk.manyak.story.dto.StoryVisibility.PUBLIC)
-        assertThat(snapshots.findById(story.id).orElseThrow().snapshot.title).isEqualTo(story.title)
+        assertThat(story.publishReviewStatus).isEqualTo(com.knk.manyak.story.dto.PublishReviewStatus.PENDING)
+        assertThat(snapshots.existsById(story.id)).isFalse()
     }
 
     @Test
-    fun `게스트도 공개 완성을 요청하고 공개 스냅샷을 만든다`() {
+    fun `게스트도 공개 완성을 요청하고 공개 검수 승인 전에는 공개 스냅샷을 만들지 않는다`() {
         postSimpleStory(persistStorylineWithGenre("로맨스"), "PUBLIC").expectStatus().isCreated
         val story = storyRepository.findAll().single()
         assertThat(story.userId).isNull()
         assertThat(story.visibility).isEqualTo(com.knk.manyak.story.dto.StoryVisibility.PUBLIC)
-        assertThat(snapshots.existsById(story.id)).isTrue()
+        assertThat(story.publishReviewStatus).isEqualTo(com.knk.manyak.story.dto.PublishReviewStatus.PENDING)
+        assertThat(snapshots.existsById(story.id)).isFalse()
     }
 
     @org.junit.jupiter.params.ParameterizedTest

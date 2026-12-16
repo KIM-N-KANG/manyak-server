@@ -76,4 +76,32 @@ class OpenApiErrorResponseDocsTests : IntegrationTest() {
         assertThat(errorSchemaRef(root, "/api/v1/stories/simple", "post", "404"))
             .isEqualTo("#/components/schemas/ApiErrorResponse")
     }
+
+    @Test
+    fun `게스트 허용 경로 여섯 곳의 무효 토큰 401이 ApiErrorResponse로 문서화된다`() {
+        val root = apiDocs()
+
+        for (path in listOf(
+            "/api/v1/chats/{chatId}/turns/stream",
+            "/api/v1/chats/{chatId}/turns/regenerate/stream",
+            "/api/v1/chats/{chatId}/turns/edit/stream",
+            "/api/v1/chats/{chatId}/turns/{turnId}/choices",
+            "/api/v1/stories/simple/storylines",
+            "/api/v1/stories/simple",
+        )) {
+            assertThat(errorSchemaRef(root, path, "post", "401")).`as`(path)
+                .isEqualTo("#/components/schemas/ApiErrorResponse")
+        }
+    }
+
+    @Test
+    fun `입력 수정 경로의 실패 응답이 계약 4-2와 같은 상태로 문서화된다`() {
+        val root = apiDocs()
+
+        // CHAT 4-2 입력 수정의 실패 응답 400, 402, 403, 404, 409, 503과 공통 401. SSE 경로라도 오류 본문은 JSON이다.
+        for (status in listOf("400", "401", "402", "403", "404", "409", "503")) {
+            assertThat(errorSchemaRef(root, "/api/v1/chats/{chatId}/turns/edit/stream", "post", status)).`as`(status)
+                .isEqualTo("#/components/schemas/ApiErrorResponse")
+        }
+    }
 }

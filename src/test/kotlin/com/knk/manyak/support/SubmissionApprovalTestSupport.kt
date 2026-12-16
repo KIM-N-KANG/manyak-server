@@ -34,7 +34,7 @@ class SubmissionApprovalTestSupport(
         org.junit.jupiter.api.Assertions.assertEquals(SubmissionStatus.APPROVED, approved.status)
         val story = stories.findById(approved.storyId!!).orElseThrow()
         return client.get().uri("/api/v1/stories/${story.publicId}" + if (edit) "/edit" else "")
-            .header("Authorization", bearer(row.userId)).exchange()
+            .header("Authorization", bearer(row.memberId)).exchange()
     }
     fun bearer(userId: Long): String = "Bearer ${tokens.issueAccessToken(users.findById(userId).orElseThrow().publicId)}"
 }

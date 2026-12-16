@@ -23,6 +23,8 @@ class AdminMembersCumulativeIntegrationTests : AdminMetricsIntegrationTest() {
     @Autowired private lateinit var cleaner: DatabaseCleaner
     @Autowired private lateinit var jwt: JwtTokenProvider
     @Autowired private lateinit var dashboard: AdminDashboardRepository
+    @Autowired private lateinit var chartsRepository: com.knk.manyak.admin.repository.AdminChartsRepository
+    @Autowired private lateinit var official: com.knk.manyak.story.service.OfficialStoryAccount
     private val mapper = ObjectMapper()
     private val first = Instant.parse("2026-10-21T15:00:00Z") // 10/22 KST 자정
     private val today = first.plusSeconds(86400)
@@ -47,8 +49,8 @@ class AdminMembersCumulativeIntegrationTests : AdminMetricsIntegrationTest() {
         .header("Authorization", "Bearer $token").exchange().expectStatus().isOk.expectBody(String::class.java).returnResult().responseBody!!)
 
     @Test fun `요약은 팀 제외 뒤 탈퇴 포함 누적과 현재 정지 포함 회원 및 탈퇴 수를 나눈다`() {
-        member(101, today.minusMillis(1)); member(102, today)
-        member(103, first, "SUSPENDED"); member(104, today.plusMillis(1), "DELETED")
+        member(101, today.minusMillis(1)); member(102, today); social(101); social(102)
+        member(103, first, "SUSPENDED"); member(104, today.plusMillis(1), "DELETED"); social(103); social(104, deleted = today)
         member(900002, today); member(900003, today, "DELETED")
         val m = get("/dashboard/summary")["members"]
         assertThat(m["total"].asLong()).isEqualTo(4)
@@ -98,6 +100,58 @@ class AdminMembersCumulativeIntegrationTests : AdminMetricsIntegrationTest() {
         val day = get("/users/signups?from=2026-10-22&to=2026-10-22")["daily"][0]
         assertThat(day["signups"]["total"].asLong()).isEqualTo(1); assertThat(day["signups"]["google"].asLong()).isEqualTo(1)
         assertThat(day["cumulativeSignups"].asLong()).isEqualTo(1)
+    }
+
+    @Test fun `대시보드 오늘 가입과 차트 가입과 가입 탭은 같은 신규 가입자를 센다`() {
+        member(101, today.plusSeconds(60)); social(101) // 일반 신규 가입
+        member(102, first, "DELETED"); member(103, today.plusSeconds(120)); social(103) // 102의 연동은 재가입한 103으로 옮겨졌다.
+        member(104, today.plusSeconds(180)); social(104, "GOOGLE"); social(104, "KAKAO") // 연동이 둘이어도 한 사람
+        member(105, today.minusMillis(1)); social(105) // 10/22 KST 23:59:59.999
+        member(106, today); social(106) // 10/23 KST 00:00
+        member(900002, today.plusSeconds(60)); social(900002) // 팀 계정
+        val summary = get("/dashboard/summary")["members"]
+        val charts = get("/dashboard/charts?from=2026-10-21&to=2026-10-23")
+        val tab = get("/users/signups?from=2026-10-21&to=2026-10-23")["daily"].toList()
+        val chartDaily = charts["daily"].toList().map { it["joined"].asLong() }
+        assertThat(chartDaily).containsExactly(0, 1, 4) // 10/21은 빈 날
+        assertThat(tab.map { it["signups"]["total"].asLong() }).isEqualTo(chartDaily)
+        assertThat(summary["joinedToday"].asLong()).isEqualTo(chartDaily.last())
+        assertThat(charts["totals"]["joined"].asLong()).isEqualTo(5)
+        assertThat(summary["total"].asLong()).isEqualTo(6) // 회원 총수는 연동 없는 예전 계정 행도 센다.
+    }
+
+    private fun charts(at: Instant, from: String, to: String) = com.knk.manyak.admin.service.AdminChartsService(chartsRepository,
+        com.knk.manyak.admin.config.AdminDashboardProperties(listOf(900001)), official, java.time.Clock.fixed(at, java.time.ZoneOffset.UTC))
+        .charts(com.knk.manyak.admin.dto.AdminChartsRequest().apply { this.from = from; this.to = to })
+    private val oct20 = Instant.parse("2026-10-19T15:00:00Z") // 10-20 KST 자정
+    private val oct22 = Instant.parse("2026-10-21T15:00:00Z") // 10-22 KST 자정
+    /** 5-5-5: 10-20 구글로 가입한 A가 탈퇴하고 10-22 같은 구글 계정으로 재가입해 B가 생기며 A의 연동 행이 B로 옮겨진다. */
+    private fun rejoin() {
+        jdbc.update("UPDATE users SET status='DELETED' WHERE id=401")
+        member(402, oct22.plusSeconds(3600))
+        jdbc.update("UPDATE social_accounts SET user_id=402 WHERE user_id=401")
+    }
+
+    @Test fun `재가입 예전 계정은 대시보드 오늘 가입과 차트 가입에서 빠지고 회원 총수에는 남는다`() {
+        member(401, oct20.plusSeconds(3600)); social(401, "GOOGLE", "same-google")
+        val at = oct22.plusSeconds(7200)
+        val before = charts(at, "2026-10-20", "2026-10-22")
+        assertThat(before.daily.map { it.joined }).containsExactly(1L, 0L, 0L)
+        rejoin()
+        val summary = dashboard.summary(at, oct22, listOf(900001)).members
+        assertThat(summary.total).isEqualTo(2); assertThat(summary.withdrawn).isEqualTo(1); assertThat(summary.joinedToday).isEqualTo(1)
+        val after = charts(at, "2026-10-20", "2026-10-22")
+        assertThat(after.daily.map { it.joined }).containsExactly(0L, 0L, 1L)
+        assertThat(after.totals.joined).isEqualTo(1)
+    }
+
+    @Test fun `재가입 예전 계정은 직전 기간 가입 합에서도 빠진다`() {
+        member(401, oct20.plusSeconds(3600)); social(401, "GOOGLE", "same-google"); rejoin()
+        val body = charts(Instant.parse("2026-10-24T03:00:00Z"), "2026-10-22", "2026-10-24")
+        assertThat(body.previous.from).isEqualTo(java.time.LocalDate.parse("2026-10-19"))
+        assertThat(body.previous.to).isEqualTo(java.time.LocalDate.parse("2026-10-21"))
+        assertThat(body.previous.totals.joined).isZero()
+        assertThat(body.totals.joined).isEqualTo(1)
     }
 
     @Test fun `팀 계정만 있으면 회원 요약과 가입 누계는 모두 0이다`() {

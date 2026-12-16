@@ -1,6 +1,8 @@
 package com.knk.manyak.story.entity
 
 import com.knk.manyak.image.service.ImageModerationStatus
+import com.knk.manyak.story.dto.PublishReviewGate
+import com.knk.manyak.story.dto.PublishReviewStatus
 import com.knk.manyak.story.dto.StoryStatus
 import com.knk.manyak.story.dto.StoryTakedownReason
 import com.knk.manyak.story.dto.StoryVisibility
@@ -85,6 +87,11 @@ class Story(
     @Column(name = "takedown_reason_detail", length = 100)
     var takedownReasonDetail: String? = null,
 
+    // 간편 제작 공개 검수 표시(KNK-2478, MODERATION 4-1-14). 값이 있으면 공개 여부가 거짓이다(fail closed).
+    @Enumerated(EnumType.STRING)
+    @Column(name = "publish_review_status", length = 20)
+    var publishReviewStatus: PublishReviewStatus? = null,
+
     @Column(name = "created_at", nullable = false)
     val createdAt: Instant = Instant.now(),
 
@@ -99,9 +106,13 @@ class Story(
         updatedAt = Instant.now()
     }
 
-    /** 공개 조회 노출 조건: 발행(PUBLISHED)이면서 공개(PUBLIC)인 스토리(KNK-401). */
+    /**
+     * 공개 조회 노출 조건: 발행(PUBLISHED)이면서 공개(PUBLIC)이고 공개 검수 표시가 없는 스토리(KNK-401, KNK-2478).
+     * 공개 검수 설정이 꺼져 있으면 표시를 보지 않는다(STORY 3-1-7).
+     */
     fun isPubliclyVisible(): Boolean =
-        status == StoryStatus.PUBLISHED && visibility == StoryVisibility.PUBLIC
+        status == StoryStatus.PUBLISHED && visibility == StoryVisibility.PUBLIC &&
+            (publishReviewStatus == null || !PublishReviewGate.enforced)
 
     /** 공개 목록과 검색 노출 조건. 소유자 유무와 무관하게 발행 공개 스토리를 노출한다. */
     fun isPubliclyListed(): Boolean = isPubliclyVisible() && deletedAt == null

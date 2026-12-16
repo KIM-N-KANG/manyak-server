@@ -63,6 +63,8 @@ class AdminHoldListRequest {
 }
 
 data class AdminHoldPage(val items: List<AdminHoldSummary>, val page: Int, val size: Int, val totalElements: Long, val totalPages: Long)
-data class AdminHoldSummary(val submissionId: UUID, val kind: SubmissionKind, val storyId: UUID?, val ownerId: UUID,
+data class AdminHoldSummary(val submissionId: UUID, val kind: SubmissionKind, val storyId: UUID?,
+                            @field:io.swagger.v3.oas.annotations.media.Schema(description = "소유 회원 공개 식별자. 게스트 소유 스토리와 탈퇴 정리 뒤의 공개 검수(PUBLISH)는 null", nullable = true)
+                            val ownerId: UUID?,
                             val holdReason: String, val attempt: Int, val heldAt: Instant, val createdAt: Instant)
 data class AdminHoldReleased(val submissionId: UUID, val status: SubmissionStatus, val attempt: Int, val releasedAt: Instant)

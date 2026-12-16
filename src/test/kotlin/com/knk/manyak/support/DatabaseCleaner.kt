@@ -41,7 +41,9 @@ class DatabaseCleaner(
         jdbcTemplate.execute("INSERT INTO chat_models (code, name, turn_cost, sort_order, is_active, is_default, created_at, updated_at) VALUES ('LITE', '라이트', 20, 1, true, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), ('AURORA', '오로라', 50, 2, true, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
         // 공식 계정 id 기억도 지운다. TRUNCATE 뒤 공식 계정이 다른 id로 다시 만들어질 수 있다(KNK-2056).
         officialStoryAccount.forget()
-        val trialKeys = redisTemplate.keys("guest_trial:*").orEmpty() + redisTemplate.keys("member_trial:*").orEmpty()
+        // 게스트 요청 제한 카운터(request_limit:*)도 지운다. 창이 끝나기 전에 다음 테스트가 같은 주소(127.0.0.1)로 이어 세지 않게 한다.
+        val trialKeys = redisTemplate.keys("guest_trial:*").orEmpty() + redisTemplate.keys("member_trial:*").orEmpty() +
+            redisTemplate.keys("request_limit:*").orEmpty()
         if (trialKeys.isNotEmpty()) {
             redisTemplate.delete(trialKeys)
         }

@@ -4,7 +4,7 @@
 
 | Name | Type | Default | Nullable | Children | Parents | Comment |
 | ---- | ---- | ------- | -------- | -------- | ------- | ------- |
-| id | bigint | nextval('stories_id_seq'::regclass) | false | [public.story_settings](public.story_settings.md) [public.story_start_settings](public.story_start_settings.md) [public.story_chats](public.story_chats.md) [public.story_lorebooks](public.story_lorebooks.md) [public.story_main_events](public.story_main_events.md) [public.user_story_ending_reaches](public.user_story_ending_reaches.md) [public.story_characters](public.story_characters.md) [public.story_likes](public.story_likes.md) [public.story_reports](public.story_reports.md) [public.story_public_snapshots](public.story_public_snapshots.md) [public.push_campaigns](public.push_campaigns.md) [public.story_submissions](public.story_submissions.md) [public.home_section_stories](public.home_section_stories.md) |  |  |
+| id | bigint | nextval('stories_id_seq'::regclass) | false | [public.story_settings](public.story_settings.md) [public.story_start_settings](public.story_start_settings.md) [public.story_chats](public.story_chats.md) [public.story_lorebooks](public.story_lorebooks.md) [public.story_main_events](public.story_main_events.md) [public.user_story_ending_reaches](public.user_story_ending_reaches.md) [public.story_characters](public.story_characters.md) [public.story_likes](public.story_likes.md) [public.story_reports](public.story_reports.md) [public.story_public_snapshots](public.story_public_snapshots.md) [public.push_campaigns](public.push_campaigns.md) [public.story_submissions](public.story_submissions.md) [public.home_section_stories](public.home_section_stories.md) [public.user_blocks](public.user_blocks.md) |  |  |
 | user_id | bigint |  | true |  |  |  |
 | title | varchar(100) |  | false |  |  |  |
 | one_line_intro | varchar(255) |  | true |  |  |  |
@@ -23,12 +23,15 @@
 | taken_down_at | timestamp with time zone |  | true |  |  |  |
 | takedown_reason | varchar(30) |  | true |  |  |  |
 | takedown_reason_detail | varchar(100) |  | true |  |  |  |
+| publish_review_status | varchar(20) |  | true |  |  | 간편 제작 공개 검수 표시(PENDING, REQUIRED, REJECTED). 값이 있으면 다른 사용자에게 공개되지 않음 |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
 | ck_stories_protagonist_name_length | CHECK | CHECK (((protagonist_name IS NULL) OR ((char_length(protagonist_name) >= 1) AND (char_length(protagonist_name) <= 30)))) |
+| ck_stories_publish_review_private | CHECK | CHECK (((publish_review_status IS NULL) OR ((publish_review_status)::text = 'PENDING'::text) OR ((visibility)::text = 'PRIVATE'::text))) |
+| ck_stories_publish_review_status | CHECK | CHECK (((publish_review_status)::text = ANY ((ARRAY['PENDING'::character varying, 'REQUIRED'::character varying, 'REJECTED'::character varying])::text[]))) |
 | ck_stories_status | CHECK | CHECK (((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'PUBLISHED'::character varying])::text[]))) |
 | ck_stories_thumbnail_moderation | CHECK | CHECK (((thumbnail_moderation_status)::text = ANY ((ARRAY['APPROVED'::character varying, 'PENDING'::character varying, 'REJECTED'::character varying])::text[]))) |
 | ck_stories_visibility | CHECK | CHECK (((visibility)::text = ANY ((ARRAY['PUBLIC'::character varying, 'PRIVATE'::character varying])::text[]))) |
@@ -67,6 +70,7 @@ erDiagram
 "public.push_campaigns" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id)"
 "public.story_submissions" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.home_section_stories" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
+"public.user_blocks" }o--o| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE SET NULL"
 "public.stories" }o--o| "public.image_presets" : "FOREIGN KEY (thumbnail_image_key) REFERENCES image_presets(image_key)"
 
 "public.stories" {
@@ -89,6 +93,7 @@ erDiagram
   timestamp_with_time_zone taken_down_at
   varchar_30_ takedown_reason
   varchar_100_ takedown_reason_detail
+  varchar_20_ publish_review_status
 }
 "public.story_settings" {
   bigint id
@@ -248,11 +253,21 @@ erDiagram
   varchar_2_ request_country
   varchar_8_ request_language
   varchar_50_ request_app_version
+  character_64_ content_hash
+  boolean backfill
 }
 "public.home_section_stories" {
   bigint section_id FK
   bigint story_id FK
   integer sort_order
+}
+"public.user_blocks" {
+  bigint id
+  uuid public_id
+  bigint blocker_user_id FK
+  bigint blocked_user_id FK
+  bigint story_id FK
+  timestamp_with_time_zone created_at
 }
 "public.image_presets" {
   bigint id

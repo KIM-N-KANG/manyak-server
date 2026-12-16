@@ -103,15 +103,15 @@ class SubmissionRetryIntegrationTests : IntegrationTest() {
                 assertEquals(code, jdbc.queryForMap("select hold_reason from story_submissions where id = ?", row.id)["hold_reason"])
                 assertTrue(claims.claim(Instant.now().plusSeconds(86400), lease, 10).isEmpty())
                 assertThrows(org.springframework.web.server.ResponseStatusException::class.java) {
-                    service.update(stories.findById(row.storyId!!).orElseThrow().publicId.toString(), UpdateStoryRequest(title = "또 수정"), row.userId)
+                    service.update(stories.findById(row.storyId!!).orElseThrow().publicId.toString(), UpdateStoryRequest(title = "또 수정"), row.memberId)
                 }.also { assertEquals(409, it.statusCode.value()) }
-                val body = service.get(row.publicId.toString(), row.userId)
+                val body = service.get(row.publicId.toString(), row.memberId)
                 assertFalse(body.keys.any { it in setOf("heldAt", "holdReason", "retryCount", "nextAttemptAt") })
                 val heldEvents = events.stream(SubmissionHeld::class.java).toList()
                 assertEquals(1, heldEvents.size)
                 assertEquals(SubmissionHeld(row.publicId, row.kind, code, 3), heldEvents.single())
                 assertEquals(0L, events.stream(StoryModerationCompleted::class.java).count())
-                service.delete(row.publicId.toString(), row.userId)
+                service.delete(row.publicId.toString(), row.memberId)
                 assertFalse(rows.existsById(row.id))
             }
         }
@@ -129,7 +129,7 @@ class SubmissionRetryIntegrationTests : IntegrationTest() {
         transactions.finish(row.id, row.attempt, result("IMAGE_DOWNLOAD_FAILED").copy(
             issues = listOf(ModerationIssue("title", "TEXT", "DRUGS", "사유"))))
         assertEquals(SubmissionStatus.FAILED, rows.findById(row.id).orElseThrow().status)
-        service.delete(row.publicId.toString(), row.userId)
+        service.delete(row.publicId.toString(), row.memberId)
         val second = submit()
         transactions.finish(second.id, second.attempt, result("IMAGE_DOWNLOAD_FAILED").copy(
             imageErrors = listOf(ModerationImageError("thumbnailUrl", "IMAGE_UNREADABLE"))))
@@ -141,7 +141,7 @@ class SubmissionRetryIntegrationTests : IntegrationTest() {
         assertEquals(SubmissionStatus.PENDING, rows.findById(row.id).orElseThrow().status)
         val next = claims.claim(due(row.id), lease, 1).single()
         transactions.finish(row.id, next.attempt, ModerationResult("REJECTED", listOf(ModerationIssue("title", "TEXT", "DRUGS", "사유")), null))
-        service.update(stories.findById(row.storyId!!).orElseThrow().publicId.toString(), UpdateStoryRequest(title = "최종 수정"), row.userId)
+        service.update(stories.findById(row.storyId!!).orElseThrow().publicId.toString(), UpdateStoryRequest(title = "최종 수정"), row.memberId)
         assertEquals(0, count(row.id))
         val reset = jdbc.queryForMap("select next_attempt_at, held_at, hold_reason, dispatched_at from story_submissions where id = ?", row.id)
         assertTrue(reset.values.all { it == null })

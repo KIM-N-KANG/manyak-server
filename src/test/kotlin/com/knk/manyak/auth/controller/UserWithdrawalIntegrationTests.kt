@@ -30,6 +30,8 @@ import org.springframework.test.web.servlet.client.RestTestClient
  */
 class UserWithdrawalIntegrationTests : IntegrationTest() {
 
+    private val anonymizedNickname = com.knk.manyak.auth.service.UserWithdrawalService.ANONYMIZED_NICKNAME
+
     @Autowired private lateinit var restTestClient: RestTestClient
     @Autowired private lateinit var userRepository: UserRepository
     @Autowired private lateinit var socialAccountRepository: SocialAccountRepository
@@ -56,6 +58,7 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
     @Autowired private lateinit var submissions: com.knk.manyak.story.submission.StorySubmissionRepository
     @Autowired private lateinit var pushTokens: com.knk.manyak.push.repository.DevicePushTokenRepository
     @Autowired private lateinit var notifications: com.knk.manyak.push.inbox.UserNotificationStore
+    @Autowired private lateinit var userBlocks: com.knk.manyak.story.block.UserBlockRepository
 
     @Test fun `탈퇴 정리의 마지막 삭제가 실패하면 앞선 삭제와 계정 변경까지 전부 롤백된다`() {
         // 마지막 단계(알림 내역 삭제)를 실패시켜, 그 앞의 제출본·초안·푸시 토큰 삭제와 flush된 사용자·소셜 변경이
@@ -67,6 +70,9 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
         val draft = drafts.save(com.knk.manyak.story.draft.StoryDraft(java.util.UUID.randomUUID(), user.id,
             com.knk.manyak.story.draft.StoryDraftMode.GENERAL, com.knk.manyak.story.draft.StoryDraftStage.GENERAL_DRAFT, 1, "{}"))
         val token = pushTokens.save(com.knk.manyak.push.entity.DevicePushToken(userId = user.id, token = "rollback-token", platform = com.knk.manyak.push.dto.PushPlatform.ANDROID))
+        val other = saveMember("차단 상대")
+        val madeBlock = userBlocks.save(com.knk.manyak.story.block.UserBlock(blockerUserId = user.id, blockedUserId = other.id, storyId = null))
+        val receivedBlock = userBlocks.save(com.knk.manyak.story.block.UserBlock(blockerUserId = other.id, blockedUserId = user.id, storyId = null))
         org.mockito.Mockito.doThrow(org.springframework.dao.TransientDataAccessResourceException("inbox unavailable"))
             .`when`(org.springframework.test.util.AopTestUtils.getUltimateTargetObject<com.knk.manyak.push.inbox.UserNotificationStore>(notifications))
             .deleteForUser(user.id)
@@ -81,6 +87,8 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
         assertTrue(submissions.existsById(submission.id))
         assertTrue(drafts.existsById(draft.id))
         assertTrue(pushTokens.existsById(token.id))
+        assertTrue(userBlocks.existsById(madeBlock.id))
+        assertTrue(userBlocks.existsById(receivedBlock.id))
     }
 
     @Autowired private lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
@@ -105,9 +113,63 @@ class UserWithdrawalIntegrationTests : IntegrationTest() {
         assertEquals(listOf(0L), submissionsLeftAtInboxDeletion)
     }
 
+    @Autowired private lateinit var slack: com.knk.manyak.support.SlackCapture
+
     @BeforeEach
     fun setUp() {
         databaseCleaner.cleanAll()
+        slack.reset()
+    }
+
+    // ---- 탈퇴 Slack 알림(KNK-2450, ACCOUNT 5-4-7) ----
+    // 문구 형식은 WithdrawalSlackNotifierTests가 본다. 여기서는 커밋 경계, 가입 경로 선택, 실패 격리를 본다.
+
+    @Test
+    fun `탈퇴가 커밋되면 먼저 연결된 가입 경로와 요청 값으로 한 번 알리고 닉네임은 싣지 않는다`() {
+        val user = saveMember("알림회원")
+        // 나중에 저장한 연동이 더 먼저 연결됐다. 저장 순서가 아니라 연결 시각으로 고른다.
+        socialAccountRepository.save(SocialAccount(userId = user.id, provider = SocialProvider.KAKAO, providerUserId = "alert-kakao", email = null,
+            connectedAt = java.time.Instant.now()))
+        socialAccountRepository.save(SocialAccount(userId = user.id, provider = SocialProvider.GOOGLE, providerUserId = "alert-google", email = null,
+            connectedAt = java.time.Instant.now().minus(Duration.ofDays(3))))
+
+        restTestClient.delete().uri("/api/v1/users/me").header("Authorization", "Bearer ${tokenFor(user)}")
+            .header("X-Manyak-Platform", "web").header("X-Manyak-App-Version", "2026.12.1")
+            .header("x-vercel-ip-country", "JP").header("Accept-Language", "ko-KR,en;q=0.8")
+            .exchange().expectStatus().isNoContent
+
+        val text = slack.await("signup").single()
+        assertEquals("*👋 탈퇴 Google*\nWeb, JP, ko, 2026.12.1", text)
+        org.assertj.core.api.Assertions.assertThat(text).doesNotContain("알림회원").doesNotContain(anonymizedNickname)
+        org.assertj.core.api.Assertions.assertThat(slack.quietly("signup")).hasSize(1)
+    }
+
+    @Test
+    fun `탈퇴가 롤백되면 탈퇴 알림을 보내지 않는다`() {
+        val user = saveMember("롤백알림회원")
+        socialAccountRepository.save(SocialAccount(userId = user.id, provider = SocialProvider.GOOGLE, providerUserId = "alert-rollback", email = null))
+        org.mockito.Mockito.doThrow(org.springframework.dao.TransientDataAccessResourceException("inbox unavailable"))
+            .`when`(org.springframework.test.util.AopTestUtils.getUltimateTargetObject<com.knk.manyak.push.inbox.UserNotificationStore>(notifications))
+            .deleteForUser(user.id)
+
+        restTestClient.delete().uri("/api/v1/users/me").header("Authorization", "Bearer ${tokenFor(user)}")
+            .exchange().expectStatus().is5xxServerError
+
+        assertEquals(UserStatus.ACTIVE, userRepository.findById(user.id).orElseThrow().status)
+        org.assertj.core.api.Assertions.assertThat(slack.quietly("signup")).isEmpty()
+    }
+
+    @Test
+    fun `Slack 전송이 실패해도 탈퇴는 204로 끝난다`() {
+        val user = saveMember()
+        socialAccountRepository.save(SocialAccount(userId = user.id, provider = SocialProvider.KAKAO, providerUserId = "alert-fail", email = null))
+        slack.failure = IllegalStateException("Slack 연결 실패")
+
+        restTestClient.delete().uri("/api/v1/users/me").header("Authorization", "Bearer ${tokenFor(user)}")
+            .exchange().expectStatus().isNoContent
+
+        assertEquals("*👋 탈퇴 Kakao*", slack.await("signup").single())
+        assertEquals(UserStatus.DELETED, userRepository.findById(user.id).orElseThrow().status)
     }
 
     private fun saveMember(nickname: String = "탈퇴예정자"): User =

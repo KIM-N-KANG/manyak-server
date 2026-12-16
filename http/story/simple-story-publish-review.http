@@ -1,0 +1,239 @@
+# 간편 제작 공개 검수 수동 검증 (KNK-2478, MODERATION 4-1-14, STORY 4-3-7)
+# 준비: 의존성 기동 후 서버 실행. 위에서부터 순서대로 실행합니다.
+# - accessToken: 이프 잔액 250 이상인 테스트 회원(간편 제작 비용 선차감). admin/credit.http 3번으로 지급할 수 있습니다.
+# - otherAccessToken: 다른 테스트 회원. 남의 눈으로 공개 여부를 봅니다.
+# - 서버 설정 MANYAK_MODERATION_PUBLISH_REVIEW_ENABLED는 기본값(켬)이어야 합니다.
+#
+# 동작 요약
+# - PUBLIC 완성은 응답과 상세의 visibility가 PUBLIC이지만 공개 검수 승인 전에는 남의 상세, 목록, 검색, 탐색, 홈에 나오지 않습니다.
+#   소유자 상세와 채팅은 바로 됩니다.
+# - PRIVATE 완성은 공개 검수 필요(REQUIRED)로 남고, 소유자가 공개 범위만 PUBLIC으로 바꾸면 그때 공개 검수를 접수합니다.
+# - 공개 검수 제출본(kind=PUBLISH)은 회원 제출본 목록(/stories/submissions)에 나오지 않습니다.
+#
+# Gotchas
+# - local 프로파일의 검수 스텁은 항상 승인하고 1초 주기로 선점합니다. 5번과 8번을 늦게 누르면 이미 승인돼 200일 수 있습니다.
+#   이때 상태는 SQL `select kind, status from story_submissions` 로 확인합니다.
+# - 12번은 응답 핸들러에서 4초를 기다립니다(스텁 승인 대기). IntelliJ에서 손으로 누를 때는 몇 초 뒤 13번부터 눌러도 됩니다.
+# - 같은 내용 재공개의 이전 반려 재사용은 반려가 필요해 스텁으로는 재현되지 않습니다(PublishReviewIntegrationTests가 고정).
+@baseUrl = http://localhost:8080
+@accessToken = PUT_A_MEMBER_ACCESS_TOKEN_HERE
+@otherAccessToken = PUT_ANOTHER_MEMBER_ACCESS_TOKEN_HERE
+
+### -1. 서버 상태 확인
+GET {{baseUrl}}/actuator/health
+Accept: application/json
+
+> {%
+    client.global.set("deviceId", "publish-review-" + Date.now());
+%}
+
+### 1. 간편 제작 태그 목록
+GET {{baseUrl}}/api/v1/stories/simple/tags
+Accept: application/json
+
+> {%
+    const tags = response.body || [];
+    const genre = tags.find(t => t.category === "GENRE");
+    const protagonist = tags.find(t => t.category === "PROTAGONIST");
+    client.test("태그가 있다", () => {
+        client.assert(response.status === 200 && genre && protagonist, `태그 준비 실패: status=${response.status}`);
+    });
+    client.global.set("genreTagId", genre.id);
+    client.global.set("protagonistTagId", protagonist.id);
+%}
+
+### 2. 회원 스토리라인 생성 (공개 완성용)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{accessToken}}
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "genreTagIds": [{{genreTagId}}],
+  "protagonist": { "name": "아린", "gender": "FEMALE", "featureTagIds": [{{protagonistTagId}}], "customTags": [] },
+  "supportingCharacters": []
+}
+
+> {%
+    client.test("스토리라인 201", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status} body=${JSON.stringify(response.body)}`);
+    });
+    client.global.set("publicCreationId", response.body.simpleCreationId);
+    client.global.set("publicStorylineId", response.body.storylines[0].id);
+%}
+
+### 3. PUBLIC 완성 — 응답 계약은 그대로
+POST {{baseUrl}}/api/v1/stories/simple
+Authorization: Bearer {{accessToken}}
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "simpleCreationId": {{publicCreationId}},
+  "storylineId": {{publicStorylineId}},
+  "additionalInfos": [],
+  "visibility": "PUBLIC"
+}
+
+> {%
+    client.test("완성 201", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status} body=${JSON.stringify(response.body)}`);
+    });
+    client.global.set("publicStoryId", response.body.id);
+%}
+
+### 4. 소유자 상세는 바로 200
+GET {{baseUrl}}/api/v1/stories/{{publicStoryId}}
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("소유자는 검수 중에도 읽는다", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(response.body.visibility === "PUBLIC", `expected=PUBLIC actual=${response.body.visibility}`);
+    });
+%}
+
+### 5. 남의 상세는 검수 중 404 (스텁이 이미 승인했으면 200, Gotchas 참고)
+GET {{baseUrl}}/api/v1/stories/{{publicStoryId}}
+Authorization: Bearer {{otherAccessToken}}
+
+> {%
+    client.test("검수 중 남에게 숨김", () => {
+        client.assert(response.status === 404, `expected=404 actual=${response.status}`);
+    });
+%}
+
+### 6. 회원 스토리라인 생성 (비공개 완성용)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+Authorization: Bearer {{accessToken}}
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "genreTagIds": [{{genreTagId}}],
+  "protagonist": { "name": "레온", "gender": "MALE", "featureTagIds": [{{protagonistTagId}}], "customTags": [] },
+  "supportingCharacters": []
+}
+
+> {%
+    client.test("스토리라인 201", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status} body=${JSON.stringify(response.body)}`);
+    });
+    client.global.set("privateCreationId", response.body.simpleCreationId);
+    client.global.set("privateStorylineId", response.body.storylines[0].id);
+%}
+
+### 7. PRIVATE 완성 — 공개 검수 필요(REQUIRED)로 남는다
+POST {{baseUrl}}/api/v1/stories/simple
+Authorization: Bearer {{accessToken}}
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "simpleCreationId": {{privateCreationId}},
+  "storylineId": {{privateStorylineId}},
+  "additionalInfos": [],
+  "visibility": "PRIVATE"
+}
+
+> {%
+    client.test("완성 201", () => {
+        client.assert(response.status === 201, `expected=201 actual=${response.status} body=${JSON.stringify(response.body)}`);
+    });
+    client.global.set("privateStoryId", response.body.id);
+%}
+
+### 8. 공개 범위만 PUBLIC으로 변경 — 200, 이때 공개 검수를 접수한다
+PATCH {{baseUrl}}/api/v1/stories/{{privateStoryId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"visibility":"PUBLIC"}
+
+> {%
+    client.test("공개 범위 변경 200", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status} body=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 9. 소유자 상세는 PUBLIC
+GET {{baseUrl}}/api/v1/stories/{{privateStoryId}}
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("소유자 상세 PUBLIC", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(response.body.visibility === "PUBLIC", `expected=PUBLIC actual=${response.body.visibility}`);
+    });
+%}
+
+### 10. 회원 제출본 목록에는 공개 검수 제출본이 없다
+GET {{baseUrl}}/api/v1/stories/submissions
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("PUBLISH 제출본 미노출", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(JSON.stringify(response.body).indexOf("PUBLISH") < 0, `PUBLISH가 보입니다: ${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 11. 인증 없이 공개 범위 변경은 401
+PATCH {{baseUrl}}/api/v1/stories/{{privateStoryId}}
+Content-Type: application/json
+
+{"visibility":"PUBLIC"}
+
+> {%
+    client.test("401", () => {
+        client.assert(response.status === 401, `expected=401 actual=${response.status}`);
+    });
+%}
+
+### 12. 스텁 승인 대기 (응답 핸들러에서 4초)
+GET {{baseUrl}}/actuator/health
+
+> {%
+    const until = Date.now() + 4000;
+    while (Date.now() < until) { }
+%}
+
+### 13. 승인 뒤 남의 상세 200 (PUBLIC 완성본)
+GET {{baseUrl}}/api/v1/stories/{{publicStoryId}}
+Authorization: Bearer {{otherAccessToken}}
+
+> {%
+    client.test("승인 뒤 공개", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+    });
+%}
+
+### 14. 승인 뒤 남의 상세 200 (공개 전환본)
+GET {{baseUrl}}/api/v1/stories/{{privateStoryId}}
+Authorization: Bearer {{otherAccessToken}}
+
+> {%
+    client.test("승인 뒤 공개", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+    });
+%}
+
+### 15. 승인 뒤 공개 목록에 둘 다 나온다
+GET {{baseUrl}}/api/v1/stories?sort=latest&limit=50
+
+> {%
+    const ids = (response.body.items || []).map(x => x.id);
+    client.test("공개 목록 노출", () => {
+        client.assert(response.status === 200, `expected=200 actual=${response.status}`);
+        client.assert(ids.indexOf(client.global.get("publicStoryId")) >= 0, `PUBLIC 완성본이 없습니다: ${ids}`);
+        client.assert(ids.indexOf(client.global.get("privateStoryId")) >= 0, `공개 전환본이 없습니다: ${ids}`);
+    });
+%}
+
+### 자유 조회 — 실제 스토리 공개 식별자를 넣어 남의 눈으로 확인
+GET {{baseUrl}}/api/v1/stories/00000000-0000-4000-8000-000000000000
+Authorization: Bearer {{otherAccessToken}}

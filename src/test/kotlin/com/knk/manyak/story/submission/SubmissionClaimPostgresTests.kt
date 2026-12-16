@@ -35,6 +35,8 @@ class SubmissionClaimPostgresTests {
         jdbc.execute("CREATE TABLE users(id BIGINT PRIMARY KEY); CREATE TABLE stories(id BIGINT PRIMARY KEY)")
         jdbc.execute(java.io.File("src/main/resources/db/migration/V87__create_story_submissions.sql").readText())
         jdbc.execute(java.io.File("src/main/resources/db/migration/V89__add_submission_retry_hold.sql").readText())
+        // V136의 backfill 열(선점 순서). V136 전체는 stories와 제작 진행 테이블을 요구해 열만 더한다.
+        jdbc.execute("ALTER TABLE story_submissions ADD COLUMN backfill BOOLEAN NOT NULL DEFAULT FALSE")
         jdbc.execute("INSERT INTO users VALUES (1)")
         val manager = DataSourceTransactionManager(ds)
         tx = TransactionTemplate(manager)

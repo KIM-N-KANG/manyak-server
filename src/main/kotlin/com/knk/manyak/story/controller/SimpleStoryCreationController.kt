@@ -90,6 +90,11 @@ class SimpleStoryCreationController(
                 content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
             ),
             ApiResponse(
+                responseCode = "401",
+                description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다.",
+                content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
                 responseCode = "402",
                 description = "게스트 체험 한도 소진(스토리라인 생성·재생성 합산). AI 호출 전 동기 응답입니다.",
                 content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
@@ -105,7 +110,7 @@ class SimpleStoryCreationController(
     @PostMapping("/storylines")
     fun generateSimpleStorylines(
         @Valid @RequestBody request: GenerateSimpleStorylinesRequest,
-        // optional 인증: 유효 access 토큰이면 로그인 사용자 내부 id, 익명이면 null.
+        // 게스트 허용 인증: 유효 앱 토큰이면 로그인 사용자 내부 id, 토큰이 없으면 게스트(null). 무효 토큰은 필터가 401로 끝낸다.
         @CurrentUserId userId: Long?,
         // 게스트 체험 한도 판정용(스펙 §4-3-7). 회원 요청은 사용하지 않는다.
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,
@@ -129,6 +134,11 @@ class SimpleStoryCreationController(
             ApiResponse(
                 responseCode = "400",
                 description = "요청 값이 올바르지 않음(게스트의 X-Manyak-Device-Id 헤더 누락 포함)",
+                content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
+            ),
+            ApiResponse(
+                responseCode = "401",
+                description = "게스트 허용 경로의 만료·위조 토큰과 관리자 토큰(UNAUTHORIZED). 토큰이 없으면 게스트로 처리합니다.",
                 content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
             ),
             ApiResponse(
@@ -157,7 +167,7 @@ class SimpleStoryCreationController(
     @PostMapping
     fun createSimpleStory(
         @Valid @RequestBody request: CreateSimpleStoryRequest,
-        // optional 인증: 유효 access 토큰이면 로그인 사용자 내부 id, 익명이면 null.
+        // 게스트 허용 인증: 유효 앱 토큰이면 로그인 사용자 내부 id, 토큰이 없으면 게스트(null). 무효 토큰은 필터가 401로 끝낸다.
         @CurrentUserId userId: Long?,
         // 게스트 체험 한도 판정용(스펙 §4-3-7). 회원 요청은 사용하지 않는다.
         @RequestHeader(value = RequestCorrelationFilter.HEADER_DEVICE_ID, required = false) deviceId: String?,

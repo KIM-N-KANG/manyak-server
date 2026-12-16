@@ -130,6 +130,150 @@ class StoryTakedownPostgresTests {
         assertThat(events.records).containsExactly(StoryTakenDownRecorded(story.publicId, StoryTakedownReason.ETC,
             if (takedownFirst) StoryVisibility.PRIVATE else StoryVisibility.PUBLIC, null, true))
     }
+
+    /**
+     * 작성자 차단의 실제 PostgreSQL 동작(MODERATION 5-5-14 저장소 제약, 5-2 경합, KNK-2476). `@SpringBootTest`를 새로 달 수 없어
+     * (SpringBootTestBaseGuardTests 래칫) 이 컨텍스트를 함께 쓴다. 바깥 준비가 만든 [owner]와 [story]를 차단 대상으로 쓴다.
+     */
+    @org.junit.jupiter.api.Nested
+    inner class AuthorBlocks {
+        @Autowired lateinit var blockService: com.knk.manyak.story.block.AuthorBlockService
+        @Autowired lateinit var withdrawals: com.knk.manyak.auth.service.UserWithdrawalService
+        @Autowired lateinit var meters: io.micrometer.core.instrument.MeterRegistry
+        private lateinit var blocker: User
+
+        @BeforeEach fun publish() {
+            jdbc.execute("TRUNCATE user_blocks")
+            story.visibility = StoryVisibility.PUBLIC
+            story.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
+            stories.save(story)
+            blocker = users.save(User(nickname = "차단하는 회원"))
+        }
+
+        private fun rows() = jdbc.queryForObject("SELECT count(*) FROM user_blocks", Long::class.java)
+        private fun insert(blockerId: Long, blockedId: Long, storyId: Long? = null) = jdbc.update(
+            "INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id, story_id) VALUES (?, ?, ?, ?)",
+            java.util.UUID.randomUUID(), blockerId, blockedId, storyId,
+        )
+        private fun counted(outcome: String) =
+            meters.find(com.knk.manyak.story.block.AuthorBlockService.METRIC).tag("outcome", outcome).counter()?.count() ?: 0.0
+
+        /** [first]를 트랜잭션 안에서 실행하고 커밋을 미룬 채 [second]가 PostgreSQL 행 잠금을 기다리는지 본 뒤 커밋한다. */
+        private fun <A, B> overlap(first: () -> A, second: () -> B): Pair<Result<A>, Result<B>> {
+            val firstDone = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val a = pool.submit<A> {
+                    TransactionTemplate(manager).execute {
+                        jdbc.execute("SET LOCAL lock_timeout = '5s'")
+                        first().also { firstDone.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+                    }
+                }
+                if (!firstDone.await(10, TimeUnit.SECONDS)) a.get(1, TimeUnit.SECONDS)
+                val b = pool.submit<B> { second() }
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted {
+                    assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'", Long::class.java)).isEqualTo(1)
+                }
+                release.countDown()
+                fun <T> outcome(f: java.util.concurrent.Future<T>) = runCatching { f.get(15, TimeUnit.SECONDS) }.recoverCatching { throw ((it as? java.util.concurrent.ExecutionException)?.cause ?: it) }
+                return outcome(a) to outcome(b)
+            } finally { release.countDown(); pool.shutdownNow() }
+        }
+
+        @org.junit.jupiter.api.Test fun `같은 쌍은 유니크 위반이고 같은 회원끼리는 체크 제약 위반이며 기준 스토리를 물리 삭제하면 NULL만 남는다`() {
+            insert(blocker.id, owner.id, story.id)
+            assertThatThrownBy { insert(blocker.id, owner.id) }.isInstanceOf(org.springframework.dao.DuplicateKeyException::class.java)
+            assertThatThrownBy { insert(blocker.id, blocker.id) }.isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+                .hasMessageContaining("ck_user_blocks_not_self")
+            jdbc.update("DELETE FROM stories WHERE id = ?", story.id)
+            assertThat(jdbc.queryForObject("SELECT story_id FROM user_blocks", Long::class.java)).isNull()
+            assertThat(rows()).isEqualTo(1)
+        }
+
+        @org.junit.jupiter.api.Test fun `같은 쌍의 동시 차단은 늦은 쪽이 유니크 위반 뒤 기존 행을 다시 읽어 같은 항목으로 끝난다`() {
+            val created = counted("created")
+            val existing = counted("existing")
+            val (first, second) = overlap(
+                { blockService.block(story.publicId.toString(), blocker.id) },
+                { blockService.block(story.publicId.toString(), blocker.id) },
+            )
+            assertThat(second.getOrThrow()).isEqualTo(first.getOrThrow())
+            assertThat(rows()).isEqualTo(1)
+            assertThat(counted("created")).isEqualTo(created + 1)
+            assertThat(counted("existing")).isEqualTo(existing + 1)
+        }
+
+        @org.junit.jupiter.api.Test fun `PostgreSQL에서 쌍 유니크 위반만 쌍 충돌로 판정하고 공개 식별자 유니크와 외래 키 위반은 아니다`() {
+            val first = java.util.UUID.randomUUID()
+            jdbc.update("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", first, blocker.id, owner.id)
+            fun violation(sql: String, vararg args: Any) = runCatching {
+                TransactionTemplate(manager).execute { jdbc.update(sql, *args) }
+            }.exceptionOrNull() as RuntimeException
+            val pair = violation("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", java.util.UUID.randomUUID(), blocker.id, owner.id)
+            val publicId = violation("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", first, owner.id, blocker.id)
+            val foreignKey = violation("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id, story_id) VALUES (?, ?, ?, ?)", java.util.UUID.randomUUID(), owner.id, blocker.id, -1L)
+            assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(pair)).isTrue()
+            assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(publicId)).isFalse()
+            assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(foreignKey)).isFalse()
+        }
+
+        @org.junit.jupiter.api.Test fun `쌍 유니크가 아닌 무결성 위반은 그 사이 같은 쌍이 커밋돼 있어도 성공으로 덮지 않는다`() {
+            // 삽입이 외래 키 위반으로 실패하기 직전에 다른 트랜잭션이 같은 쌍을 커밋하게 만든다. 트리거가 그 트랜잭션의 권고 잠금을 기다린 뒤 위반을 낸다.
+            jdbc.execute("""
+                CREATE OR REPLACE FUNCTION test_block_fk_violation() RETURNS trigger AS ${'$'}${'$'}
+                BEGIN
+                  IF NEW.story_id IS NOT NULL THEN
+                    PERFORM pg_advisory_xact_lock_shared(2476);
+                    RAISE EXCEPTION 'insert or update on table "user_blocks" violates foreign key constraint "user_blocks_story_id_fkey"'
+                      USING ERRCODE = 'foreign_key_violation', CONSTRAINT = 'user_blocks_story_id_fkey';
+                  END IF;
+                  RETURN NEW;
+                END ${'$'}${'$'} LANGUAGE plpgsql
+            """.trimIndent())
+            jdbc.execute("CREATE TRIGGER test_block_fk_violation BEFORE INSERT ON user_blocks FOR EACH ROW EXECUTE FUNCTION test_block_fk_violation()")
+            try {
+                val existing = counted("existing")
+                val (_, blocked) = overlap(
+                    {
+                        jdbc.execute("SELECT pg_advisory_xact_lock(2476)")
+                        jdbc.update("INSERT INTO user_blocks(public_id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", java.util.UUID.randomUUID(), blocker.id, owner.id)
+                    },
+                    { blockService.block(story.publicId.toString(), blocker.id) },
+                )
+                assertThat(blocked.exceptionOrNull()).isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+                assertThat(com.knk.manyak.story.block.AuthorBlockService.isPairConflict(blocked.exceptionOrNull() as RuntimeException)).isFalse()
+                assertThat(rows()).isEqualTo(1) // 같은 쌍은 다른 트랜잭션의 행으로 남아 있다.
+                assertThat(counted("existing")).isEqualTo(existing)
+            } finally {
+                jdbc.execute("DROP TRIGGER IF EXISTS test_block_fk_violation ON user_blocks")
+                jdbc.execute("DROP FUNCTION IF EXISTS test_block_fk_violation()")
+            }
+        }
+
+        @org.junit.jupiter.api.Test fun `작성자 탈퇴가 커밋 전이면 차단은 회원 행 공유 잠금에서 기다렸다가 탈퇴를 보고 거절된다`() {
+            val (withdrawn, blocked) = overlap(
+                { withdrawals.withdraw(owner.id) },
+                { blockService.block(story.publicId.toString(), blocker.id) },
+            )
+            withdrawn.getOrThrow()
+            assertThat(blocked.exceptionOrNull()).isInstanceOfSatisfying(com.knk.manyak.global.error.CodedResponseStatusException::class.java) {
+                assertThat(it.errorCode).isEqualTo("AUTHOR_NOT_BLOCKABLE")
+            }
+            assertThat(rows()).isZero()
+        }
+
+        @org.junit.jupiter.api.Test fun `차단이 커밋 전이면 작성자 탈퇴가 기다렸다가 새 차단 행까지 지운다`() {
+            val (blocked, withdrawn) = overlap(
+                { blockService.block(story.publicId.toString(), blocker.id) },
+                { withdrawals.withdraw(owner.id) },
+            )
+            blocked.getOrThrow()
+            withdrawn.getOrThrow()
+            assertThat(rows()).isZero()
+        }
+    }
+
 }
 
 /** 실제 PostgreSQL 서비스 통합 검증에서 공유할 수 있는 격리 datasource 설정. */

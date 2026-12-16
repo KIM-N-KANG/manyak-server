@@ -1,5 +1,6 @@
 package com.knk.manyak.credit.service
 
+import com.knk.manyak.auth.service.AccountLockService
 import com.knk.manyak.credit.InsufficientCreditException
 import com.knk.manyak.credit.entity.CreditLot
 import com.knk.manyak.credit.dto.CreditCharge
@@ -11,6 +12,7 @@ import com.knk.manyak.credit.repository.CreditLotRepository
 import com.knk.manyak.credit.repository.CreditTransactionRepository
 import com.knk.manyak.credit.repository.CreditWalletRepository
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -25,6 +27,7 @@ data class CreditDeduction(val amount: Long, val reason: CreditReason, val refTy
 data class CreditDeductionOutcome(val balance: Long, val charges: List<CreditCharge>)
 
 data class AdminWalletOutcome(val beforeBalance: Long, val appliedAmount: Long, val balance: Long, val expiresAt: Instant?, val transactionId: Long?)
+data class CreditExpiryResult(val lotsExpired: Int, val amountExpired: Long)
 
 /** 보상 적립 결과. [monthlyCapped]는 멱등 중복과 구별해 실제 월 상한으로 적립을 건너뛴 경우만 true다. */
 data class RewardOutcome(val rewarded: Boolean, val balance: Long, val monthlyCapped: Boolean = false)
@@ -58,6 +61,7 @@ class CreditWalletService(
     private val transactionRepository: CreditTransactionRepository,
     private val lotRepository: CreditLotRepository,
     private val walletProvisioner: CreditWalletProvisioner,
+    private val accountLocks: AccountLockService,
     private val clock: Clock = Clock.systemUTC(),
 ) {
 
@@ -67,6 +71,23 @@ class CreditWalletService(
      */
     @Transactional(readOnly = true)
     fun balanceOf(userId: Long): Long = lotRepository.sumActiveRemaining(userId, clock.instant())
+
+    /**
+     * 만료 대사 배치가 후보 지갑을 잠근 뒤 due 로트를 재조회해 EXPIRE 원장, 로트 잔여, 지갑 캐시를 함께 정리한다.
+     * 잠금 순서는 사용자 행이 먼저다(AccountLockService). 지갑부터 잡으면 EXPIRE 원장의 user_id FK 검사가 사용자 행을
+     * `FOR UPDATE`로 쥔 채 지갑을 기다리는 경로(초대 제출 등)와 교착한다. FOR SHARE는 FK의 KEY SHARE와 양립한다.
+     */
+    @Transactional
+    fun expireDueLots(userId: Long, batchSize: Int = 1000): CreditExpiryResult {
+        require(batchSize > 0) { "만료 정리 배치 크기는 양수여야 합니다: $batchSize" }
+        accountLocks.lockForShare(userId) ?: return CreditExpiryResult(0, 0)
+        val wallet = walletRepository.findByUserIdForUpdate(userId) ?: return CreditExpiryResult(0, 0)
+        val now = clock.instant()
+        val lots = lotRepository.findExpiredActiveForUpdate(userId, now, PageRequest.of(0, batchSize))
+        val amount = lots.sumOf { it.remaining }
+        expireLots(userId, wallet, lots, now)
+        return CreditExpiryResult(lots.size, amount)
+    }
 
     /** 이프 만료 예정 알림 대상(NOTIFICATION이 호출). 창 안 잔여 로트를 가진 활성 회원별 가장 늦은 만료 시각, 회원 id 오름차순. */
     fun expiryReminderTargets(now: Instant, until: Instant): List<CreditExpiryTarget> =
