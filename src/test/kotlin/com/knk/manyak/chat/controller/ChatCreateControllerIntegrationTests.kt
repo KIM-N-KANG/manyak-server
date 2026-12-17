@@ -507,7 +507,8 @@ class ChatCreateControllerIntegrationTests : IntegrationTest() {
     }
 
     @Test
-    fun `회원이 공개가 아니거나 발행 상태가 아닌 소유자 없는 스토리로 채팅을 생성하면 403이다`() {
+    fun `회원이 공개가 아니거나 발행 상태가 아닌 소유자 없는 스토리로 채팅을 생성하면 404다`() {
+        // 공개가 아닌 게스트 스토리는 누구도 읽지 못한다(KNK-2502, STORY 5-1-2). 존재를 드러내지 않도록 404다.
         val member = saveUser("회원")
         for (status in StoryStatus.entries) {
             for (visibility in StoryVisibility.entries) {
@@ -522,9 +523,7 @@ class ChatCreateControllerIntegrationTests : IntegrationTest() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .body("""{"storyId":"${story.publicId}"}""")
                     .exchange()
-                    .expectStatus().isForbidden
-                    .expectBody()
-                    .jsonPath("$.message").isEqualTo("이 스토리로는 채팅을 시작할 수 없습니다.")
+                    .expectStatus().isNotFound
 
                 assertThat(storyChatRepository.count()).isZero()
             }
@@ -532,27 +531,44 @@ class ChatCreateControllerIntegrationTests : IntegrationTest() {
     }
 
     @Test
-    fun `익명이 소유자 없는 스토리로 채팅을 생성하면 201이고 소유자는 null이다`() {
+    fun `익명이 발행 공개된 소유자 없는 스토리로 채팅을 생성하면 201이고 소유자는 null이다`() {
+        val story = storyRepository.save(
+            Story(title = "게스트 스토리", status = StoryStatus.PUBLISHED, visibility = StoryVisibility.PUBLIC),
+        )
+
+        val response = restTestClient.post()
+            .uri("/api/v1/chats")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body("""{"storyId":"${story.publicId}"}""")
+            .exchange()
+            .expectStatus().isCreated
+            .expectBody(CreateChatResponse::class.java)
+            .returnResult().responseBody!!
+
+        val chat = storyChatRepository.findAll().single { it.publicId.toString() == response.id }
+        assertThat(chat.userId).isNull()
+        assertThat(chat.storyId).isEqualTo(story.id)
+    }
+
+    @Test
+    fun `익명이 공개가 아니거나 발행 상태가 아닌 소유자 없는 스토리로 채팅을 생성하면 404다`() {
+        // 게스트 본인도 서버가 식별하지 못하므로 익명 요청도 막는다(KNK-2502). 이관 뒤 소유자로 시작한다.
         for (status in StoryStatus.entries) {
             for (visibility in StoryVisibility.entries) {
+                if (status == StoryStatus.PUBLISHED && visibility == StoryVisibility.PUBLIC) continue
                 val story = storyRepository.save(
                     Story(title = "게스트 스토리", status = status, visibility = visibility),
                 )
 
-                val response = restTestClient.post()
+                restTestClient.post()
                     .uri("/api/v1/chats")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body("""{"storyId":"${story.publicId}"}""")
                     .exchange()
-                    .expectStatus().isCreated
-                    .expectBody(CreateChatResponse::class.java)
-                    .returnResult().responseBody!!
-
-                val chat = storyChatRepository.findAll().single { it.publicId.toString() == response.id }
-                assertThat(chat.userId).isNull()
-                assertThat(chat.storyId).isEqualTo(story.id)
+                    .expectStatus().isNotFound
             }
         }
+        assertThat(storyChatRepository.count()).isZero()
     }
 
     @Test

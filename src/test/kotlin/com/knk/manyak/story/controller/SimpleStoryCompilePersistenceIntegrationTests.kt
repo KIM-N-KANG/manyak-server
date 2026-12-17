@@ -570,6 +570,7 @@ class SimpleStoryCompilePersistenceIntegrationTests : ScriptedAiIntegrationTest(
         val saved = storyCharacterRepository.findByStoryIdOrderByIdAsc(story.id)
         assertThat(saved.map { it.name }).containsExactly("서준", "하나", "빈소개", "공백소개", "소개없음")
         assertThat(saved.map { it.description }).containsExactly("조용한 조력자", null, null, null, null)
+        approvePublishReview(story.publicId)
         restTestClient.get().uri("/api/v1/stories/${story.publicId}").exchange()
             .expectStatus().isOk.expectBody()
             .jsonPath("$.characters.length()").isEqualTo(5)
@@ -590,6 +591,7 @@ class SimpleStoryCompilePersistenceIntegrationTests : ScriptedAiIntegrationTest(
         val story = storyRepository.findAll().single()
         assertThat(storyCharacterRepository.findByStoryIdOrderByIdAsc(story.id).map { it.name })
             .containsExactly("서준")
+        approvePublishReview(story.publicId)
         restTestClient.get().uri("/api/v1/stories/${story.publicId}").exchange()
             .expectStatus().isOk.expectBody()
             .jsonPath("$.characters.length()").isEqualTo(1)
@@ -603,6 +605,7 @@ class SimpleStoryCompilePersistenceIntegrationTests : ScriptedAiIntegrationTest(
 
         val story = storyRepository.findAll().single()
         assertThat(storyCharacterRepository.findByStoryIdOrderByIdAsc(story.id).single().description).isNull()
+        approvePublishReview(story.publicId)
         restTestClient.get().uri("/api/v1/stories/${story.publicId}").exchange()
             .expectStatus().isOk.expectBody()
             .jsonPath("$.characters[0].description").isEqualTo(null)
@@ -1126,14 +1129,27 @@ class SimpleStoryCompilePersistenceIntegrationTests : ScriptedAiIntegrationTest(
         )
     }
 
-    /** 상세 응답의 thumbnailUrl(원본). 게스트 제작 스토리는 PRIVATE여도 UUID를 아는 요청자가 읽을 수 있다. */
-    private fun detailThumbnailUrl(storyPublicId: java.util.UUID): String? =
-        restTestClient.get()
+    /**
+     * 게스트 간편 제작 공개본은 공개 검수 대기라 누구도 읽지 못한다(KNK-2502). 저장 결과를 상세와 카드로 확인하려고
+     * 검수 승인과 같은 상태(표시 없음, 공개)로 맞춘다.
+     */
+    private fun approvePublishReview(storyPublicId: java.util.UUID) {
+        val story = storyRepository.findAll().single { it.publicId == storyPublicId }
+        story.publishReviewStatus = null
+        story.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+        storyRepository.save(story)
+    }
+
+    /** 상세 응답의 thumbnailUrl(원본). 검수 승인 상태로 맞춘 뒤 읽는다. */
+    private fun detailThumbnailUrl(storyPublicId: java.util.UUID): String? {
+        approvePublishReview(storyPublicId)
+        return restTestClient.get()
             .uri("/api/v1/stories/$storyPublicId")
             .exchange()
             .expectStatus().isOk
             .expectBody(StoryDetailResponse::class.java)
             .returnResult().responseBody!!.thumbnailUrl
+    }
 
     /** 목록 카드(batch) 응답의 thumbnailUrlSm(축소 변형 자리). */
     private fun listThumbnailUrlSm(storyPublicId: java.util.UUID): String? =

@@ -145,18 +145,14 @@ class ChatService(
         // 형식 오류·미존재·삭제는 모두 404로 통일된다.
         val story = resolveStory(request.storyId, userId)
         val chatName = persona?.name ?: story.protagonistName
-        // 공개(PUBLISHED∧PUBLIC) 스토리이거나 소유자만 채팅을 시작할 수 있다(KNK-401). 비공개·초안은 소유자 외엔 404.
+        // 공개 상태 스토리이거나 소유 회원만 채팅을 시작할 수 있다(KNK-401). 비공개·초안은 소유자 외엔 404.
+        // 소유자 없는 스토리는 공개 상태일 때만 회원과 익명 모두 시작한다(KNK-2038, KNK-2502).
         if (!story.readable) {
             throw ResponseStatusException(HttpStatus.NOT_FOUND, "스토리를 찾을 수 없습니다.")
         }
         // 읽을 수 있지만 요청 회원이 작성자를 차단했으면 404 AUTHOR_BLOCKED다(CHAT 4-2-2). 요청자 소유 스토리는 해당 없다.
         if (authorBlocks.isBlocked(userId, story.userId)) {
             throw CodedResponseStatusException(HttpStatus.NOT_FOUND, ApiErrorCodes.AUTHOR_BLOCKED, "차단한 작성자의 스토리입니다.")
-        }
-        // 소유자 없는 스토리는 발행 상태이며 공개일 때만 회원이 채팅을 시작할 수 있다(KNK-2038).
-        // 그 밖의 소유자 없는 스토리는 익명 요청만 허용한다.
-        if (story.userId == null && userId != null && !story.publiclyVisible) {
-            throw ResponseStatusException(HttpStatus.FORBIDDEN, "이 스토리로는 채팅을 시작할 수 없습니다.")
         }
         // 시작 설정 복수화(KNK-515): startSettingId를 지정하면 그 시작 설정으로, 미지정이면 스토리의 첫(기본) 시작 설정으로 시작한다.
         // 지정 값이 형식 오류거나 이 스토리에 속하지 않으면 404로 통일한다(존재 노출 최소화·조용한 폴백 금지).

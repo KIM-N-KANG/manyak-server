@@ -247,7 +247,18 @@ class AiTraceLinkJourneyIntegrationTests : ScriptedAiIntegrationTest() {
             .expectBody(String::class.java)
             .returnResult()
             .responseBody ?: error("스토리 완성 응답이 비어 있습니다.")
-        return objectMapper.readTree(body)["id"].asString()
+        val storyPublicId = objectMapper.readTree(body)["id"].asString()
+        approvePublishReview(storyPublicId)
+        return storyPublicId
+    }
+
+    @Autowired private lateinit var storyRepository: com.knk.manyak.story.repository.StoryRepository
+
+    /** 게스트 공개 완성본은 공개 검수 대기라 채팅을 시작할 수 없다(KNK-2502). 여정 확인을 위해 검수 승인 상태로 맞춘다. */
+    private fun approvePublishReview(storyPublicId: String) {
+        val story = storyRepository.findAll().single { it.publicId.toString() == storyPublicId }
+        story.publishReviewStatus = null
+        storyRepository.save(story)
     }
 
     /** 간편 제작을 거치지 않은(생성 세션 없는) 스토리를 만든다 — creation_id 생략 경로 재현용. */

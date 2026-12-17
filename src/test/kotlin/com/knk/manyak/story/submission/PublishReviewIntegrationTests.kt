@@ -160,13 +160,13 @@ class PublishReviewIntegrationTests : MockedBoundaryIntegrationTest() {
     }
 
     @Test
-    fun `결정 15 영향대로 검수 대기 중 게스트 소유 스토리는 식별자를 알면 익명으로 읽히고 회원 소유는 남에게 404다`() {
-        // MODERATION 결정 15 영향: 게스트 소유 공개 스토리는 식별자를 알면 검수 전에도 읽히는 기존 규칙(Story.isReadableBy)이 남는다.
+    fun `검수 대기 중 게스트 소유 스토리는 익명과 회원 모두 404이고 회원 소유는 소유자만 읽는다`() {
+        // 공개 상태가 아닌 게스트 스토리는 식별자를 알아도 누구도 읽지 못한다(KNK-2502, STORY 5-1-2).
         // 목록, 탐색, 홈, 검색에서는 둘 다 빠진다.
         val guestStory = complete(null, StoryVisibility.PUBLIC)
         assertThat(guestStory.publishReviewStatus).isEqualTo(PublishReviewStatus.PENDING)
-        assertThat(detailStatus(guestStory, null)).isEqualTo(200)
-        assertThat(detailStatus(guestStory, member("다른 회원"))).isEqualTo(200)
+        assertThat(detailStatus(guestStory, null)).isEqualTo(404)
+        assertThat(detailStatus(guestStory, member("다른 회원"))).isEqualTo(404)
         assertThat(exposedEverywhere(guestStory)).isFalse()
 
         val owner = member()
