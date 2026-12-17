@@ -70,6 +70,7 @@ erDiagram
   bigint credit_transaction_id FK
   varchar_20_ model_code FK
   timestamp_with_time_zone hidden_at
+  varchar_20_ turn_kind
 }
 "public.story_message_versions" {
   bigint id

@@ -163,6 +163,70 @@ class RestChatTurnAiClientTests {
     }
 
     @Test
+    fun `completed의 turnKind CRISIS_NOTICE를 위기 안내 턴으로 읽는다`() {
+        // KNK-2501. 위기 안내 턴은 completed가 최종 판정이며 선택지와 인물 이미지가 비어 온다.
+        server.enqueue(sseResponse(
+            """
+            event: turn_kind
+            data: {"turnKind":"CRISIS_NOTICE"}
+
+            event: token
+            data: {"text":"안내"}
+
+            event: completed
+            data: {"aiOutput":"안내","choices":[],"characterImages":[],"turnKind":"CRISIS_NOTICE"}
+
+            """.trimIndent() + "\n",
+        ))
+
+        val result = client().streamTurn(sampleRequest(), onToken = {})
+
+        assertEquals(ChatTurnKind.CRISIS_NOTICE, result.turnKind)
+        assertEquals(emptyList(), result.choices)
+    }
+
+    @Test
+    fun `turn_kind 이벤트와 completed가 어긋나면 completed를 따른다`() {
+        server.enqueue(sseResponse(
+            """
+            event: turn_kind
+            data: {"turnKind":"STORY"}
+
+            event: completed
+            data: {"aiOutput":"안내","turnKind":"CRISIS_NOTICE"}
+
+            """.trimIndent() + "\n",
+        ))
+
+        assertEquals(ChatTurnKind.CRISIS_NOTICE, client().streamTurn(sampleRequest(), onToken = {}).turnKind)
+
+        server.enqueue(sseResponse(
+            """
+            event: turn_kind
+            data: {"turnKind":"CRISIS_NOTICE"}
+
+            event: completed
+            data: {"aiOutput":"이야기","turnKind":"STORY"}
+
+            """.trimIndent() + "\n",
+        ))
+
+        assertEquals(ChatTurnKind.STORY, client().streamTurn(sampleRequest(), onToken = {}).turnKind)
+    }
+
+    @Test
+    fun `turnKind가 없거나 모르는 값이면 STORY로 본다`() {
+        server.enqueue(sseResponse("event: completed\ndata: {\"aiOutput\":\"a\"}\n\n"))
+        assertEquals(ChatTurnKind.STORY, client().streamTurn(sampleRequest(), onToken = {}).turnKind)
+
+        server.enqueue(sseResponse("event: completed\ndata: {\"aiOutput\":\"b\",\"turnKind\":\"SOMETHING_NEW\"}\n\n"))
+        assertEquals(ChatTurnKind.STORY, client().streamTurn(sampleRequest(), onToken = {}).turnKind)
+
+        server.enqueue(sseResponse("event: completed\ndata: {\"aiOutput\":\"c\",\"turnKind\":null}\n\n"))
+        assertEquals(ChatTurnKind.STORY, client().streamTurn(sampleRequest(), onToken = {}).turnKind)
+    }
+
+    @Test
     fun `completed에 choices가 없으면 빈 목록으로 처리한다`() {
         server.enqueue(sseResponse(
             """

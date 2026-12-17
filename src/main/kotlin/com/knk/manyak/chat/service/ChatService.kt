@@ -9,6 +9,7 @@ import com.knk.manyak.chat.client.ChatTurnGenerationDeadlineException
 import com.knk.manyak.chat.client.ChatTurnAiClient
 import com.knk.manyak.chat.client.ChatTurnAiException
 import com.knk.manyak.chat.client.ChatTurnAiResult
+import com.knk.manyak.chat.client.ChatTurnKind
 import com.knk.manyak.chat.dto.ChatChoicesResponse
 import com.knk.manyak.chat.dto.ChatStreamCompletedEvent
 import com.knk.manyak.chat.dto.ChatStreamErrorEvent
@@ -345,6 +346,7 @@ class ChatService(
                         // 조립이 AI에게 보낸 그 목록. 저장 판정이 같은 출처를 봐야 비공개 전환 후 교체된
                         // 스토리에서도 도달·사건이 누락되지 않는다(PR #224 Codex P2).
                         judgmentSource = aiCall.judgmentSource,
+                        turnKind = result.turnKind,
                     )
                 },
                 onPersisted = { persistedTurn, aiCallLogId, modelCode, turnCost ->
@@ -440,6 +442,7 @@ class ChatService(
                         billingModelCode = billingModelCode,
                         aiOutput = result.aiOutput,
                         choices = result.choices,
+                        turnKind = result.turnKind,
                     )
                 },
                 onPersisted = { persistedTurn, aiCallLogId, modelCode, turnCost ->
@@ -475,6 +478,8 @@ class ChatService(
             requireChatOwner(chat, userId)
             val messages = storyMessageRepository.findByChatIdOrderByMessageOrderAsc(chat.id)
             val target = resolveRegenerateTarget(messages, turnId)
+            // 위기 안내 턴은 선택지를 만들지 않는다(KNK-2501). 앱은 방 진입마다 다시 부르므로 AI 없이 빈 목록을 돌려준다.
+            if (target.turnKind == ChatTurnKind.CRISIS_NOTICE) return@execute ChoicesAssembly(chat, target, null, emptyList())
             val existing = storyChoiceRepository.findByMessageIdOrderByChoiceOrderAsc(turnId)
             if (existing.isNotEmpty()) return@execute ChoicesAssembly(chat, target, null, existing.map { it.choiceText })
             ChoicesAssembly(chat, target, chatTurnAssembler.buildAiRequest(chat, messages, target.userInput, chat.currentTurn, isRegenerated = false), null)
@@ -539,6 +544,7 @@ class ChatService(
             assistantId = lastAssistant.id,
             userInput = pairedUser.content,
             aiOutput = lastAssistant.content,
+            turnKind = lastAssistant.turnKind ?: ChatTurnKind.STORY,
         )
     }
 
@@ -549,6 +555,8 @@ class ChatService(
         val userInput: String,
         // 마지막 턴의 저장된 AI 본문. 선택지 생성 시 ai_output으로 되싣는다(재생성은 사용하지 않음).
         val aiOutput: String,
+        // 마지막 턴의 종류. 위기 안내 턴이면 선택지 생성을 AI 없이 빈 목록으로 끝낸다(KNK-2501).
+        val turnKind: ChatTurnKind,
     )
 
     private fun generationStartState(chat: StoryChat) = GenerationStartState(
@@ -646,10 +654,11 @@ class ChatService(
         val refundGate = AtomicBoolean(false) // 턴 체험/턴 비용만 소유한다. 이미지 환불과 공유하지 않는다.
         val trialRefundKey = "refund:chatturn:${UUID.randomUUID()}"
         fun turnCharge() = charges.firstOrNull { it.reason == CreditReason.CHAT_TURN }
-        fun refundTurn() = refundChatTurn(
+        fun refundTurn(successOutcome: String = OUTCOME_SUCCESS) = refundChatTurn(
             userId, guestDeviceId, memberTrialCovered, chatPk,
             turnCharge()?.let { "refund:charge:${it.id}" } ?: trialRefundKey,
             refundGate, turnCharge()?.amount?.unaryMinus() ?: 0,
+            successOutcome,
         )
         fun refundImage() {
             chatRealtimeImageService.restore(imageReservation)
@@ -814,14 +823,22 @@ class ChatService(
                         checked to saved
                     })
                     val result = validated.result
+                    val crisisNotice = result.turnKind == ChatTurnKind.CRISIS_NOTICE
                     // 저장이 확정된 순간 차감을 굳힌다(completed 전송 전). 이후 completed 전송이 실패하거나 클라이언트가
                     // 끊겨도 환불하지 않는다 — 저장된 턴은 이력에 남아 회원이 재조회로 볼 수 있으므로 과금이 정당하다(Codex P1).
                     persisted.set(true)
-                    imageAiCalls.finish(imageCall, persistedTurn.turnNumber, validated.errorCode)
+                    // 위기 안내 턴은 턴 비용을 받지 않는다(KNK-2501). 판정이 스트림 중에 나오므로 선차감을 저장 커밋 뒤에 되돌린다.
+                    // 저장 트랜잭션 안에서 부르면 안 된다: 환불 뒤 저장이 롤백되면 refundGate가 이미 닫혀 finally의 실패 환불이
+                    // 건너뛰어지고, 원장 환불도 함께 롤백돼 사용자가 실패한 턴의 이프를 잃는다.
+                    if (crisisNotice) refundTurn(successOutcome = OUTCOME_CRISIS_NOTICE)
+                    // 위기 안내 턴은 AI가 실시간 이미지를 건너뛴다. 생성 실패(AI_IMAGE_MISSING)와 섞지 않는다.
+                    val imageErrorCode = if (crisisNotice && validated.errorCode != null) IMAGE_SKIPPED_CRISIS_NOTICE else validated.errorCode
+                    imageAiCalls.finish(imageCall, persistedTurn.turnNumber, imageErrorCode)
                     Sentry.addBreadcrumb("chat turn persisted: turn=${persistedTurn.turnNumber}", "db")
                     // 실제 turn 번호는 persist가 확정하므로, 적재된 호출에 그 값을 채워 정합성을 맞춘다.
                     aiCallRecorder.attachTurnNumber(recorded.aiCallLogId, persistedTurn.turnNumber)
-                    onPersisted(persistedTurn, recorded.aiCallLogId, billingModel.code, turnCharge()?.amount?.unaryMinus() ?: 0)
+                    val turnCost = if (crisisNotice) 0 else turnCharge()?.amount?.unaryMinus() ?: 0
+                    onPersisted(persistedTurn, recorded.aiCallLogId, billingModel.code, turnCost)
                     // AI 응답 생성 성공 분석 이벤트(스펙 §6-4-2-6). 엔딩 도달 턴이면 도달 엔딩 id를 함께 싣는다(B5).
                     serverAnalytics.chatAiMessageSucceeded(
                         userId = userId,
@@ -831,7 +848,7 @@ class ChatService(
                         endingId = persistedTurn.reachedEnding?.id?.toString(),
                         modelCode = billingModel.code,
                         longResponse = aiCall.request.longResponse,
-                        turnCost = turnCharge()?.amount?.unaryMinus() ?: 0,
+                        turnCost = turnCost,
                     )
                     events.write(
                         "completed",
@@ -957,6 +974,8 @@ class ChatService(
         gate: AtomicBoolean,
         // 차감 때 쓴 금액. 환불은 반드시 같은 값이어야 한다(KNK-1056).
         amount: Long,
+        // 성공 환불의 지표 outcome. 위기 안내 턴의 정상 환불은 실패 턴 환불과 구분한다(KNK-2501). 실패는 늘 failure다.
+        successOutcome: String = OUTCOME_SUCCESS,
     ) {
         if (userId == null && guestDeviceId == null) return
         if (userId != null && !memberTrialCovered && amount == 0L) return
@@ -983,7 +1002,7 @@ class ChatService(
                 true
             }
             // 환불 실패는 사용자가 실패한 턴에 과금된 채 남는다는 뜻이라 로그만으로는 부족하다(KNK-811).
-            recordChatTurnRefund(if (restored) OUTCOME_SUCCESS else OUTCOME_FAILURE)
+            recordChatTurnRefund(if (restored) successOutcome else OUTCOME_FAILURE)
             if (!restored) {
                 structuredLogger.event(
                     "chat_turn_refund_failed",
@@ -1167,6 +1186,13 @@ class ChatService(
         const val OUTCOME_SUCCESS = "success"
         const val OUTCOME_FAILURE = "failure"
         const val OUTCOME_REJECTED = "rejected"
+
+        // manyak.chat.turn.refund 전용. 위기 안내 턴의 턴 비용을 저장 뒤에 되돌린 정상 환불(KNK-2501).
+        // 실패 턴 환불(success)과 섞으면 실패 환불 추이를 읽을 수 없다. 환불 실패는 위기 턴도 failure로 남겨 알림이 잡는다.
+        const val OUTCOME_CRISIS_NOTICE = "crisis_notice"
+
+        // 위기 안내 턴이라 AI가 실시간 이미지를 건너뛴 경우의 이미지 호출 기록 코드(KNK-2501).
+        const val IMAGE_SKIPPED_CRISIS_NOTICE = "AI_IMAGE_SKIPPED_CRISIS_NOTICE"
 
         // 연결 종료 취소가 있던 과거 조회용. 새 요청에는 기록하지 않는다.
         const val OUTCOME_CANCELLED = "cancelled"

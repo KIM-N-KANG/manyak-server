@@ -234,3 +234,33 @@ POST {{baseUrl}}/api/v1/chats/{{personaChatId}}/turns/{{personaTurnId}}/choices
 Authorization: Bearer {{accessToken}}
 
 > {% client.test("선택지 생성", () => client.assert(response.status === 200 && Array.isArray(response.body.choices), `actual=${response.status}`)); %}
+
+### [KNK-2501] 위기 안내 턴은 선택지를 만들지 않고 200 빈 목록을 돌려준다
+# AI가 completed.turnKind=CRISIS_NOTICE로 끝낸 턴은 story_messages.turn_kind에 표시되고, 이 API는 AI를 부르지 않고 {"choices":[]}를 돌려준다.
+# 앱(iOS, 웹, 안드로이드)은 빈 목록을 "선택지 없음"으로 그리고 방 진입마다 다시 부르므로 매번 같은 빈 목록이어야 한다.
+# 스텁 AI는 위기 안내 턴을 만들지 않는다. 1~5번으로 턴을 만든 뒤, 검증 DB에서 그 턴을 위기 안내 턴으로 표시하고 실행한다.
+#   UPDATE story_messages SET turn_kind = 'CRISIS_NOTICE' WHERE id = <turnId>;
+# 6번을 먼저 실행했다면 선택지가 이미 저장돼 있어도 위기 안내 턴은 빈 목록이다(표시가 우선).
+POST {{baseUrl}}/api/v1/chats/{{chatId}}/turns/{{turnId}}/choices
+X-Manyak-Device-Id: {{deviceId}}
+Accept: application/json
+
+> {%
+    client.test("위기 안내 턴의 선택지 생성은 200 빈 목록이다", () => {
+        client.assert(response.status === 200, `200이 아닙니다. actual=${response.status}`);
+        client.assert(Array.isArray(response.body.choices) && response.body.choices.length === 0,
+            `choices가 빈 배열이 아닙니다. actual=${JSON.stringify(response.body.choices)}`);
+    });
+%}
+
+### [KNK-2501] 같은 위기 안내 턴을 다시 불러도 200 빈 목록이다(앱의 방 재진입)
+POST {{baseUrl}}/api/v1/chats/{{chatId}}/turns/{{turnId}}/choices
+X-Manyak-Device-Id: {{deviceId}}
+Accept: application/json
+
+> {%
+    client.test("재호출도 200 빈 목록이다", () => {
+        client.assert(response.status === 200 && response.body.choices.length === 0,
+            `actual=${response.status} ${JSON.stringify(response.body)}`);
+    });
+%}
