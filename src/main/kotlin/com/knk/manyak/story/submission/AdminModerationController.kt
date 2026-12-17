@@ -19,7 +19,23 @@ import java.util.UUID
 @RestController
 @RequestMapping("/api/v1/admin/moderation")
 @SecurityRequirement(name = "bearerAuth")
-class AdminModerationController(private val service: AdminModerationService, private val takedowns: StoryTakedownService) {
+class AdminModerationController(
+    private val service: AdminModerationService,
+    private val takedowns: StoryTakedownService,
+    private val reports: StoryReportResolutionService,
+) {
+    @GetMapping("/reports")
+    fun openReports(@org.springdoc.core.annotations.ParameterObject @Valid @ModelAttribute query: AdminReportListRequest) = reports.open(query)
+
+    @GetMapping("/stories/{storyId}/reports")
+    fun storyReports(@PathVariable storyId: UUID) = reports.detail(storyId)
+
+    @PostMapping("/stories/{storyId}/reports/resolve")
+    fun resolveReports(@PathVariable storyId: UUID, @RequestBody body: StoryReportResolveRequest, request: HttpServletRequest) =
+        com.knk.manyak.global.observability.SocialAuthPrivacyFilter.safely {
+            reports.resolve(AdminRequester.userId(request), storyId, body)
+        }
+
     @PostMapping("/stories/{storyId}/takedown")
     fun takedown(@PathVariable storyId: UUID, @RequestBody body: StoryTakedownRequest, request: HttpServletRequest) =
         com.knk.manyak.global.observability.SocialAuthPrivacyFilter.safely {

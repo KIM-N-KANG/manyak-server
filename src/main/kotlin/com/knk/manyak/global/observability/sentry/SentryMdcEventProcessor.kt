@@ -54,7 +54,7 @@ class SentryMdcEventProcessor : EventProcessor {
         val url = request.url ?: return
         val path = try { URI(url).path } catch (_: URISyntaxException) { return } ?: return
         if (path == "/api/v1/admin/notices" || path.startsWith("/api/v1/admin/notices/") ||
-            Regex("/api/v1/admin/moderation/stories/[^/]+/takedown").matches(path)) {
+            Regex("/api/v1/admin/moderation/stories/[^/]+/(takedown|reports/resolve)").matches(path)) {
             request.data = null
             request.queryString = null
             return

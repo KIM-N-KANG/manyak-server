@@ -200,6 +200,9 @@ erDiagram
   varchar_20_ reason
   text detail
   timestamp_with_time_zone created_at
+  timestamp_with_time_zone resolved_at
+  varchar_20_ resolution
+  bigint resolved_by_user_id FK
 }
 "public.story_public_snapshots" {
   bigint story_id FK

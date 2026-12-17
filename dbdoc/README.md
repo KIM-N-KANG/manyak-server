@@ -38,7 +38,7 @@
 | [public.story_creation_characters](public.story_creation_characters.md) | 7 |  | BASE TABLE |
 | [public.story_characters](public.story_characters.md) | 14 |  | BASE TABLE |
 | [public.story_likes](public.story_likes.md) | 4 |  | BASE TABLE |
-| [public.story_reports](public.story_reports.md) | 6 |  | BASE TABLE |
+| [public.story_reports](public.story_reports.md) | 9 |  | BASE TABLE |
 | [public.credit_policies](public.credit_policies.md) | 4 |  | BASE TABLE |
 | [public.story_public_snapshots](public.story_public_snapshots.md) | 4 | KNK-1065: 스토리가 마지막으로 공개(PUBLISHED AND PUBLIC)였던 시점의 표시·생성 재료. 읽을 수 없는 스토리를 참조하는 채팅 경로가 현재 값 대신 읽는다. | BASE TABLE |
 | [public.device_push_tokens](public.device_push_tokens.md) | 6 |  | BASE TABLE |
@@ -124,6 +124,7 @@ erDiagram
 "public.story_likes" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.story_likes" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_reports" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
+"public.story_reports" }o--o| "public.users" : "FOREIGN KEY (resolved_by_user_id) REFERENCES users(id)"
 "public.story_reports" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_public_snapshots" |o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.device_push_tokens" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
@@ -545,6 +546,9 @@ erDiagram
   varchar_20_ reason
   text detail
   timestamp_with_time_zone created_at
+  timestamp_with_time_zone resolved_at
+  varchar_20_ resolution
+  bigint resolved_by_user_id FK
 }
 "public.credit_policies" {
   varchar_50_ policy_key

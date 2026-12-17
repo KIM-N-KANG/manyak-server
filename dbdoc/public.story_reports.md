@@ -10,12 +10,17 @@
 | reason | varchar(20) |  | false |  |  |  |
 | detail | text |  | true |  |  |  |
 | created_at | timestamp with time zone | now() | false |  |  |  |
+| resolved_at | timestamp with time zone |  | true |  |  |  |
+| resolution | varchar(20) |  | true |  |  |  |
+| resolved_by_user_id | bigint |  | true |  | [public.users](public.users.md) |  |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
+| chk_story_reports_resolution | CHECK | CHECK ((((resolved_at IS NULL) AND (resolution IS NULL) AND (resolved_by_user_id IS NULL)) OR ((resolved_at IS NOT NULL) AND (resolved_by_user_id IS NOT NULL) AND (resolution IS NOT NULL) AND ((resolution)::text = ANY ((ARRAY['TAKEN_DOWN'::character varying, 'NO_VIOLATION'::character varying, 'STORY_DELETED'::character varying])::text[]))))) |
 | story_reports_story_id_fkey | FOREIGN KEY | FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE |
+| story_reports_resolved_by_user_id_fkey | FOREIGN KEY | FOREIGN KEY (resolved_by_user_id) REFERENCES users(id) |
 | story_reports_user_id_fkey | FOREIGN KEY | FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE |
 | story_reports_pkey | PRIMARY KEY | PRIMARY KEY (id) |
 | uq_story_reports_user_story | UNIQUE | UNIQUE (user_id, story_id) |
@@ -27,6 +32,7 @@
 | story_reports_pkey | CREATE UNIQUE INDEX story_reports_pkey ON public.story_reports USING btree (id) |
 | uq_story_reports_user_story | CREATE UNIQUE INDEX uq_story_reports_user_story ON public.story_reports USING btree (user_id, story_id) |
 | idx_story_reports_story | CREATE INDEX idx_story_reports_story ON public.story_reports USING btree (story_id) |
+| idx_story_reports_open | CREATE INDEX idx_story_reports_open ON public.story_reports USING btree (created_at) WHERE (resolved_at IS NULL) |
 
 ## Relations
 
@@ -35,6 +41,7 @@ erDiagram
 
 "public.story_reports" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_reports" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
+"public.story_reports" }o--o| "public.users" : "FOREIGN KEY (resolved_by_user_id) REFERENCES users(id)"
 
 "public.story_reports" {
   bigint id
@@ -43,6 +50,9 @@ erDiagram
   varchar_20_ reason
   text detail
   timestamp_with_time_zone created_at
+  timestamp_with_time_zone resolved_at
+  varchar_20_ resolution
+  bigint resolved_by_user_id FK
 }
 "public.users" {
   bigint id

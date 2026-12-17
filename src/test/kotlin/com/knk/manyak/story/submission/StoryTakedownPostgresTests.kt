@@ -31,6 +31,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.sql.DataSource
+import java.util.UUID
 
 /** 기본 H2 격리 설정은 유지하고, 이 컨텍스트만 PostgreSQL(공유 컨테이너의 전용 DB)과 실제 서비스/JPA 잠금을 사용한다. */
 @SpringBootTest(properties = ["spring.jpa.hibernate.ddl-auto=validate", "manyak.push.mode=remote"])
@@ -271,6 +272,86 @@ class StoryTakedownPostgresTests {
             blocked.getOrThrow()
             withdrawn.getOrThrow()
             assertThat(rows()).isZero()
+        }
+    }
+
+    /** 신고 처리의 실제 PostgreSQL 동작(MODERATION 5-5-15 저장소 제약, 동시 처리, 시각 정밀도, KNK-2503). */
+    @org.junit.jupiter.api.Nested
+    inner class ReportResolutions {
+        @Autowired lateinit var resolutions: StoryReportResolutionService
+        private val base = java.time.Instant.parse("2026-12-17T01:00:00.123456Z")
+
+        @BeforeEach fun publish() {
+            story.visibility = StoryVisibility.PUBLIC
+            story.status = com.knk.manyak.story.dto.StoryStatus.PUBLISHED
+            stories.save(story)
+        }
+
+        private fun report(at: java.time.Instant): Long {
+            val reporter = users.save(User(nickname = "신고자${UUID.randomUUID().toString().take(8)}"))
+            jdbc.update("INSERT INTO story_reports(user_id, story_id, reason, created_at) VALUES (?, ?, 'ETC', ?)",
+                reporter.id, story.id, java.sql.Timestamp.from(at))
+            return jdbc.queryForObject("SELECT max(id) FROM story_reports", Long::class.java)!!
+        }
+        private fun request(resolution: com.knk.manyak.story.dto.StoryReportResolution, until: java.time.Instant) = StoryReportResolveRequest(
+            resolution, until, if (resolution == com.knk.manyak.story.dto.StoryReportResolution.TAKEN_DOWN) StoryTakedownReason.HATE_SPEECH else null,
+            null, "동시 처리 검증")
+        /** 감사 기록은 요청 ID를 요구한다. 서비스를 직접 부를 때 요청 필터 대신 넣는다. */
+        private fun <T> requested(block: () -> T): T = try {
+            org.slf4j.MDC.put("request_id", "postgres-report-resolve")
+            block()
+        } finally { org.slf4j.MDC.clear() }
+
+        @org.junit.jupiter.api.Test fun `처리 컬럼은 함께 채워야 하고 허용 밖 결과는 체크 제약 위반이다`() {
+            val id = report(base)
+            assertThatThrownBy { jdbc.update("UPDATE story_reports SET resolved_at = now() WHERE id = ?", id) }
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java).hasMessageContaining("chk_story_reports_resolution")
+            assertThatThrownBy { jdbc.update("UPDATE story_reports SET resolved_at = now(), resolution = 'DELETED', resolved_by_user_id = ? WHERE id = ?", admin.id, id) }
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java).hasMessageContaining("chk_story_reports_resolution")
+            assertThat(jdbc.update("UPDATE story_reports SET resolved_at = now(), resolution = 'NO_VIOLATION', resolved_by_user_id = ? WHERE id = ?", admin.id, id)).isEqualTo(1)
+        }
+
+        @org.junit.jupiter.api.Test fun `목록의 마이크로초 시각으로 처리하면 그 시각의 신고까지 닫힌다`() {
+            report(base)
+            report(base.plusSeconds(1).plusNanos(654_321_000))
+            val latest = resolutions.open(AdminReportListRequest()).items.single().latestReportedAt
+            assertThat(latest).isEqualTo(base.plusSeconds(1).plusNanos(654_321_000))
+            val result = requested { resolutions.resolve(admin.id, story.publicId,
+                request(com.knk.manyak.story.dto.StoryReportResolution.NO_VIOLATION, java.time.Instant.parse(latest.toString()))) }
+            assertThat(result.resolvedCount).isEqualTo(2)
+            assertThat(result.remainingOpenCount).isZero()
+        }
+
+        @org.junit.jupiter.api.Test fun `같은 스토리의 동시 처리는 스토리 행 잠금으로 직렬화되고 먼저 커밋한 결과만 남는다`() {
+            report(base)
+            report(base.plusSeconds(1))
+            val firstDone = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val first = pool.submit<StoryReportResolveResponse> {
+                    requested { TransactionTemplate(manager).execute {
+                        jdbc.execute("SET LOCAL lock_timeout = '5s'")
+                        resolutions.resolve(admin.id, story.publicId, request(com.knk.manyak.story.dto.StoryReportResolution.NO_VIOLATION, base.plusSeconds(1)))
+                            .also { firstDone.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+                    } }
+                }
+                if (!firstDone.await(10, TimeUnit.SECONDS)) first.get(1, TimeUnit.SECONDS)
+                val second = pool.submit<StoryReportResolveResponse> {
+                    requested { resolutions.resolve(admin.id, story.publicId, request(com.knk.manyak.story.dto.StoryReportResolution.TAKEN_DOWN, base.plusSeconds(1))) }
+                }
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted {
+                    assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'", Long::class.java)).isEqualTo(1)
+                }
+                release.countDown()
+                assertThat(first.get(15, TimeUnit.SECONDS).resolvedCount).isEqualTo(2)
+                val late = second.get(15, TimeUnit.SECONDS)
+                assertThat(late.resolvedCount).isZero()
+                assertThat(late.takenDown).isTrue()
+            } finally { release.countDown(); pool.shutdownNow() }
+            assertThat(jdbc.queryForList("SELECT DISTINCT resolution FROM story_reports", String::class.java)).containsExactly("NO_VIOLATION")
+            assertThat(jdbc.queryForList("SELECT action FROM admin_audit_logs ORDER BY id", String::class.java))
+                .containsExactly("STORY_REPORTS_RESOLVED", "STORY_TAKEN_DOWN")
         }
     }
 
