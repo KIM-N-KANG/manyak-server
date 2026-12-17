@@ -9,7 +9,6 @@ import com.knk.manyak.credit.service.GuestTrialLimitService.Counter
 import com.knk.manyak.image.service.UploadedImageStorage
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import java.net.URI
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -97,13 +96,9 @@ class ChatRealtimeImageService(
         }
     }
 
-    private fun isRealtimeUrl(url: String): Boolean = try {
-        URI(url).path.orEmpty().split('/').contains("chat-images")
-    } catch (_: Exception) {
-        url.contains("chat-images/")
-    }
+    private fun isRealtimeUrl(url: String): Boolean = RealtimeImageMarkers.isRealtimeUrl(url)
 
     private companion object {
-        val markers = Regex("\\[\\[([^\\]\\r\\n]+)]]")
+        val markers = RealtimeImageMarkers.MARKER
     }
 }

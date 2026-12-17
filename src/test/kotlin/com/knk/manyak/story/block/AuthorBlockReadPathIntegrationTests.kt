@@ -42,6 +42,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
+import com.knk.manyak.support.reviewPendingShares
 
 /**
  * STORY 5-5-10 차단의 조회 적용(KNK-2477). 회원 A(me)가 작성자 B(blocked)를 차단했을 때 공개 목록, 탐색, 홈, 검색에서 B의 스토리가 빠지고
@@ -49,6 +50,8 @@ import java.util.UUID
  */
 class AuthorBlockReadPathIntegrationTests : MockedBoundaryIntegrationTest() {
     @Autowired private lateinit var client: RestTestClient
+    @Autowired private lateinit var shareReviewer: com.knk.manyak.chat.share.ChatShareReviewer
+    @Autowired private lateinit var shareReviewStore: com.knk.manyak.chat.share.ChatShareReviewStore
     @Autowired private lateinit var users: UserRepository
     @Autowired private lateinit var stories: StoryRepository
     @Autowired private lateinit var sections: HomeSectionRepository
@@ -302,6 +305,7 @@ class AuthorBlockReadPathIntegrationTests : MockedBoundaryIntegrationTest() {
         val chat = json.readTree(startChat(target, me).expectStatus().isCreated.expectBody(String::class.java).returnResult().responseBody!!)["id"].asString()
         val share = json.readTree(client.post().uri("/api/v1/chats/$chat/shares").header("Authorization", bearer(me)).exchange()
             .expectStatus().isCreated.expectBody(String::class.java).returnResult().responseBody!!)["shareId"].asString()
+        shareReviewer.reviewPendingShares(shareReviewStore)
         fun batch() = body(client.post().uri("/api/v1/stories/batch").header("Authorization", bearer(me))
             .contentType(MediaType.APPLICATION_JSON).body(mapOf("storyIds" to listOf(target.publicId.toString()))).exchange())
         val beforeBatch = batch()

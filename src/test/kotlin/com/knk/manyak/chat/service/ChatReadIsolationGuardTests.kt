@@ -26,6 +26,7 @@ class ChatReadIsolationGuardTests {
         "getMyChats",
         "getChatDetail",
         "getChatShare",
+        "readShareForReview",
     )
 
     @Test
