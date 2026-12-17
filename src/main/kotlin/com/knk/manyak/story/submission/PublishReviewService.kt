@@ -173,6 +173,10 @@ class PublishReviewService(
         return row
     }
 
+    /** 일괄 검수 dry run이 읽는 검수 폼(MODERATION 4-1-15). 행, 표시, 스냅샷을 바꾸지 않는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun reviewForm(story: Story): ObjectNode = currentForm(story)
+
     /** 현재 스토리의 수정 폼 전체(검수 폼). 현재 이미지는 복사하지 않고 현재 URL로 검수한다. */
     private fun currentForm(story: Story): ObjectNode {
         entityManager.flush()
