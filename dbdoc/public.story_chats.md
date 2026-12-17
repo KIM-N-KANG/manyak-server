@@ -153,6 +153,16 @@ erDiagram
   bigint chat_id FK
   integer turn_cutoff
   timestamp_with_time_zone created_at
+  varchar_16_ review_status
+  character_64_ reviewed_hash
+  integer review_attempt
+  integer review_retry_count
+  timestamp_with_time_zone review_next_attempt_at
+  timestamp_with_time_zone review_dispatched_at
+  timestamp_with_time_zone review_held_at
+  varchar_40_ review_error_code
+  jsonb review_rules
+  timestamp_with_time_zone reviewed_at
 }
 "public.story_chat_summaries" {
   bigint id
