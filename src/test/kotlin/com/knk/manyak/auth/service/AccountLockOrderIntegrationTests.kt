@@ -122,7 +122,7 @@ class AccountLockOrderIntegrationTests : IntegrationTest() {
             .containsExactly("users", "stories", "story_submissions")
     }
 
-    @Test fun `공개 중단은 소유 회원, 스토리, 제출본 순서로 잠근 뒤 처리자를 잠근다`() {
+    @Test fun `공개 중단은 소유 회원, 스토리, 제출본, 신고 순서로 잠근 뒤 처리자를 잠근다`() {
         val admin = users.save(User(nickname = "관리자"))
         jdbc.update("INSERT INTO admin_accounts(user_id, granted_at) VALUES (?, CURRENT_TIMESTAMP)", admin.id)
         val story = stories.save(Story(title = "공개 스토리", userId = member.id))
@@ -274,7 +274,7 @@ class AccountLockOrderIntegrationTests : IntegrationTest() {
 
     private companion object {
         /** 공개 중단: 소유 회원 → 스토리 → 대기 제출본 → 감사 처리자(회원, 관리자 역할). MODERATION 5-2. */
-        val TAKEDOWN_ORDER = listOf("users", "stories", "story_submissions", "users", "admin_accounts")
+        val TAKEDOWN_ORDER = listOf("users", "stories", "story_submissions", "story_reports", "users", "admin_accounts")
 
         /** 초대 제출: 제출자 잠금 → 초대자 조회(코드) → 첫 지갑과 로트 → 제출자 갱신(자동 flush) → 둘째 지갑과 로트. */
         val REDEEM_ORDER = listOf("lock:users", "select:users", "lock:credit_wallets", "lock:credit_lots", "update:users",

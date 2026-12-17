@@ -53,6 +53,8 @@ GET /api/v1/admin/members/{memberId}/attendance attendance
 GET /api/v1/admin/members/{memberId}/transactions transactions
 GET /api/v1/admin/moderation/holds holds
 GET /api/v1/admin/moderation/metrics metrics_1
+GET /api/v1/admin/moderation/reports openReports
+GET /api/v1/admin/moderation/stories/{storyId}/reports storyReports
 GET /api/v1/admin/moderation/submissions submissions
 GET /api/v1/admin/moderation/submissions/{submissionId} submission
 GET /api/v1/admin/notices list_3
@@ -134,6 +136,7 @@ POST /api/v1/admin/foundation-probe/access access
 POST /api/v1/admin/home-sections create_5
 POST /api/v1/admin/members/{memberId}/suspension suspend
 POST /api/v1/admin/moderation/holds/{submissionId}/release release
+POST /api/v1/admin/moderation/stories/{storyId}/reports/resolve resolveReports
 POST /api/v1/admin/moderation/stories/{storyId}/takedown takedown
 POST /api/v1/admin/notices create_4
 POST /api/v1/admin/notices/{noticeId}/publish publish

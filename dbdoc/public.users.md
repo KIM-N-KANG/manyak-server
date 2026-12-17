@@ -57,6 +57,7 @@ erDiagram
 "public.credit_lots" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.user_story_ending_reaches" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_likes" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+"public.story_reports" }o--o| "public.users" : "FOREIGN KEY (resolved_by_user_id) REFERENCES users(id)"
 "public.story_reports" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.device_push_tokens" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.credit_orders" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id)"
@@ -156,6 +157,9 @@ erDiagram
   varchar_20_ reason
   text detail
   timestamp_with_time_zone created_at
+  timestamp_with_time_zone resolved_at
+  varchar_20_ resolution
+  bigint resolved_by_user_id FK
 }
 "public.device_push_tokens" {
   bigint id

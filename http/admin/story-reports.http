@@ -1,0 +1,93 @@
+# 관리자 신고 처리(MODERATION 4-2-16~18, KNK-2503). IntelliJ HTTP Client에서 위에서부터 실행한다.
+# 준비: ./gradlew bootRun. 관리자 토큰, 신고할 회원 토큰, 신고 대상 공개 회원 스토리 공개 식별자를 넣는다.
+# 시각은 마이크로초까지 응답하고 같은 단위로 비교한다. 목록의 latestReportedAt을 그대로 reportedUntil로 보낸다.
+@baseUrl = http://localhost:8080
+@adminToken = replace-with-admin-token
+@reporterToken = replace-with-member-access-token
+@storyId = replace-with-public-member-story-uuid
+
+### 서버 확인
+GET {{baseUrl}}/actuator/health
+
+### 준비: 회원이 신고 접수(이미 신고했어도 201)
+POST {{baseUrl}}/api/v1/stories/{{storyId}}/reports
+Authorization: Bearer {{reporterToken}}
+Content-Type: application/json
+
+{ "reason": "ETC", "detail": "수동 검증 신고" }
+
+> {%
+client.test("신고 접수", () => client.assert(response.status === 201, `actual=${response.status}`));
+%}
+
+### 미처리 신고 목록: 오래된 순, 설명과 신고자 없음
+GET {{baseUrl}}/api/v1/admin/moderation/reports
+Authorization: Bearer {{adminToken}}
+
+> {%
+client.test("목록 200", () => client.assert(response.status === 200, `actual=${response.status}`));
+client.test("설명 없음", () => client.assert(!JSON.stringify(response.body).includes("detail"), "목록에 detail이 실렸다"));
+client.test("마이크로초 시각", () => client.assert(response.body.items.length === 0 || /\.\d{6}Z$|:\d{2}Z$|\.\d{3}Z$/.test(response.body.items[0].latestReportedAt), "시각 형식"));
+%}
+
+### 스토리 신고 상세: 스토리 상태, 미처리 수, 최근 미처리 시각, 설명
+GET {{baseUrl}}/api/v1/admin/moderation/stories/{{storyId}}/reports
+Authorization: Bearer {{adminToken}}
+
+> {%
+client.test("상세 200", () => client.assert(response.status === 200, `actual=${response.status}`));
+client.test("story 객체", () => client.assert(response.body.story.storyId === response.body.storyId, "story 없음"));
+if (response.body.latestOpenReportedAt) client.global.set("reportedUntil", response.body.latestOpenReportedAt);
+%}
+
+### 에러: 삭제되지 않은 스토리에 STORY_DELETED → 409 STORY_NOT_DELETED
+POST {{baseUrl}}/api/v1/admin/moderation/stories/{{storyId}}/reports/resolve
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "resolution": "STORY_DELETED", "reportedUntil": "{{reportedUntil}}", "reason": "수동 검증" }
+
+> {%
+client.test("409 STORY_NOT_DELETED", () => client.assert(response.status === 409 && response.body.code === "STORY_NOT_DELETED", `actual=${response.status} ${response.body.code}`));
+%}
+
+### 에러: TAKEN_DOWN인데 사유 분류 없음 → 400
+POST {{baseUrl}}/api/v1/admin/moderation/stories/{{storyId}}/reports/resolve
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "resolution": "TAKEN_DOWN", "reportedUntil": "{{reportedUntil}}", "reason": "수동 검증" }
+
+> {%
+client.test("400", () => client.assert(response.status === 400, `actual=${response.status}`));
+%}
+
+### 문제 없음으로 처리: 미처리 0
+POST {{baseUrl}}/api/v1/admin/moderation/stories/{{storyId}}/reports/resolve
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "resolution": "NO_VIOLATION", "reportedUntil": "{{reportedUntil}}", "reason": "수동 검증, 문제 없음" }
+
+> {%
+client.test("처리 200", () => client.assert(response.status === 200, `actual=${response.status}`));
+client.test("남은 미처리 0", () => client.assert(response.body.remainingOpenCount === 0, `remaining=${response.body.remainingOpenCount}`));
+%}
+
+### 같은 요청 재전송: resolvedCount 0으로 200
+POST {{baseUrl}}/api/v1/admin/moderation/stories/{{storyId}}/reports/resolve
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "resolution": "NO_VIOLATION", "reportedUntil": "{{reportedUntil}}", "reason": "수동 검증, 문제 없음" }
+
+> {%
+client.test("재요청 0건", () => client.assert(response.status === 200 && response.body.resolvedCount === 0, `actual=${response.status} ${response.body.resolvedCount}`));
+%}
+
+### 에러: 관리자 토큰 없음 → 401
+GET {{baseUrl}}/api/v1/admin/moderation/reports
+
+> {%
+client.test("401", () => client.assert(response.status === 401, `actual=${response.status}`));
+%}
