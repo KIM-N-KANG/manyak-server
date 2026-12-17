@@ -20,6 +20,8 @@ import com.knk.manyak.story.repository.StoryStartSettingRepository
 import com.knk.manyak.story.submission.SubmissionRetryPolicy
 import com.knk.manyak.support.DatabaseCleaner
 import com.knk.manyak.support.IntegrationTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -37,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 검수 클라이언트는 테스트마다 람다로 바꿔 끼운다. 선점은 실제 저장소([ChatShareReviewStore])로 하고 반영은 실제 트랜잭션 빈으로 한다.
  */
 class ChatShareReviewIntegrationTests : IntegrationTest() {
+    @Autowired private lateinit var heldNotifier: SlackChatShareReviewHeldNotifier
     @Autowired private lateinit var client: RestTestClient
     @Autowired private lateinit var store: ChatShareReviewStore
     @Autowired private lateinit var transactions: ChatShareReviewTransactions
@@ -145,6 +148,34 @@ class ChatShareReviewIntegrationTests : IntegrationTest() {
         assertThat(row.reviewErrorCode).isEqualTo("MODEL_CALL_FAILED")
         assertThat(store.claim(Instant.now().plus(Duration.ofHours(1)), Duration.ofMinutes(5), 10)).isEmpty()
         view(row).expectStatus().isNotFound
+    }
+
+    @Test
+    fun `경로가 없는 이전 AI의 404는 재시도 뒤 보류로 닫힌 채 둔다`() {
+        val issued = issue(seed(turns = 1).chat)
+        MockWebServer().use { server ->
+            repeat(3) { server.enqueue(MockResponse().setResponseCode(404)) }
+            val oldAi = ChatShareReviewer(transactions, queries, RestChatShareModerationClient(server.url("/").toString(), Duration.ofSeconds(180)))
+
+            runPending(oldAi)
+            assertThat(share(issued.id).reviewStatus).isEqualTo(ChatShareReviewStatus.PENDING)
+            assertThat(share(issued.id).reviewRetryCount).isEqualTo(1)
+            view(share(issued.id)).expectStatus().isNotFound
+            dueNow(issued.id)
+            runPending(oldAi)
+            dueNow(issued.id)
+            runPending(oldAi)
+
+            val row = share(issued.id)
+            assertThat(server.requestCount).isEqualTo(3)
+            assertThat(row.reviewStatus).isEqualTo(ChatShareReviewStatus.PENDING)
+            assertThat(row.reviewHeldAt).isNotNull()
+            assertThat(row.reviewErrorCode).isEqualTo("HTTP_404")
+            view(row).expectStatus().isNotFound
+            // 보류 알림에는 공유 토큰(public_id) 대신 공유 행 내부 ID와 원인 코드만 싣는다.
+            val text = heldNotifier.text(ChatShareReviewHeld(row.id, "HTTP_404", 3))
+            assertThat(text).contains("공유 행 ${row.id}", "HTTP_404").doesNotContain(row.publicId.toString())
+        }
     }
 
     @Test

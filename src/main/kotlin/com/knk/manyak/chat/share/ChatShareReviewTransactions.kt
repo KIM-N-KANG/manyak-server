@@ -9,10 +9,10 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
-import java.util.UUID
 
 /** 보류 전환 커밋 뒤 운영 Slack에 한 번 알린다. 공유 토큰과 원인 코드만 담는다(CHAT BACKEND 4-1-9). */
-data class ChatShareReviewHeld(val shareId: UUID, val reason: String, val attempts: Int)
+/** 보류 알림 이벤트. 공유 토큰(public_id)은 승인되면 열람 권한이라 싣지 않고 공유 행 내부 ID만 싣는다. */
+data class ChatShareReviewHeld(val shareRowId: Long, val reason: String, val attempts: Int)
 
 /**
  * 공유 검수 결과 반영(KNK-2500, CHAT BACKEND 4-1-9). 모든 반영은 공유 행을 잠그고 회차와 대기 상태를 확인한 뒤에만 한다.
@@ -60,7 +60,7 @@ class ChatShareReviewTransactions(
         } else {
             row.reviewNextAttemptAt = null
             row.reviewHeldAt = now
-            events.publishEvent(ChatShareReviewHeld(row.publicId, code, row.reviewRetryCount + 1))
+            events.publishEvent(ChatShareReviewHeld(row.id, code, row.reviewRetryCount + 1))
         }
     }
 
