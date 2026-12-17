@@ -675,7 +675,7 @@ class ChatService(
             guestDeviceId = guestTrialLimitService.reserveForGuestOrNull(userId, deviceId, GuestTrialLimitService.Counter.CHAT_TURN)
             if (userId == null || memberTrialCovered) billingModel = BillingModel("LITE", 0)
             recordResult.modelCode = billingModel.code
-            imageReservation = chatRealtimeImageService.prepare(realtimeImage, userId, guestDeviceId)
+            imageReservation = chatRealtimeImageService.prepare(realtimeImage && aiCall.allowsRealtimeImage, userId, guestDeviceId)
             if (userId != null) {
                 val items = buildList {
                     if (!memberTrialCovered && billingModel.turnCost > 0) add(CreditDeduction(billingModel.turnCost, CreditReason.CHAT_TURN, "CHAT_TURN", chatPk))
@@ -775,7 +775,7 @@ class ChatService(
                     ) {
                         imageAiCalls.bodyStarted(imageCall)
                         chatTurnAiClient.streamTurn(
-                            aiCall.request.copy(imageSlots = listOfNotNull(imageReservation.slot), modelTier = billingModel.code),
+                            aiCall.requestWith(imageReservation.slot, billingModel.code),
                             aiCall.traceLink,
                             deadline = generationDeadline,
                             // AI가 스트리밍 중 보내는 인물 이미지 이벤트를 그대로 중계한다(KNK-943).

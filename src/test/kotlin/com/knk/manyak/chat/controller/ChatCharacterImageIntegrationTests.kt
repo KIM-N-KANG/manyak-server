@@ -308,6 +308,74 @@ class ChatCharacterImageIntegrationTests : ScriptedAiIntegrationTest() {
             .containsExactly("https://cdn.test/characters/uploaded/s/new.webp")
     }
 
+    @Test
+    fun `업로드 이미지뿐인 스토리는 실시간 이미지 위치를 발급하지 않고 저장 이미지는 그대로 싣는다`() {
+        // 사용자가 올린 사진이 실시간 이미지 편집 원본이 되지 않게 한다. 위치가 없으면 AI는 저장 이미지 선택만 한다.
+        GatedChatTurnAiClientConfig.realtimeEnabled = true
+        GatedChatTurnAiClientConfig.realtimeExists = true
+        val story = seedStory()
+        seedCharacter(story, "강진우", "https://cdn.test/characters/uploaded/s/a.webp")
+        seedCharacter(story, "이서연", "https://cdn.test/characters/uploaded/moderated/b.webp")
+        val chat = storyChatRepository.save(StoryChat(storyId = story.id))
+
+        stream(chat, "문을 연다.")
+
+        val request = GatedChatTurnAiClientConfig.lastRequest!!
+        assertThat(request.imageSlots).isEmpty()
+        assertThat(request.characterImages.map { it.imageUrl }).containsExactly(
+            "https://cdn.test/characters/uploaded/s/a.webp",
+            "https://cdn.test/characters/uploaded/moderated/b.webp",
+        )
+        // 위치를 발급하지 않았으니 이미지 체험을 쓰지 않고 이미지 호출 기록도 남기지 않는다.
+        assertThat(trials.usage(null, "test-device", com.knk.manyak.credit.service.GuestTrialLimitService.Counter.CHAT_IMAGE).used).isZero()
+        assertThat(aiLogs.findAll().filter { it.feature.value == "chat_image" }).isEmpty()
+    }
+
+    @Test
+    fun `생성 이미지와 업로드가 섞인 스토리는 위치를 발급하고 부모 후보에서 업로드를 뺀다`() {
+        GatedChatTurnAiClientConfig.realtimeEnabled = true
+        GatedChatTurnAiClientConfig.realtimeExists = true
+        val story = seedStory()
+        val character = seedCharacter(story, "강진우", "https://cdn.test/characters/generated/s/a.webp")
+        storyCharacterImageRepository.save(
+            StoryCharacterImage(
+                character = character,
+                imageName = "강진우_웃음",
+                imageUrl = "https://cdn.test/characters/uploaded/s/smile.webp",
+                sortOrder = 1,
+            ),
+        )
+        seedCharacter(story, "이서연", "https://cdn.test/characters/uploaded/s/b.webp")
+        val chat = storyChatRepository.save(StoryChat(storyId = story.id))
+
+        stream(chat, "문을 연다.")
+
+        val request = GatedChatTurnAiClientConfig.lastRequest!!
+        assertThat(request.imageSlots).hasSize(1)
+        assertThat(request.characterImages.map { it.imageName }).containsExactly("강진우_기본")
+        assertThat(request.characterImages.map { it.imageUrl })
+            .containsExactly("https://cdn.test/characters/generated/s/a.webp")
+    }
+
+    @Test
+    fun `생성 이미지뿐인 스토리는 위치를 발급하고 인물 이미지를 전부 싣는다`() {
+        GatedChatTurnAiClientConfig.realtimeEnabled = true
+        GatedChatTurnAiClientConfig.realtimeExists = true
+        val story = seedStory()
+        seedCharacter(story, "강진우", "https://cdn.test/characters/generated/s/a.webp")
+        seedCharacter(story, "박도윤", "https://cdn.test/characters/originals/s/c.webp")
+        val chat = storyChatRepository.save(StoryChat(storyId = story.id))
+
+        stream(chat, "문을 연다.")
+
+        val request = GatedChatTurnAiClientConfig.lastRequest!!
+        assertThat(request.imageSlots).hasSize(1)
+        assertThat(request.characterImages.map { it.imageUrl }).containsExactly(
+            "https://cdn.test/characters/generated/s/a.webp",
+            "https://cdn.test/characters/originals/s/c.webp",
+        )
+    }
+
     @Test fun `이미지 관측 적재 오류에도 HTTP 스트림은 completed로 끝난다`() {
         GatedChatTurnAiClientConfig.realtimeEnabled = true
         GatedChatTurnAiClientConfig.realtimeExists = true
