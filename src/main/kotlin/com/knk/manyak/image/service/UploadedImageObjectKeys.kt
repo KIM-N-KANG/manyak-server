@@ -51,7 +51,7 @@ object UploadedImageObjectKeys {
      * 사용자가 올린 인물 이미지 URL인지(KNK-2498). 인물 이미지 행에 출처 열이 없어 객체 키 경로로 가른다.
      *
      * 업로드 인물 이미지는 등록 전(`drafts`), 스토리 아래, 검수 복사본(`moderated`) 모두 [KEY_PREFIX_CHARACTER]
-     * 아래에 있다. 관리자 오리지널 업로드도 같은 경로를 쓰므로 함께 업로드로 본다. 생성(`characters/generated`),
+     * 아래에 있다. 관리자 오리지널 업로드도 같은 경로라 여기서는 업로드로 보고, 오리지널 예외는 호출부가 스토리 소유로 가른다. 생성(`characters/generated`),
      * 오리지널 자산(`characters/originals`), 프리셋은 업로드가 아니다. CDN 주소 앞 경로와 쿼리는 보지 않는다.
      */
     fun isUploadedCharacterImage(url: String): Boolean {

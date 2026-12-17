@@ -332,6 +332,50 @@ class ChatCharacterImageIntegrationTests : ScriptedAiIntegrationTest() {
     }
 
     @Test
+    fun `운영 오리지널은 업로드 이미지뿐이어도 위치를 발급하고 업로드를 부모 후보로 유지한다`() {
+        // 오리지널은 공식 계정 소유 스토리다(관리자 오리지널, KNK-2498 안 3). 운영자가 올린 이미지라 편집 원본으로 계속 쓴다.
+        GatedChatTurnAiClientConfig.realtimeEnabled = true
+        GatedChatTurnAiClientConfig.realtimeExists = true
+        val official = userRepository.save(
+            User(publicId = java.util.UUID.fromString(com.knk.manyak.support.IntegrationTest.OFFICIAL_USER_PUBLIC_ID), nickname = "공식", status = UserStatus.ACTIVE),
+        )
+        val story = storyRepository.save(
+            Story(userId = official.id, title = "오리지널", genre = "판타지", status = StoryStatus.PUBLISHED, visibility = StoryVisibility.PUBLIC),
+        )
+        seedCharacter(story, "강진우", "https://cdn.test/characters/uploaded/moderated/a.webp")
+        val chat = storyChatRepository.save(StoryChat(storyId = story.id))
+
+        stream(chat, "문을 연다.")
+
+        val request = GatedChatTurnAiClientConfig.lastRequest!!
+        assertThat(request.imageSlots).hasSize(1)
+        assertThat(request.characterImages.map { it.imageUrl })
+            .containsExactly("https://cdn.test/characters/uploaded/moderated/a.webp")
+    }
+
+    @Test
+    fun `공식 계정이 아닌 회원의 공개 스토리는 업로드 이미지를 부모 후보에서 뺀다`() {
+        GatedChatTurnAiClientConfig.realtimeEnabled = true
+        GatedChatTurnAiClientConfig.realtimeExists = true
+        userRepository.save(
+            User(publicId = java.util.UUID.fromString(com.knk.manyak.support.IntegrationTest.OFFICIAL_USER_PUBLIC_ID), nickname = "공식", status = UserStatus.ACTIVE),
+        )
+        val owner = userRepository.save(User(nickname = "제작자", status = UserStatus.ACTIVE))
+        val story = storyRepository.save(
+            Story(userId = owner.id, title = "회원 스토리", genre = "판타지", status = StoryStatus.PUBLISHED, visibility = StoryVisibility.PUBLIC),
+        )
+        seedCharacter(story, "강진우", "https://cdn.test/characters/uploaded/moderated/a.webp")
+        val chat = storyChatRepository.save(StoryChat(storyId = story.id))
+
+        stream(chat, "문을 연다.")
+
+        val request = GatedChatTurnAiClientConfig.lastRequest!!
+        assertThat(request.imageSlots).isEmpty()
+        assertThat(request.characterImages.map { it.imageUrl })
+            .containsExactly("https://cdn.test/characters/uploaded/moderated/a.webp")
+    }
+
+    @Test
     fun `생성 이미지와 업로드가 섞인 스토리는 위치를 발급하고 부모 후보에서 업로드를 뺀다`() {
         GatedChatTurnAiClientConfig.realtimeEnabled = true
         GatedChatTurnAiClientConfig.realtimeExists = true

@@ -16,6 +16,7 @@ import com.knk.manyak.chat.repository.StoryChatMainEventRepository
 import com.knk.manyak.chat.repository.StoryChatSummaryRepository
 import com.knk.manyak.global.observability.AiTraceLink
 import com.knk.manyak.image.service.UploadedImageObjectKeys
+import com.knk.manyak.story.service.OfficialStoryAccount
 import com.knk.manyak.story.service.StoryPlayReader
 import com.knk.manyak.story.service.StoryPublicSnapshotService
 import com.knk.manyak.story.service.UsernameTokenRenderer.render
@@ -44,6 +45,8 @@ class ChatTurnAssembler(
     // 채팅 모델과 가격은 요청 조립 시 한 번 읽어 AI 호출과 차감에서 함께 사용한다.
     private val chatModelService: ChatModelService,
     private val accounts: AccountQueryService,
+    // 운영 오리지널(공식 계정 소유 스토리) 판정용(KNK-2498).
+    private val officialStoryAccount: OfficialStoryAccount,
     transactionManager: PlatformTransactionManager,
 ) {
 
@@ -202,7 +205,13 @@ class ChatTurnAssembler(
             judgmentSource = TurnJudgmentSource(endings = endings, mainEvents = mainEvents, endingNames = endingNames, eventNames = eventNames),
             protagonistName = chatName,
             // 사용자가 올린 사진은 실시간 이미지 편집(OpenAI images.edit) 원본으로 쓰지 않는다(KNK-2498).
-            realtimeParentImages = characterImages.filterNot { UploadedImageObjectKeys.isUploadedCharacterImage(it.imageUrl) },
+            // 운영 오리지널(공식 계정 소유)은 운영자가 올린 이미지라 업로드여도 원본으로 계속 쓴다. 스토리를 못 읽으면
+            // (행 없음) 오리지널로 보지 않는다.
+            realtimeParentImages = if (story?.userId != null && story.userId == officialStoryAccount.officialUserId()) {
+                characterImages
+            } else {
+                characterImages.filterNot { UploadedImageObjectKeys.isUploadedCharacterImage(it.imageUrl) }
+            },
         )
     }
 
