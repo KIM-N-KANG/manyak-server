@@ -109,9 +109,10 @@ class RestChatShareModerationClient(
                 .headers { headers -> CorrelationHeaders.forwardingHeadersFromMdc().forEach { (name, value) -> headers.set(name, value) } }
                 .body(request).retrieve().body(JsonNode::class.java)
         } catch (ex: RestClientResponseException) {
-            // 5xx는 일시 실패, 4xx(422 형식 오류 등)는 같은 요청이 같은 결과라 영구 실패다.
+            // 5xx와 404(경로가 없는 이전 AI 버전)는 일시 실패라 재시도 뒤 보류로 닫힌 채 둔다.
+            // 그 밖의 4xx(422 형식 오류 등)는 같은 요청이 같은 결과라 영구 실패다.
             val status = ex.statusCode.value()
-            throw ChatShareModerationException(transient = status >= 500, code = "HTTP_$status")
+            throw ChatShareModerationException(transient = status >= 500 || status == 404, code = "HTTP_$status")
         } catch (_: ResourceAccessException) {
             throw ChatShareModerationException(transient = true, code = "MODERATION_UNAVAILABLE")
         } ?: throw ChatShareModerationException(transient = false, code = "INVALID_RESPONSE")

@@ -69,13 +69,19 @@ class ChatShareModerationContractTests {
     }
 
     @Test
-    fun `5xx와 연결 실패는 일시 실패, 422는 영구 실패다`() {
+    fun `5xx와 404와 연결 실패는 일시 실패, 422는 영구 실패다`() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(503))
+            // 경로가 없는 이전 AI 버전. 재시도 뒤 보류로 닫힌 채 둔다.
+            server.enqueue(MockResponse().setResponseCode(404))
             server.enqueue(MockResponse().setResponseCode(422))
             assertThatThrownBy { client(server).moderate(request()) }.isInstanceOfSatisfying(ChatShareModerationException::class.java) {
                 assertThat(it.transient).isTrue()
                 assertThat(it.code).isEqualTo("HTTP_503")
+            }
+            assertThatThrownBy { client(server).moderate(request()) }.isInstanceOfSatisfying(ChatShareModerationException::class.java) {
+                assertThat(it.transient).isTrue()
+                assertThat(it.code).isEqualTo("HTTP_404")
             }
             assertThatThrownBy { client(server).moderate(request()) }.isInstanceOfSatisfying(ChatShareModerationException::class.java) {
                 assertThat(it.transient).isFalse()
