@@ -35,13 +35,13 @@ class StoryEditController(
     @Operation(
         summary = "스토리 수정 폼 조회",
         description = "미승인 제출본을 반영한 편집 가능 필드와 submission 메타를 조회합니다. 인증은 선택이며, 회원 소유 " +
-            "스토리는 소유자만(타인·미인증 403), 소유자 없는 게스트 스토리는 허용합니다. 없는 스토리는 404입니다.",
+            "스토리는 소유자만(타인·미인증 403), 소유자 없는 게스트 스토리는 공개 상태일 때만 허용하고 그 밖에는 누구에게나 404입니다. 없는 스토리는 404입니다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공", content = [Content(schema = Schema(implementation = StoryEditFormResponse::class))]),
             ApiResponse(responseCode = "403", description = "스토리 소유자가 아님", content = [Content(schema = Schema(hidden = true))]),
-            ApiResponse(responseCode = "404", description = "스토리를 찾을 수 없음", content = [Content(schema = Schema(hidden = true))]),
+            ApiResponse(responseCode = "404", description = "스토리를 찾을 수 없음, 또는 공개 상태가 아닌 소유자 없는 스토리", content = [Content(schema = Schema(hidden = true))]),
         ],
     )
     @GetMapping("/{storyId}/edit")
