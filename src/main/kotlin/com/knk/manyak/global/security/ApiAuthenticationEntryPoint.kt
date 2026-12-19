@@ -1,6 +1,7 @@
 package com.knk.manyak.global.security
 
 import com.knk.manyak.global.error.ApiErrorResponse
+import com.knk.manyak.global.observability.SensitivePaths
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
@@ -23,9 +24,9 @@ class ApiAuthenticationEntryPoint(private val objectMapper: ObjectMapper) : Auth
         // 원인 체인과 메시지는 읽지 않고 클래스만 기록한다(ACCOUNT 5-1-6, 5-4-8).
         val cause = authException.cause
         if (cause != null) {
-            log.warn("Authentication failed: status=401, path={}, cause={}", request.requestURI, cause.javaClass.simpleName)
+            log.warn("Authentication failed: status=401, path={}, cause={}", SensitivePaths.mask(request.requestURI), cause.javaClass.simpleName)
         } else {
-            log.debug("Authentication failed: status=401, path={}, exception={}", request.requestURI, authException.javaClass.simpleName)
+            log.debug("Authentication failed: status=401, path={}, exception={}", SensitivePaths.mask(request.requestURI), authException.javaClass.simpleName)
         }
         response.status = HttpStatus.UNAUTHORIZED.value()
         response.setHeader("WWW-Authenticate", "Bearer")

@@ -17,6 +17,7 @@ import com.knk.manyak.story.entity.Story
 import com.knk.manyak.story.repository.StoryRepository
 import com.knk.manyak.story.service.EndingReachRecorder
 import com.knk.manyak.support.DatabaseCleaner
+import com.knk.manyak.support.reviewPendingShares
 import com.knk.manyak.support.ScriptedAi
 import com.knk.manyak.support.ScriptedAiIntegrationTest
 import org.assertj.core.api.Assertions.*
@@ -74,6 +75,8 @@ class ChatInputEditIntegrationTests : ScriptedAiIntegrationTest() {
     @Autowired lateinit var service: ChatService
     @Autowired lateinit var chatQueryService: ChatQueryService
     @Autowired lateinit var persister: ChatTurnPersister
+    @Autowired lateinit var shareReviewer: com.knk.manyak.chat.share.ChatShareReviewer
+    @Autowired lateinit var shareReviewStore: com.knk.manyak.chat.share.ChatShareReviewStore
     @Autowired lateinit var generation: ChatGenerationStore
     @Autowired lateinit var compactService: ChatCompactService
     private val ai = scriptedChatInputEditTestConfigEditAi
@@ -230,6 +233,8 @@ class ChatInputEditIntegrationTests : ScriptedAiIntegrationTest() {
         val f = fixture()
         val share = service.createChatShare(f.chat.publicId.toString(), null)
         edit(f)
+        // 수정이 공유를 검수 대기로 되돌리므로 다시 승인한 뒤 열람한다(KNK-2500).
+        shareReviewer.reviewPendingShares(shareReviewStore)
         val detail = chatQueryService.getChatDetail(f.chat.publicId.toString(), null)
         assertThat(detail.turns.map { it.id }).containsExactly(f.turns[0].id, f.turns[1].id, visible(f).last().id)
         assertThat(chatQueryService.getChatShare(share.shareId, null).turns.map { it.aiOutput }).doesNotContain("a3", "a4", "a5")

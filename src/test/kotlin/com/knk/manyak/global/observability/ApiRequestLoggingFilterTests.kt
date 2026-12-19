@@ -55,6 +55,15 @@ class ApiRequestLoggingFilterTests {
     }
 
     @Test
+    fun `공유 열람 경로의 공유 토큰은 endpoint에 남기지 않는다`() {
+        val shareUuid = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+        val msg = run("GET", "/api/v1/shares/$shareUuid", 200)
+
+        assertThat(msg).contains("endpoint=/api/v1/shares/{shareId}")
+        assertThat(msg).doesNotContain(shareUuid)
+    }
+
+    @Test
     fun `5xx는 api_request_failed로 error_code와 함께 남긴다`() {
         val msg = run("GET", "/api/v1/stories/1", 500)
 

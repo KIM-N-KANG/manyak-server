@@ -1,5 +1,8 @@
 package com.knk.manyak.chat.service
 
+import com.knk.manyak.chat.share.ChatShareReviewStore
+import com.knk.manyak.chat.share.ChatShareReviewer
+import com.knk.manyak.support.reviewPendingShares
 import com.knk.manyak.auth.entity.User
 import com.knk.manyak.auth.repository.UserRepository
 import com.knk.manyak.chat.dto.*
@@ -23,6 +26,8 @@ import java.util.UUID
 import kotlin.test.*
 
 class PersonaChatIntegrationTests : IntegrationTest() {
+    @Autowired private lateinit var shareReviewer: ChatShareReviewer
+    @Autowired private lateinit var shareReviewStore: ChatShareReviewStore
     @Autowired private lateinit var users: UserRepository
     @Autowired private lateinit var personas: UserPersonaService
     @Autowired private lateinit var service: ChatService
@@ -61,6 +66,7 @@ class PersonaChatIntegrationTests : IntegrationTest() {
         story.protagonistName = "비밀"
         stories.saveAndFlush(story)
         val share = service.createChatShare(created.id, reader.id)
+        shareReviewer.reviewPendingShares(shareReviewStore)
         val shared = chatQueryService.getChatShare(share.shareId, null)
         assertEquals("하늘의 스토리", shared.storyTitle)
         assertEquals("하늘은 출발", shared.prologue)

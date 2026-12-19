@@ -34,7 +34,7 @@
 | [public.image_presets](public.image_presets.md) | 8 |  | BASE TABLE |
 | [public.image_preset_genres](public.image_preset_genres.md) | 2 |  | BASE TABLE |
 | [public.story_creation_requests](public.story_creation_requests.md) | 12 |  | BASE TABLE |
-| [public.story_chat_shares](public.story_chat_shares.md) | 5 |  | BASE TABLE |
+| [public.story_chat_shares](public.story_chat_shares.md) | 15 |  | BASE TABLE |
 | [public.story_creation_characters](public.story_creation_characters.md) | 7 |  | BASE TABLE |
 | [public.story_characters](public.story_characters.md) | 14 |  | BASE TABLE |
 | [public.story_likes](public.story_likes.md) | 4 |  | BASE TABLE |
@@ -508,6 +508,16 @@ erDiagram
   bigint chat_id FK
   integer turn_cutoff
   timestamp_with_time_zone created_at
+  varchar_16_ review_status
+  character_64_ reviewed_hash
+  integer review_attempt
+  integer review_retry_count
+  timestamp_with_time_zone review_next_attempt_at
+  timestamp_with_time_zone review_dispatched_at
+  timestamp_with_time_zone review_held_at
+  varchar_40_ review_error_code
+  jsonb review_rules
+  timestamp_with_time_zone reviewed_at
 }
 "public.story_creation_characters" {
   bigint id

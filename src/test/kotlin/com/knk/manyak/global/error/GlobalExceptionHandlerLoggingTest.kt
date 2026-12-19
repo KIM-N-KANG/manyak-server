@@ -67,6 +67,16 @@ class GlobalExceptionHandlerLoggingTest {
     }
 
     @Test
+    fun `공유 열람 경로의 공유 토큰은 로그 path에 남기지 않는다`() {
+        handler.handleResponseStatusException(
+            ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류", RuntimeException("boom")),
+            MockHttpServletRequest("GET", "/api/v1/shares/3f2504e0-4f89-41d3-9a0c-0305e82c3301"),
+        )
+
+        assertThat(appender.list.single().formattedMessage).contains("path=/api/v1/shares/{shareId}").doesNotContain("3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+    }
+
+    @Test
     fun `cause 없는 4xx 는 throwable 없이 DEBUG 로 남긴다`() {
         handler.handleResponseStatusException(
             ResponseStatusException(HttpStatus.NOT_FOUND, "없음"),

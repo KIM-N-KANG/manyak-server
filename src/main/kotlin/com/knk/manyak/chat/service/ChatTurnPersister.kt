@@ -17,6 +17,7 @@ import com.knk.manyak.chat.repository.StoryChoiceRepository
 import com.knk.manyak.chat.repository.StoryMessageRepository
 import com.knk.manyak.chat.repository.StoryMessageVersionRepository
 import com.knk.manyak.chat.repository.StoryChatRepository
+import com.knk.manyak.chat.repository.StoryChatShareRepository
 import com.knk.manyak.story.snapshot.EndingSnapshot
 import com.knk.manyak.story.snapshot.MainEventSnapshot
 import com.knk.manyak.story.service.EndingReachRecorder
@@ -56,6 +57,7 @@ class ChatTurnPersister(
     private val storyChatMainEventRepository: StoryChatMainEventRepository,
     private val endingReachRecorder: EndingReachRecorder,
     private val chargeLock: ChatTurnChargeLock,
+    private val storyChatShareRepository: StoryChatShareRepository,
 ) {
 
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -433,6 +435,8 @@ class ChatTurnPersister(
         chat.regeneratedCount += 1
         chat.revision += 1
         storyChatRepository.save(chat)
+        // 바뀐 턴을 범위에 포함하는 공유는 다시 검수한다(KNK-2500). 채팅 잠금 안이라 잠금 순서는 채팅 다음 공유다.
+        storyChatShareRepository.reopenReviewFrom(chat.id, chat.currentTurn)
         return PersistedTurn(turnId = lastAssistant.id, turnNumber = chat.currentTurn)
     }
 
@@ -529,6 +533,8 @@ class ChatTurnPersister(
         invalidateSummaries(chat, index + 1)
         chat.currentTurn = index
         chat.revision += 1
+        // 수정한 턴(index + 1번째)부터 숨겨지고 새 글로 바뀌므로 그 턴을 범위에 포함하는 공유는 다시 검수한다(KNK-2500).
+        storyChatShareRepository.reopenReviewFrom(chat.id, index + 1)
     }
 
     private fun invalidateSummaries(chat: StoryChat, targetTurn: Int) {

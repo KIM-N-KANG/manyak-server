@@ -1,5 +1,8 @@
 package com.knk.manyak.chat.service
 
+import com.knk.manyak.chat.share.ChatShareReviewStore
+import com.knk.manyak.chat.share.ChatShareReviewer
+import com.knk.manyak.support.reviewPendingShares
 import com.knk.manyak.chat.entity.StoryChatSummary
 import com.knk.manyak.chat.repository.StoryChatSummaryRepository
 
@@ -63,6 +66,8 @@ import org.springframework.test.web.servlet.client.RestTestClient
 
 class ChatCompactIntegrationTests : ChatCompactIntegrationTest() {
     // 압축이 켜진 경로를 검증한다. 설정 빈은 공용 스파이라 테스트마다 켜고, 끝나면 자동 reset된다.
+    @Autowired private lateinit var shareReviewer: ChatShareReviewer
+    @Autowired private lateinit var shareReviewStore: ChatShareReviewStore
     @Autowired lateinit var compactSettings: com.knk.manyak.chat.config.ChatCompactSettings
 
     class Ai : ChatCompactAiClient {
@@ -215,6 +220,7 @@ class ChatCompactIntegrationTests : ChatCompactIntegrationTest() {
         val ids = listOf(chat.publicId.toString(), other.publicId.toString())
         val beforeOrder = chatQueryService.getChatsByIds(BatchChatRequest(ids), null).map { it.id }
         val share = chatService.createChatShare(chat.publicId.toString(), null)
+        shareReviewer.reviewPendingShares(shareReviewStore)
         service.compact(event(chat, 10))
         val responses = listOf(
             chatQueryService.getChatDetail(chat.publicId.toString(), null),

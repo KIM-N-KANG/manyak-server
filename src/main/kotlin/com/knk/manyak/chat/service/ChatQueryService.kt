@@ -8,7 +8,10 @@ import com.knk.manyak.chat.dto.ChatShareTurnResponse
 import com.knk.manyak.chat.dto.ChatSummaryResponse
 import com.knk.manyak.chat.dto.ChatTurnResponse
 import com.knk.manyak.chat.dto.MessageRole
+import com.knk.manyak.chat.dto.ChatShareReviewStatus
 import com.knk.manyak.chat.entity.StoryChat
+import com.knk.manyak.chat.entity.StoryChatShare
+import com.knk.manyak.chat.share.ChatShareReviewContent
 import com.knk.manyak.chat.entity.StoryMessage
 import com.knk.manyak.chat.repository.StoryChatRepository
 import com.knk.manyak.chat.repository.StoryChatShareRepository
@@ -321,11 +324,32 @@ class ChatQueryService(
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun getChatShare(shareId: String, userId: Long?): ChatShareResponse {
         val share = parsePublicIdOrNull(shareId)?.let { storyChatShareRepository.findByPublicId(it) }
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "공유를 찾을 수 없습니다.")
+            ?: throw shareNotFound()
         // 공유에는 삭제 컬럼이 없다 — 유효성은 원본 채팅의 deleted_at에 종속된다(공유 해지 수단 = 채팅 삭제).
         val chat = storyChatRepository.findById(share.chatId).orElse(null)?.takeIf { it.deletedAt == null }
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "공유를 찾을 수 없습니다.")
+            ?: throw shareNotFound()
+        // 검수를 통과한 공유만 연다(KNK-2500, CHAT BACKEND 4-1-10). 검수 전, 반려, 실패는 공유가 없을 때와 같은 404다.
+        if (share.reviewStatus != ChatShareReviewStatus.APPROVED) throw shareNotFound()
+        val response = buildShareResponse(share, chat, userId)
+        // 승인 뒤 되돌림이 빠진 경로로 턴이 바뀌어도 검수하지 않은 글이 나가지 않게 하는 방어선이다.
+        if (ChatShareReviewContent.hash(response.turns) != share.reviewedHash) throw shareNotFound()
+        return response
+    }
 
+    /**
+     * 공유 검수 요청에 쓸 열람 응답(KNK-2500, CHAT BACKEND 4-1-9). 로그인하지 않은 열람자가 보는 값으로 만든다.
+     * 원본 채팅이 없거나 삭제됐으면 null이다. 열람과 같은 이유로 한 스냅샷에서 읽는다.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun readShareForReview(shareId: Long): ChatShareResponse? {
+        val share = storyChatShareRepository.findById(shareId).orElse(null) ?: return null
+        val chat = storyChatRepository.findById(share.chatId).orElse(null)?.takeIf { it.deletedAt == null } ?: return null
+        return buildShareResponse(share, chat, userId = null)
+    }
+
+    private fun shareNotFound() = ResponseStatusException(HttpStatus.NOT_FOUND, "공유를 찾을 수 없습니다.")
+
+    private fun buildShareResponse(share: StoryChatShare, chat: StoryChat, userId: Long?): ChatShareResponse {
         val story = storyPlayReader.findView(chat.storyId, userId)
         val startSetting = chat.startSettingId?.let { storyPlayReader.findStartSetting(it) }
         val showsCurrentStory = story?.currentMetadataVisible == true
@@ -352,7 +376,8 @@ class ChatQueryService(
             turns = turns.map { assistant ->
                 ChatShareTurnResponse(
                     userInput = assistant.userInput,
-                    aiOutput = assistant.content,
+                    // 실시간 이미지 마커는 공유에 싣지 않는다. 인물 이미지 마커는 그대로 둔다(KNK-2500, 결정 31).
+                    aiOutput = RealtimeImageMarkers.strip(assistant.content),
                     reachedEnding = reachedEndingNameFor(
                         assistant.reachedEndingId,
                         showsCurrentStory,

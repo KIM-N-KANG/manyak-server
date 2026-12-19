@@ -44,6 +44,7 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.client.RestTestClient
 import java.util.concurrent.atomic.AtomicReference
+import com.knk.manyak.support.reviewPendingShares
 
 /**
  * KNK-522(B5-C): 채팅 턴의 주요 사건·엔딩 런타임 연동.
@@ -91,6 +92,8 @@ class ChatTurnEndingMainEventIntegrationTests : ScriptedAiIntegrationTest() {
     }
 
     @Autowired private lateinit var restTestClient: RestTestClient
+    @Autowired private lateinit var shareReviewer: com.knk.manyak.chat.share.ChatShareReviewer
+    @Autowired private lateinit var shareReviewStore: com.knk.manyak.chat.share.ChatShareReviewStore
     private val judgingAiClient = scriptedJudgingAiClientConfigJudgingChatTurnAiClient
     @Autowired private lateinit var storyRepository: StoryRepository
     @Autowired private lateinit var storyStartSettingRepository: StoryStartSettingRepository
@@ -592,6 +595,7 @@ class ChatTurnEndingMainEventIntegrationTests : ScriptedAiIntegrationTest() {
             .expectStatus().isCreated
             .expectBody(CreateChatShareResponse::class.java)
             .returnResult().responseBody!!.shareId
+        shareReviewer.reviewPendingShares(shareReviewStore)
         val share = restTestClient.get()
             .uri("/api/v1/shares/$shareId")
             .exchange()
@@ -805,6 +809,7 @@ class ChatTurnEndingMainEventIntegrationTests : ScriptedAiIntegrationTest() {
         val card = chatQueryService.getChatsByIds(com.knk.manyak.chat.dto.BatchChatRequest(listOf(chat.publicId.toString())), null).single()
         assertThat(card.reachedEndings).containsExactly("기본의 끝")
         val share = chatService.createChatShare(chat.publicId.toString(), null)
+        shareReviewer.reviewPendingShares(shareReviewStore)
         assertThat(chatQueryService.getChatShare(share.shareId, null).turns.single().reachedEnding).isEqualTo("민우의 끝")
     }
     @Autowired private lateinit var personas: com.knk.manyak.auth.service.UserPersonaService
@@ -871,6 +876,7 @@ class ChatTurnEndingMainEventIntegrationTests : ScriptedAiIntegrationTest() {
         assertThat(chatQueryService.getChatDetail(chat.publicId.toString(), member.id).turns.single().reachedEnding).isEqualTo("하늘의 끝")
         assertThat(chatQueryService.getChatsByIds(com.knk.manyak.chat.dto.BatchChatRequest(listOf(chat.publicId.toString())), member.id).single().reachedEndings).containsExactly("기본의 끝")
         val share = chatService.createChatShare(chat.publicId.toString(), member.id)
+        shareReviewer.reviewPendingShares(shareReviewStore)
         assertThat(chatQueryService.getChatShare(share.shareId, null).turns.single().reachedEnding).isEqualTo("하늘의 끝")
     }
 }
