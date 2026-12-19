@@ -50,4 +50,24 @@ class PublishBackfillSettingsTests {
         // 꺼져 있어도 검증한다.
         assertThatThrownBy { settings(enabled = false, deadline = "", enqueueFailureLimit = 0) }.isInstanceOf(IllegalArgumentException::class.java)
     }
+
+    @Test fun `대상 목록은 쉼표로 나눈 표준 UUID이고 비었거나 하나라도 틀리면 없음으로 본다`() {
+        val a = "0b0b0b0b-0000-4000-8000-00000000000a"
+        val b = "0B0B0B0B-0000-4000-8000-00000000000B"
+        assertThat(PublishBackfillSettings.parseTargets(" $a , $b ,$a")).containsExactlyInAnyOrder(
+            java.util.UUID.fromString(a), java.util.UUID.fromString(b))
+        listOf("", "   ", "\t", "not-a-uuid", "$a,not-a-uuid", "$a,", ",$a", "$a,,$b", "$a;$b", "1-1-1-1-1", "${a}0").forEach {
+            assertThat(PublishBackfillSettings.parseTargets(it)).describedAs(it).isNull()
+        }
+        val max = (1..PublishBackfillSettings.MAX_TARGETS).joinToString(",") { "00000000-0000-4000-8000-%012d".format(it) }
+        assertThat(PublishBackfillSettings.parseTargets(max)).hasSize(PublishBackfillSettings.MAX_TARGETS)
+        assertThat(PublishBackfillSettings.parseTargets("$max,$a")).isNull()
+    }
+
+    @Test fun `대상 목록이 틀려도 기동은 막지 않고 dry run은 기본 꺼짐이다`() {
+        val invalid = PublishBackfillSettings(true, 2, now.plus(Duration.ofHours(12)).toString(), 5, 4, clock, 20, "not-a-uuid")
+        assertThat(invalid.targetIds).isNull()
+        assertThat(invalid.dryRun).isFalse()
+        assertThat(settings().targetIds).isNull()
+    }
 }

@@ -23,14 +23,25 @@ class SubmissionImages(private val storage: UploadedImageStorage, private val fo
             storage.copy(source, destination)
             copies[source] = save(source, destination) ?: return null
         }
-        val form = work.form.deepCopy() as ObjectNode
+        return input(work.form, copies, work.submissionId, work.storyId)
+    }
+
+    /**
+     * 일괄 검수 dry run의 AI 입력(MODERATION 4-1-15). [prepare]와 같은 모양이지만 새 이미지를 복사하지 않고 원본 키의 URL을 싣는다.
+     * 저장소에 쓰지 않고 DB도 바꾸지 않는다.
+     */
+    fun previewInput(form: JsonNode, submissionId: UUID, storyId: UUID): JsonNode =
+        input(form, newKeys(form).associateWith { it }, submissionId, storyId)
+
+    private fun input(source: JsonNode, copies: Map<String, String>, submissionId: UUID, storyId: UUID?): JsonNode {
+        val form = source.deepCopy() as ObjectNode
         form.path("thumbnailObjectKey").takeIf { it.isString }?.asText()?.let { form.put("thumbnailUrl", url(copies.getValue(it))) }
         form.path("characters").forEach { character -> character.path("images").forEach { image ->
             image.path("objectKey").takeIf { it.isString }?.asText()?.let { (image as ObjectNode).put("imageUrl", url(copies.getValue(it))) }
         } }
         return (forms.aiInput(form) as ObjectNode).apply {
-            put("submissionId", work.submissionId.toString())
-            work.storyId?.let { put("storyId", it.toString()) }
+            put("submissionId", submissionId.toString())
+            storyId?.let { put("storyId", it.toString()) }
         }
     }
     fun approvedUrls(work: SubmissionWork): Map<String, String> = newKeys(work.form).associateWith { source ->

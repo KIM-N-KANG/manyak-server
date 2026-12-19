@@ -363,6 +363,10 @@ manyak:
       # 이 인스턴스에서 삽입이 실패해 건너뛰는 스토리 수의 상한. 닿으면 재기동 전까지 넣기를 멈춘다(1 이상).
       enqueue-failure-limit: ${MANYAK_MODERATION_PUBLISH_BACKFILL_ENQUEUE_FAILURE_LIMIT:20}
       interval: ${MANYAK_MODERATION_PUBLISH_BACKFILL_INTERVAL:60000}
+      # 대상 스토리 공개 식별자(쉼표 구분, 최대 100개). 켜면 필수이고, 비었거나 하나라도 형식이 틀리면 아무것도 넣지 않고 멈춘다.
+      target-story-ids: ${MANYAK_MODERATION_PUBLISH_BACKFILL_TARGET_STORY_IDS:}
+      # 켜면 행을 넣지 않고 판정과 카테고리만 로그와 지표로 남긴다. 운영 첫 반영은 true로 한다.
+      dry-run: ${MANYAK_MODERATION_PUBLISH_BACKFILL_DRY_RUN:false}
   asset:
     # 프로필 프리셋 이미지(static/profile-presets/{명사}.png) 서빙 base URL(스펙 §4-5 B7).
     # profile_image_url = base-url + "/profile-presets/{명사}.png". 후속 S3/CDN 전환은 이 값 치환만으로 된다.

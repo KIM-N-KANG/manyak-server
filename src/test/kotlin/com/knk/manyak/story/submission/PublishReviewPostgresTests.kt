@@ -133,4 +133,17 @@ class PublishReviewPostgresTests {
             assertThat(reads.summary(memberRow)!!.kind).isEqualTo(SubmissionKind.PUBLISH)
         } finally { jdbc.update("DELETE FROM story_submissions WHERE public_id IN (?, ?)", guestRow, memberRow) }
     }
+
+    @Test fun `일괄 검수 대상 조회는 실제 PostgreSQL에서 공개 식별자 목록으로 제한된다`() {
+        val store = PublishBackfillStore(jdbc)
+        val id = stories.getValue("simplePublic")
+        val publicId = jdbc.queryForObject("SELECT public_id FROM stories WHERE id = ?", UUID::class.java, id)!!
+        val absent = UUID.randomUUID()
+        assertThat(store.targets(setOf(publicId, absent), 10)).containsExactly(id)
+        assertThat(store.targets(setOf(absent), 10)).isEmpty()
+        assertThat(store.targets(setOf(publicId), 10, listOf(id))).isEmpty()
+        assertThat(store.isTarget(id, setOf(publicId))).isTrue()
+        assertThat(store.isTarget(id, setOf(absent))).isFalse()
+        assertThatThrownBy { store.targets(emptySet(), 10) }.isInstanceOf(IllegalArgumentException::class.java)
+    }
 }
