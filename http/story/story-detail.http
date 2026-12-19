@@ -74,6 +74,16 @@ Accept: application/json
     client.global.set("storyId", response.body.id);
 %}
 
+### 2-1. 스텁 공개 검수 승인 대기 (응답 핸들러에서 4초)
+# [KNK-2502] 게스트 스토리는 공개 검수 승인 전에는 누구도 읽지 못합니다(공개 상태가 아님).
+#   IntelliJ에서 손으로 누를 때는 몇 초 뒤 3번을 눌러도 됩니다.
+GET {{baseUrl}}/actuator/health
+
+> {%
+    const until = Date.now() + 4000;
+    while (Date.now() < until) { }
+%}
+
 ### 3. 스토리 상세 조회 (핵심 검증)
 GET {{baseUrl}}/api/v1/stories/{{storyId}}
 Accept: application/json

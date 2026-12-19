@@ -1,0 +1,185 @@
+### 공개 아닌 게스트 스토리 읽기 차단 수동 검증 (KNK-2502)
+### IntelliJ HTTP Client / VS Code REST Client 호환.
+### 위에서부터 순서대로 실행합니다. 게스트가 비공개로 완성한 소유자 없는 스토리를 만들고,
+### 익명(같은 기기 포함)과 회원 모두 상세, 일괄 조회, 좋아요, 신고, 수정 폼, 채팅 생성에서 404인지 봅니다.
+###
+### 계약(STORY 결정 32, CHAT 결정 31):
+###   - 읽기 판정은 "공개 상태이거나 요청자가 소유 회원". 소유자 없는 스토리는 공개 상태일 때만 읽힌다.
+###   - 공개 상태가 아닌 소유자 없는 스토리의 수정 폼은 누구에게나 404.
+###   - 공개 범위 변경(PATCH)과 삭제는 그대로 익명 요청에 허용한다(게스트 본인의 공개 전환과 삭제).
+###   - 회원 채팅 생성은 예전 403이 아니라 404다.
+###
+### 사전 준비:
+###   - 서버 실행: ./gradlew bootRun  (기본 포트 8080), Postgres 기동: docker compose up -d
+###   - accessToken: 아무 회원의 access 토큰 (verify-manyak-server의 `token` 명령으로 만들 수 있음)
+
+@baseUrl = http://localhost:8080
+@accessToken = REPLACE_WITH_MEMBER_ACCESS_TOKEN
+
+### 0. 백엔드 상태 확인과 게스트 기기 ID 발급
+GET {{baseUrl}}/actuator/health
+Accept: application/json
+
+> {%
+    client.global.set("deviceId", "manual-verify-" + Date.now());
+%}
+
+### 1. 제공 장르 조회
+GET {{baseUrl}}/api/v1/stories/genres
+
+> {%
+const genres = response.body.genres;
+client.global.set("gateGenreIds", JSON.stringify(["판타지", "미스터리"].map(name => genres.find(g => g.name === name).id)));
+%}
+
+### 2. 게스트 스토리라인 생성 (준비 1/2)
+POST {{baseUrl}}/api/v1/stories/simple/storylines
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "genreTagIds": {{gateGenreIds}},
+  "protagonist": {"customTags": ["신중한"]}
+}
+
+> {%
+    client.test("스토리라인 생성이 성공한다", () => {
+        client.assert(response.status === 201, `201이 아닙니다. actual=${response.status}`);
+    });
+    client.global.set("simpleCreationId", response.body.simpleCreationId);
+    client.global.set("storylineId", response.body.storylines[0].id);
+%}
+
+### 3. 게스트가 비공개로 완성 (준비 2/2)
+POST {{baseUrl}}/api/v1/stories/simple
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{
+  "requestId": "{{$uuid}}",
+  "simpleCreationId": {{simpleCreationId}},
+  "storylineId": {{storylineId}},
+  "visibility": "PRIVATE"
+}
+
+> {%
+    client.test("비공개 게스트 스토리 생성이 성공한다", () => {
+        client.assert(response.status === 201, `201이 아닙니다. actual=${response.status}`);
+        client.assert(Boolean(response.body.id), "id가 없습니다.");
+    });
+    client.global.set("guestPrivateStoryId", response.body.id);
+%}
+
+### 4. 같은 기기의 익명 상세 조회는 404 (게스트 본인도 이관 전에는 못 봄)
+GET {{baseUrl}}/api/v1/stories/{{guestPrivateStoryId}}
+X-Manyak-Device-Id: {{deviceId}}
+Accept: application/json
+
+> {%
+    client.test("같은 기기 익명 상세는 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 5. 회원 상세 조회도 404
+GET {{baseUrl}}/api/v1/stories/{{guestPrivateStoryId}}
+Authorization: Bearer {{accessToken}}
+Accept: application/json
+
+> {%
+    client.test("회원 상세는 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 6. 일괄 조회에서 빠짐
+POST {{baseUrl}}/api/v1/stories/batch
+Content-Type: application/json
+
+{ "storyIds": ["{{guestPrivateStoryId}}"] }
+
+> {%
+    client.test("일괄 조회 결과가 비어 있다", () => {
+        client.assert(response.status === 200, `200이 아닙니다. actual=${response.status}`);
+        client.assert(Array.isArray(response.body) && response.body.length === 0, `빈 배열이 아닙니다. actual=${JSON.stringify(response.body)}`);
+    });
+%}
+
+### 7. 회원 좋아요는 404
+POST {{baseUrl}}/api/v1/stories/{{guestPrivateStoryId}}/like
+Authorization: Bearer {{accessToken}}
+
+> {%
+    client.test("좋아요는 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 8. 회원 신고는 404
+POST {{baseUrl}}/api/v1/stories/{{guestPrivateStoryId}}/reports
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{ "reason": "SPAM" }
+
+> {%
+    client.test("신고는 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 9. 같은 기기의 익명 수정 폼은 404
+GET {{baseUrl}}/api/v1/stories/{{guestPrivateStoryId}}/edit
+X-Manyak-Device-Id: {{deviceId}}
+Accept: application/json
+
+> {%
+    client.test("익명 수정 폼은 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 10. 회원 채팅 생성은 404 (예전 403)
+POST {{baseUrl}}/api/v1/chats
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+Accept: application/json
+
+{ "storyId": "{{guestPrivateStoryId}}" }
+
+> {%
+    client.test("회원 채팅 생성은 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 11. 익명 채팅 생성도 404
+POST {{baseUrl}}/api/v1/chats
+X-Manyak-Device-Id: {{deviceId}}
+Content-Type: application/json
+Accept: application/json
+
+{ "storyId": "{{guestPrivateStoryId}}" }
+
+> {%
+    client.test("익명 채팅 생성은 404다", () => {
+        client.assert(response.status === 404, `404가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 12. 게스트 삭제는 그대로 된다
+DELETE {{baseUrl}}/api/v1/stories/{{guestPrivateStoryId}}
+X-Manyak-Device-Id: {{deviceId}}
+
+> {%
+    client.test("익명 삭제는 204다", () => {
+        client.assert(response.status === 204, `204가 아닙니다. actual=${response.status}`);
+    });
+%}
+
+### 13. (자유 조회) 이미 알고 있는 storyId로 직접 상세 조회
+GET {{baseUrl}}/api/v1/stories/00000000-0000-0000-0000-000000000000
+Accept: application/json

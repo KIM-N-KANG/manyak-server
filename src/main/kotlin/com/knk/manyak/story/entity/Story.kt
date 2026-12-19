@@ -118,14 +118,14 @@ class Story(
     fun isPubliclyListed(): Boolean = isPubliclyVisible() && deletedAt == null
 
     /**
-     * 읽기 허용 여부(KNK-464):
-     * - 공개(PUBLISHED∧PUBLIC) 스토리는 누구나 읽을 수 있다.
-     * - 소유자가 없는(게스트 제작) 스토리는 공개 식별자(UUID)를 아는 요청자면 읽을 수 있다. 서버에 게스트 식별
-     *   수단이 없어 소유권으로 가릴 수 없고, UUID 보유가 사실상 본인 서재·링크 보유를 뜻하기 때문이다(게스트 서재 유지).
-     * - 소유자가 있는 스토리는 비공개(PRIVATE)라도 소유자 본인만 읽을 수 있다.
+     * 읽기 허용 여부(KNK-464, KNK-2502, STORY 5-1-2):
+     * - 공개 상태([isPubliclyVisible]) 스토리는 누구나 읽을 수 있다.
+     * - 그 밖의 스토리는 소유 회원 본인만 읽을 수 있다.
+     * - 소유자가 없는(게스트 제작) 스토리는 공개 상태일 때만 읽힌다. 서버는 게스트 본인을 식별하지 못하므로 검수에서 반려된
+     *   비공개본을 포함해 공개가 아닌 게스트 스토리는 익명 요청도 읽지 못한다. 게스트는 이관으로 소유자가 된 뒤 읽는다.
      */
     fun isReadableBy(userId: Long?): Boolean =
-        isPubliclyVisible() || this.userId == null || (userId != null && userId == this.userId)
+        isPubliclyVisible() || (userId != null && userId == this.userId)
 
     /**
      * 이 스토리를 참조하는 카드·목록이 **현재** 제목·썸네일을 그대로 보여도 되는지(KNK-1059).

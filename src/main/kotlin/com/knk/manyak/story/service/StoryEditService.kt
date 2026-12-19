@@ -71,6 +71,9 @@ class StoryEditService(
     @Transactional(readOnly = true)
     fun getEditForm(storyId: String, userId: Long?): StoryEditFormResponse {
         val story = resolveStory(storyId)
+        // 공개 상태가 아닌 게스트 스토리는 수정 폼으로도 내용을 내주지 않는다(KNK-2502, STORY 4-2-16).
+        // 서버는 게스트 본인을 식별하지 못하므로 누구에게나 없는 것과 같은 404이고, 게스트는 이관 뒤 소유자로 연다.
+        if (story.userId == null && !story.isPubliclyVisible()) throw ResponseStatusException(HttpStatus.NOT_FOUND, "스토리를 찾을 수 없습니다.")
         requireOwnerAccess(story, userId)
         return buildEditForm(story)
     }
