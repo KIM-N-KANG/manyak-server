@@ -1,5 +1,6 @@
 package com.knk.manyak.chat.entity
 
+import com.knk.manyak.chat.client.ChatTurnKind
 import com.knk.manyak.chat.dto.MessageRole
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -56,6 +57,12 @@ class StoryMessage(
     // 활성 AI 응답을 만든 턴의 청구 모델. 재생성 시 교체하며 사용자 입력·기존 행은 NULL로 둔다.
     @Column(name = "model_code", length = 20)
     var modelCode: String? = null,
+
+    // 위기 안내 턴이면 CRISIS_NOTICE, 이야기 턴은 NULL(KNK-2501). 재생성이 턴 종류를 바꾸면 함께 교체한다.
+    // 선택지 생성(§4-3-3)이 이 값을 보고 AI 없이 빈 선택지를 돌려준다.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "turn_kind", length = 20)
+    var turnKind: ChatTurnKind? = null,
 
     @Column(name = "hidden_at")
     var hiddenAt: Instant? = null,

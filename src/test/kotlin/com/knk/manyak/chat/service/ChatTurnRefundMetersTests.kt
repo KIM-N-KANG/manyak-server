@@ -17,7 +17,7 @@ class ChatTurnRefundMetersTests {
 
         ChatTurnRefundMeters().bindTo(registry)
 
-        listOf(ChatService.OUTCOME_SUCCESS, ChatService.OUTCOME_FAILURE).forEach { outcome ->
+        listOf(ChatService.OUTCOME_SUCCESS, ChatService.OUTCOME_FAILURE, ChatService.OUTCOME_CRISIS_NOTICE).forEach { outcome ->
             val counter =
                 registry.find(ChatService.METRIC_CHAT_TURN_REFUND).tag("outcome", outcome).counter()
             assertNotNull(counter, "$outcome 카운터가 등록되지 않았다")

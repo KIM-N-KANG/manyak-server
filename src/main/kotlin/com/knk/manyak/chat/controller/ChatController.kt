@@ -368,13 +368,14 @@ class ChatController(
         summary = "채팅 선택지 생성",
         description = "마지막 턴의 다음 행동 선택지 3개를 생성해 저장합니다(스펙 §4-3-3, 선택지 분리). 이어쓰기와 달리 동기 JSON이며 " +
             "선택지 생성은 무료입니다(크레딧·게스트 채팅 한도 미소모). 프론트엔드는 응답 본문이 아니라 채팅 상세 재조회의 " +
-            "turns[].choices로 렌더하며, turnId가 마지막 턴이 아니면 409, 이미 선택지가 있으면 AI 호출 없이 기존 값을 반환합니다.",
+            "turns[].choices로 렌더하며, turnId가 마지막 턴이 아니면 409, 이미 선택지가 있으면 AI 호출 없이 기존 값을 반환합니다. " +
+            "위기 안내 턴(AI completed.turnKind=CRISIS_NOTICE)은 선택지를 만들지 않으므로 AI 호출 없이 200 빈 목록을 반환합니다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "선택지 생성·저장 성공(멱등 재호출 포함)",
+                description = "선택지 생성·저장 성공(멱등 재호출 포함). 위기 안내 턴은 빈 목록",
                 content = [Content(schema = Schema(implementation = ChatChoicesResponse::class))],
             ),
             ApiResponse(

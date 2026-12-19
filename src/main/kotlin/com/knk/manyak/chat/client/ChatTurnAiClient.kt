@@ -193,7 +193,27 @@ data class ChatTurnAiResult(
     val endingName: String? = null,
     @com.fasterxml.jackson.annotation.JsonSetter(nulls = com.fasterxml.jackson.annotation.Nulls.AS_EMPTY)
     val characterImages: List<ChatCharacterImageEvent> = emptyList(),
+    // 턴 종류(KNK-2501). completed의 turnKind가 최종 판정이며 누락과 모르는 값은 STORY다.
+    // 직접 역직렬화될 때도 누락과 null을 STORY(@JsonEnumDefaultValue)로 채운다.
+    @com.fasterxml.jackson.annotation.JsonSetter(nulls = com.fasterxml.jackson.annotation.Nulls.AS_EMPTY)
+    val turnKind: ChatTurnKind = ChatTurnKind.STORY,
 )
+
+/**
+ * 채팅 턴 종류(KNK-2501, AI 계약 KNK-2496). 위기 안내 턴은 이야기를 진행하지 않는 안전 안내라
+ * 선택지를 만들지 않고 턴 비용을 받지 않는다.
+ */
+enum class ChatTurnKind {
+    @com.fasterxml.jackson.annotation.JsonEnumDefaultValue
+    STORY,
+    CRISIS_NOTICE,
+    ;
+
+    companion object {
+        /** 와이어 값을 읽는다. 누락, null, 모르는 값은 모두 STORY다(AI 선배포와 새 값 추가에 안전). */
+        fun fromWire(value: String?): ChatTurnKind = entries.firstOrNull { it.name == value } ?: STORY
+    }
+}
 
 data class ChatTurnTargetMainEventResult(
     val name: String,
