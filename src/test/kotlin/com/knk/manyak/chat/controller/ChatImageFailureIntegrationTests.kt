@@ -75,6 +75,23 @@ class ChatImageFailureIntegrationTests : ScriptedAiIntegrationTest() {
         assertThat(GatedChatTurnAiClientConfig.lastRequest!!.imageSlots).hasSize(1)
         assertThat(refunds()).isEmpty()
     }
+    @Autowired private lateinit var characters: com.knk.manyak.story.repository.StoryCharacterRepository
+    @Autowired private lateinit var characterImages: com.knk.manyak.story.repository.StoryCharacterImageRepository
+    @Test fun `업로드 이미지뿐인 스토리는 이미지 비용을 차감하지 않고 슬롯도 보내지 않는다`() {
+        val story = stories.findById(chat.storyId).orElseThrow()
+        val character = characters.save(com.knk.manyak.story.entity.StoryCharacter(story = story, name = "강진우"))
+        characterImages.save(com.knk.manyak.story.entity.StoryCharacterImage(
+            character = character, imageName = "강진우_기본", imageUrl = "https://cdn.test/characters/uploaded/s/a.webp"))
+        val user = paidMember()
+        paidStart(user)
+        assertThat(wallet.balanceOf(user)).isEqualTo(80)
+        assertThat(spends().map { it.refType }).containsExactly("CHAT_TURN")
+        queued.get().run()
+        assertThat(GatedChatTurnAiClientConfig.lastRequest!!.imageSlots).isEmpty()
+        assertThat(trials.usage(user, null, Counter.CHAT_IMAGE).used).isEqualTo(trials.usage(user, null, Counter.CHAT_IMAGE).limit)
+        assertThat(refunds()).isEmpty()
+        assertThat(aiLogs.findAll().filter { it.feature.value == "chat_image" }).isEmpty()
+    }
     @Test fun `턴 체험이 남아도 유료 이미지는 독립적으로 차감한다`() {
         val user = paidMember(drainTurn = false)
         paidStart(user)
