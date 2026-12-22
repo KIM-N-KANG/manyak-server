@@ -19,7 +19,11 @@ import com.knk.manyak.story.repository.StoryEndingRepository
 import com.knk.manyak.story.repository.StoryRepository
 import com.knk.manyak.story.repository.StoryStartSettingRepository
 import com.knk.manyak.story.repository.StorySuggestedInputRepository
+import com.knk.manyak.chat.repository.StoryChatShareRepository
+import com.knk.manyak.chat.share.ChatShareReviewStore
+import com.knk.manyak.chat.share.ChatShareReviewer
 import com.knk.manyak.support.DatabaseCleaner
+import com.knk.manyak.support.reviewPendingShares
 import com.knk.manyak.support.IntegrationTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -69,6 +73,16 @@ class ChatShareControllerIntegrationTests : IntegrationTest() {
 
     @Autowired
     private lateinit var databaseCleaner: DatabaseCleaner
+
+    // 열람은 검수를 통과한 공유만 연다(KNK-2500). 발급 헬퍼가 스텁 검수로 승인해 둔다.
+    @Autowired
+    private lateinit var shareReviewer: ChatShareReviewer
+
+    @Autowired
+    private lateinit var shareReviewStore: ChatShareReviewStore
+
+    @Autowired
+    private lateinit var storyChatShareRepository: StoryChatShareRepository
 
     // 이관 클레임(@Modifying)은 트랜잭션 안에서만 실행할 수 있어 테스트에서 직접 경계를 연다.
     @Autowired
@@ -338,16 +352,21 @@ class ChatShareControllerIntegrationTests : IntegrationTest() {
     }
 
     @Test
-    fun `커트라인 이내 턴이 재생성되면 공유 열람에도 활성본이 반영된다`() {
+    fun `커트라인 이내 턴이 재생성되면 다시 검수한 뒤 공유 열람에 활성본이 반영된다`() {
         // 시점 고정은 메시지 복사가 아니라 커트라인이므로, 커트라인 이내 턴의 재생성 결과는 열람에 반영된다(§4-3-11).
         val fixture = seedChat(turnCount = 1)
         val shareId = issueShare(fixture.chat)
 
-        // 재생성(§4-3-9)은 마지막 ASSISTANT 활성본을 제자리 교체한다(턴 수는 그대로).
+        // 재생성(§4-3-9)은 마지막 ASSISTANT 활성본을 제자리 교체한다(턴 수는 그대로). 되돌림 없이 본문만 바꾸면
+        // 검수한 해시와 달라 열람이 닫힌다(KNK-2500 방어선).
         val assistant = storyMessageRepository.findById(fixture.assistantIds.last()).orElseThrow()
         assistant.content = "재생성된 이야기: 기록판의 이름이 붉게 물들었다."
         storyMessageRepository.save(assistant)
+        restTestClient.get().uri("/api/v1/shares/$shareId").exchange().expectStatus().isNotFound
 
+        // 재생성 저장이 하는 되돌림 뒤 다시 승인하면 활성본이 열린다.
+        transactionTemplate.executeWithoutResult { storyChatShareRepository.reopenReviewFrom(fixture.chat.id, 1) }
+        shareReviewer.reviewPendingShares(shareReviewStore)
         restTestClient.get()
             .uri("/api/v1/shares/$shareId")
             .exchange()
@@ -521,8 +540,11 @@ class ChatShareControllerIntegrationTests : IntegrationTest() {
         storyChatRepository.save(persisted)
     }
 
-    /** 공유를 발급하고 shareId를 돌려준다. */
+    /** 공유를 발급하고 검수로 승인한 뒤 shareId를 돌려준다. */
     private fun issueShare(chat: StoryChat): String =
+        issueShareWithoutReview(chat).also { shareReviewer.reviewPendingShares(shareReviewStore) }
+
+    private fun issueShareWithoutReview(chat: StoryChat): String =
         String(
             restTestClient.post()
                 .uri("/api/v1/chats/${chat.publicId}/shares")

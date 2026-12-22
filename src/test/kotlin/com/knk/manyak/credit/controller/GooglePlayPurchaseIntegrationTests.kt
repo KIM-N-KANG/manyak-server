@@ -101,7 +101,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
             .containsExactly("android", OpsSlackCaptureConfig.TEST_COUNTRY, "ko", "1.9.2")
-        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 4,800 이프 +200 이프*\n구매 회원, Android, JP, ko, 1.9.2")
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700*\n상품: 4,800이프 +200보너스\n구매 회원 | Android 1.9.2 | JP | ko")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -306,7 +306,7 @@ class GooglePlayPurchaseIntegrationTests : IntegrationTest() {
         assertThat(lots.findAll().single().remaining).isEqualTo(5000)
         verify(google, times(1)).consume(PACKAGE, "if_5000", "token-license-test")
         assertThat(analytics.ofType("payment_purchase")).isEmpty()
-        assertThat(slack.await("payment").single()).startsWith("*🧪 결제(테스트) ₩6,700 ")
+        assertThat(slack.await("payment").single()).startsWith("*🧪 결제(테스트) ₩6,700*\n상품: ")
     }
 
     @Test fun `허용 목록 밖 회원의 테스트 구매와 허용 회원이 다른 회원 값이나 빈 계정 식별값을 넣은 테스트 구매는 400이다`() {

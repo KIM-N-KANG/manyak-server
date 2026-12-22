@@ -99,7 +99,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
         val order = orders.findAll().single()
         assertThat(listOf(order.requestPlatform, order.requestCountry, order.requestLanguage, order.requestAppVersion))
             .containsExactly("ios", OpsSlackCaptureConfig.TEST_COUNTRY, "ja", "1.2.0")
-        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700 4,800 이프 +200 이프*\n구매 회원, iOS, KR, ja, 1.2.0")
+        assertThat(slack.await("payment").single()).isEqualTo("*💳 결제 ₩6,700*\n상품: 4,800이프 +200보너스\n구매 회원 | iOS 1.2.0 | KR | ja")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 
@@ -120,7 +120,7 @@ class AppStorePaymentIntegrationTests : IntegrationTest() {
 
         val order = orders.findAll().single()
         assertThat(order.requestPlatform).isNull()
-        assertThat(slack.await("payment").single().lines().last()).isEqualTo("구매 회원, iOS")
+        assertThat(slack.await("payment").single().lines().last()).isEqualTo("구매 회원")
         assertThat(slack.quietly("payment")).hasSize(1)
     }
 

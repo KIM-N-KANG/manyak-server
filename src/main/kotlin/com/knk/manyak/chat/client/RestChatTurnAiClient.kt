@@ -99,6 +99,8 @@ class RestChatTurnAiClient(
                                 occurredMainEventName = data.occurredMainEventName,
                                 endingName = data.endingName,
                                 characterImages = data.characterImages.orEmpty().map { ChatCharacterImageEvent(it.name, it.imageUrl) },
+                                // turn_kind 이벤트는 미리 알림일 뿐이라 읽지 않는다. completed 값이 최종이다(KNK-2501).
+                                turnKind = ChatTurnKind.fromWire(data.turnKind),
                             )
                         }
                         "ping" -> Unit // AI 이미지·판정 대기 heartbeat. 본문/저장에는 포함하지 않는다.
@@ -177,6 +179,8 @@ class RestChatTurnAiClient(
         val targetMainEvent: CompletedTargetMainEvent? = null,
         val occurredMainEventName: String? = null,
         val endingName: String? = null,
+        // 턴 종류(STORY 또는 CRISIS_NOTICE). 모르는 값도 받기 위해 문자열로 받는다(KNK-2501).
+        val turnKind: String? = null,
     )
 
     @JsonIgnoreProperties(ignoreUnknown = true)

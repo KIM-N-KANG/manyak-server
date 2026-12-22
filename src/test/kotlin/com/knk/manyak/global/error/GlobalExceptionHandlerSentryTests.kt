@@ -73,6 +73,13 @@ class GlobalExceptionHandlerSentryTests {
     }
 
     @Test
+    fun `공유 열람 경로의 endpoint tag에는 공유 토큰을 남기지 않는다`() {
+        handler.handleException(RuntimeException("boom"), MockHttpServletRequest("GET", "/api/v1/shares/3f2504e0-4f89-41d3-9a0c-0305e82c3301"))
+
+        assertThat(captured.single().getTag("endpoint")).isEqualTo("/api/v1/shares/{shareId}")
+    }
+
+    @Test
     fun `요청 플랫폼과 앱 버전은 500 Sentry 이벤트의 태그로 싣고 판정하지 못하면 싣지 않는다`() {
         // ACCOUNT 5-5 "요청 플랫폼 Sentry 태그". 상관관계 필터가 채운 MDC를 이벤트 프로세서가 태그로 옮긴다.
         Sentry.init { options ->

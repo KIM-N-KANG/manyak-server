@@ -115,6 +115,18 @@ class ChatTurnAiClientSerializationTests {
         assertEquals(listOf("주변을 살핀다.", "앞으로 나선다.", "자리를 벗어난다."), result.choices)
     }
 
+    @Test
+    fun `completed 결과의 turnKind는 누락과 null이면 STORY다`() {
+        // KNK-2501. 직접 역직렬화하는 경로에서도 위기 안내 판정이 없으면 이야기 턴으로 본다.
+        val missing = objectMapper.readValue("""{"aiOutput":"a","choices":[]}""", ChatTurnAiResult::class.java)
+        val explicitNull = objectMapper.readValue("""{"aiOutput":"a","choices":[],"turnKind":null}""", ChatTurnAiResult::class.java)
+        val crisis = objectMapper.readValue("""{"aiOutput":"a","choices":[],"turnKind":"CRISIS_NOTICE"}""", ChatTurnAiResult::class.java)
+
+        assertEquals(ChatTurnKind.STORY, missing.turnKind)
+        assertEquals(ChatTurnKind.STORY, explicitNull.turnKind)
+        assertEquals(ChatTurnKind.CRISIS_NOTICE, crisis.turnKind)
+    }
+
     private fun sampleRequest() =
         ChatTurnAiRequest(
             genre = "판타지",

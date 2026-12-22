@@ -2,6 +2,7 @@ package com.knk.manyak.chat.service
 
 import com.knk.manyak.auth.service.AccountQueryService
 import com.knk.manyak.chat.client.ChatCharacterImage
+import com.knk.manyak.chat.client.ChatImageSlot
 import com.knk.manyak.chat.client.ChatTurnAiRequest
 import com.knk.manyak.chat.client.ChatTurnEnding
 import com.knk.manyak.chat.client.ChatTurnMainEvent
@@ -14,6 +15,8 @@ import com.knk.manyak.chat.entity.StoryMessage
 import com.knk.manyak.chat.repository.StoryChatMainEventRepository
 import com.knk.manyak.chat.repository.StoryChatSummaryRepository
 import com.knk.manyak.global.observability.AiTraceLink
+import com.knk.manyak.image.service.UploadedImageObjectKeys
+import com.knk.manyak.story.service.OfficialStoryAccount
 import com.knk.manyak.story.service.StoryPlayReader
 import com.knk.manyak.story.service.StoryPublicSnapshotService
 import com.knk.manyak.story.service.UsernameTokenRenderer.render
@@ -42,6 +45,8 @@ class ChatTurnAssembler(
     // 채팅 모델과 가격은 요청 조립 시 한 번 읽어 AI 호출과 차감에서 함께 사용한다.
     private val chatModelService: ChatModelService,
     private val accounts: AccountQueryService,
+    // 운영 오리지널(공식 계정 소유 스토리) 판정용(KNK-2498).
+    private val officialStoryAccount: OfficialStoryAccount,
     transactionManager: PlatformTransactionManager,
 ) {
 
@@ -143,6 +148,13 @@ class ChatTurnAssembler(
         // 요청에 싣는 그 목록 그대로를 저장 판정으로 넘긴다(PR #224 Codex P2).
         val endings = eligibleEndings(chat, startSetting, turnNumber)
         val endingNames = ChatJudgmentNameMapping(endings.map { it.name }, chatName)
+        // 인물-이미지 매핑(KNK-943). 이어쓰기·재생성·선택지 생성이 이 조립을 공유하므로 세 경로 모두 같은 매핑을 싣는다.
+        // 스냅샷 대상이 아니다 — story_characters는 전 컬럼이 불변이고 수정 API가 손대지 않아 개작될 수 없다.
+        // 인물 이미지도 나머지 재료와 같은 갈래로 흐른다(PR #273 Codex P1). 라이브 행을 직접 읽으면
+        // 비공개로 되돌린 뒤의 인물 개작이 타인의 진행 중 채팅에 실린다 — 설정·사건·엔딩만 막고
+        // 인물을 놓치는 것이 KNK-1059가 프롤로그만 막았던 실수와 같은 모양이다.
+        val characterImages = material?.characterImages.orEmpty()
+            .map { ChatCharacterImage(name = it.name, imageName = it.imageName, imageUrl = it.imageUrl) }
 
         AiTurnCall(
             billingModel = chatModelService.effective(chat.modelCode),
@@ -170,13 +182,7 @@ class ChatTurnAssembler(
                 history = context.history,
                 userInput = userInput,
                 summary = context.summary,
-                // 인물-이미지 매핑(KNK-943). 이어쓰기·재생성·선택지 생성이 이 조립을 공유하므로 세 경로 모두 같은 매핑을 싣는다.
-                // 스냅샷 대상이 아니다 — story_characters는 전 컬럼이 불변이고 수정 API가 손대지 않아 개작될 수 없다.
-                // 인물 이미지도 나머지 재료와 같은 갈래로 흐른다(PR #273 Codex P1). 라이브 행을 직접 읽으면
-                // 비공개로 되돌린 뒤의 인물 개작이 타인의 진행 중 채팅에 실린다 — 설정·사건·엔딩만 막고
-                // 인물을 놓치는 것이 KNK-1059가 프롤로그만 막았던 실수와 같은 모양이다.
-                characterImages = material?.characterImages.orEmpty()
-                    .map { ChatCharacterImage(name = it.name, imageName = it.imageName, imageUrl = it.imageUrl) },
+                characterImages = characterImages,
                 userSource = userSource,
                 mainEvents = mainEvents.map { ChatTurnMainEvent(eventNames.aiName(it.name), render(it.description, chatName), render(it.keySentence, chatName)) },
                 targetMainEvent = targetMainEvent,
@@ -198,6 +204,14 @@ class ChatTurnAssembler(
             ),
             judgmentSource = TurnJudgmentSource(endings = endings, mainEvents = mainEvents, endingNames = endingNames, eventNames = eventNames),
             protagonistName = chatName,
+            // 사용자가 올린 사진은 실시간 이미지 편집(OpenAI images.edit) 원본으로 쓰지 않는다(KNK-2498).
+            // 운영 오리지널(공식 계정 소유)은 운영자가 올린 이미지라 업로드여도 원본으로 계속 쓴다. 스토리를 못 읽으면
+            // (행 없음) 오리지널로 보지 않는다.
+            realtimeParentImages = if (story?.userId != null && story.userId == officialStoryAccount.officialUserId()) {
+                characterImages
+            } else {
+                characterImages.filterNot { UploadedImageObjectKeys.isUploadedCharacterImage(it.imageUrl) }
+            },
         )
     }
 
@@ -257,4 +271,24 @@ internal data class AiTurnCall(
      */
     val judgmentSource: TurnJudgmentSource,
     val protagonistName: String?,
-)
+    /** [request]의 인물 이미지에서 사용자가 올린 사진을 뺀 실시간 이미지 부모 후보(KNK-2498). */
+    val realtimeParentImages: List<ChatCharacterImage>,
+) {
+    /**
+     * 이번 턴에 실시간 이미지 위치를 발급해도 되는지. 인물 이미지가 있는데 모두 사용자가 올린 사진이면 편집할
+     * 부모가 없으므로 발급하지 않는다(체험과 이프도 쓰지 않는다). 인물 이미지가 아예 없는 스토리는 이전처럼 발급한다.
+     */
+    val allowsRealtimeImage: Boolean
+        get() = request.characterImages.isEmpty() || realtimeParentImages.isNotEmpty()
+
+    /**
+     * AI에 보낼 최종 요청. 위치를 발급한 턴은 AI가 같은 목록에서 부모를 고르므로 사용자가 올린 사진을 뺀 목록을 싣고,
+     * 위치가 없는 턴은 저장 이미지 선택만 하므로 인물 이미지 전체를 그대로 싣는다.
+     */
+    fun requestWith(slot: ChatImageSlot?, modelTier: String): ChatTurnAiRequest =
+        request.copy(
+            imageSlots = listOfNotNull(slot),
+            characterImages = if (slot != null) realtimeParentImages else request.characterImages,
+            modelTier = modelTier,
+        )
+}

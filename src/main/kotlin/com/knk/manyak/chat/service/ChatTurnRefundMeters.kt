@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component
  * 평가 타이밍에 기대게 되거나 리셋 처리를 잃기 때문이다.
  *
  * `success`도 함께 등록한다. 실패율의 분모이자 대시보드 계열이라 없으면 같은 이유로 초반 해석이 흔들린다.
+ * 위기 안내 턴의 정상 환불(`crisis_notice`, KNK-2501)도 같은 이유로 0에서 시작한다.
  *
  * Spring Boot가 [MeterBinder] 빈을 모든 레지스트리에 자동 적용한다.
  */
@@ -29,7 +30,7 @@ import org.springframework.stereotype.Component
 class ChatTurnRefundMeters : MeterBinder {
 
     override fun bindTo(registry: MeterRegistry) {
-        listOf(ChatService.OUTCOME_SUCCESS, ChatService.OUTCOME_FAILURE).forEach { outcome ->
+        listOf(ChatService.OUTCOME_SUCCESS, ChatService.OUTCOME_FAILURE, ChatService.OUTCOME_CRISIS_NOTICE).forEach { outcome ->
             Counter.builder(ChatService.METRIC_CHAT_TURN_REFUND)
                 .description("채팅 턴 선차감 환불 결과")
                 .tag("outcome", outcome)

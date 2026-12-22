@@ -1,6 +1,7 @@
 package com.knk.manyak.global.observability.sentry
 
 import com.knk.manyak.global.observability.MdcKeys
+import com.knk.manyak.global.observability.SensitivePaths
 import io.sentry.EventProcessor
 import io.sentry.Hint
 import io.sentry.SentryEvent
@@ -52,9 +53,10 @@ class SentryMdcEventProcessor : EventProcessor {
                 !it.equals("X-Manyak-Device-Id", ignoreCase = true)
         }
         val url = request.url ?: return
+        request.url = SensitivePaths.mask(url)
         val path = try { URI(url).path } catch (_: URISyntaxException) { return } ?: return
         if (path == "/api/v1/admin/notices" || path.startsWith("/api/v1/admin/notices/") ||
-            Regex("/api/v1/admin/moderation/stories/[^/]+/takedown").matches(path)) {
+            Regex("/api/v1/admin/moderation/stories/[^/]+/(takedown|reports/resolve)").matches(path)) {
             request.data = null
             request.queryString = null
             return

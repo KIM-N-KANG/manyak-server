@@ -50,6 +50,9 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
     @Autowired lateinit var jdbc: JdbcTemplate
     @Autowired lateinit var events: ApplicationEvents
     @Autowired lateinit var images: SubmissionImages
+    @Autowired lateinit var dryRunInputs: PublishBackfillDryRunInputs
+    @Autowired lateinit var forms: SubmissionFormAssembler
+    @Autowired lateinit var mapper: tools.jackson.databind.ObjectMapper
 
     private val now = Instant.parse("2026-12-16T01:00:00Z")
     private val deadline = now.plus(Duration.ofHours(12))
@@ -57,23 +60,34 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
     private val slackPosts = mutableListOf<String>()
     private val logs = ListAppender<ILoggingEvent>()
     private val logger = LoggerFactory.getLogger(PublishBackfillJob::class.java) as Logger
+    private val dryRunLogger = LoggerFactory.getLogger(PublishBackfillDryRunner::class.java) as Logger
 
     @BeforeEach fun setUp() {
         cleaner.cleanAll()
         PublishReviewGate.enforced = true
         logs.start()
         logger.addAppender(logs)
+        dryRunLogger.addAppender(logs)
     }
     @AfterEach fun tearDown() {
         PublishReviewGate.enforced = true
         logger.detachAppender(logs)
+        dryRunLogger.detachAppender(logs)
     }
 
-    private fun settings(enabled: Boolean = true, maxPending: Int = 2, failureStreak: Int = 5, enqueueFailureLimit: Int = 20) =
-        PublishBackfillSettings(enabled, maxPending, deadline.toString(), failureStreak, 4, Clock.fixed(now, ZoneOffset.UTC), enqueueFailureLimit)
+    /** [targetIds] 기본값은 호출 시점의 모든 스토리 공개 식별자다. 목록 제한이 없던 기존 시나리오를 그대로 둔다. */
+    private fun settings(enabled: Boolean = true, maxPending: Int = 2, failureStreak: Int = 5, enqueueFailureLimit: Int = 20,
+                         targetIds: String = stories.findAll().joinToString(",") { it.publicId.toString() }, dryRun: Boolean = false) =
+        PublishBackfillSettings(enabled, maxPending, deadline.toString(), failureStreak, 4, Clock.fixed(now, ZoneOffset.UTC), enqueueFailureLimit,
+            targetIds, dryRun)
     private val meters = io.micrometer.core.instrument.simple.SimpleMeterRegistry()
-    private fun job(settings: PublishBackfillSettings = settings(), writer: PublishBackfillWriter = this.writer) = PublishBackfillJob(settings, store, writer,
-        PublishBackfillPauseNotifier(OpsSlack({ _, text -> slackPosts.add(text) }, "https://admin.test"), "https://hooks.test/moderation"), meters)
+    /** dry run이 부르는 AI. 기본은 호출을 남기고 승인한다. */
+    private val dryRunCalls = mutableListOf<tools.jackson.databind.JsonNode>()
+    private var dryRunClient = StoryModerationClient { input -> dryRunCalls.add(input); ModerationResult("APPROVED", emptyList(), null) }
+    private fun job(settings: PublishBackfillSettings = settings(), writer: PublishBackfillWriter = this.writer,
+                    executor: java.util.concurrent.Executor = java.util.concurrent.Executor { it.run() }) = PublishBackfillJob(settings, store, writer,
+        PublishBackfillPauseNotifier(OpsSlack({ _, text -> slackPosts.add(text) }, "https://admin.test"), "https://hooks.test/moderation"), meters,
+        PublishBackfillDryRunner(dryRunInputs, { input -> dryRunClient.moderate(input) }, store, meters), executor)
 
     private fun member() = users.save(User(nickname = "작가", status = UserStatus.ACTIVE))
 
@@ -156,7 +170,7 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
 
     @Test
     fun `대상이 없으면 소진 로그를 한 번 남기고 넣지 않는다`() {
-        val job = job()
+        val job = job(settings(targetIds = validButAbsent))
         assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
         assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
         assertThat(backfillRows()).isEmpty()
@@ -333,7 +347,7 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         val target = simplePublic(null)
         rows.save(StorySubmission(userId = null, storyId = target.id, kind = SubmissionKind.PUBLISH, payload = "{}", backfill = true,
             status = SubmissionStatus.APPROVED))
-        assertThat(writer.enqueue(target.id)).isFalse()
+        assertThat(writer.enqueue(target.id, setOf(target.publicId))).isFalse()
         assertThat(rows.findAll().filter { it.storyId == target.id }).hasSize(1)
     }
 
@@ -385,8 +399,8 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         org.mockito.Mockito.doAnswer { call ->
             val id = call.getArgument<Long>(0)
             calls += id
-            if (id in broken) throw error() else writer.enqueue(id)
-        }.`when`(failing).enqueue(org.mockito.ArgumentMatchers.anyLong())
+            if (id in broken) throw error() else writer.enqueue(id, call.getArgument(1))
+        }.`when`(failing).enqueue(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anySet())
         return failing
     }
 
@@ -488,5 +502,157 @@ class PublishBackfillIntegrationTests : MockedBoundaryIntegrationTest() {
         assertThat(messages("story_publish_backfill_paused")).hasSize(1)
         assertThat(meters.counter(PublishBackfillJob.ENQUEUE_FAILURE_LIMIT_REACHED).count()).isEqualTo(1.0)
         assertThat(backfillRows()).isEmpty()
+    }
+
+    // ---- 대상 목록 제한과 dry run(KNK-2507) ----
+
+    private val validButAbsent = "00000000-0000-4000-8000-000000000001"
+
+    @Test
+    fun `켜졌는데 대상 목록이 비었거나 형식이 틀리면 대상이 있어도 아무것도 넣지 않고 멈춘다`() {
+        val target = simplePublic(null)
+        val valid = target.publicId.toString()
+        listOf("", "   ", "not-a-uuid", "$valid,not-a-uuid", "$valid,,$validButAbsent", "$valid,", "1-1-1-1-1").forEach { raw ->
+            logs.list.clear()
+            val job = job(settings(maxPending = 3, targetIds = raw))
+            assertThat(job.run(now).state).describedAs(raw).isEqualTo(PublishBackfillState.PAUSED)
+            assertThat(job.run(now).state).describedAs(raw).isEqualTo(PublishBackfillState.PAUSED)
+            assertThat(backfillRows()).describedAs(raw).isEmpty()
+            assertThat(messages("story_publish_backfill_paused")).describedAs(raw).containsExactly(
+                "story_publish_backfill_paused reason=INVALID_TARGET_IDS")
+            assertThat(logs.list.single { it.formattedMessage.startsWith("story_publish_backfill_paused") }.level)
+                .isEqualTo(ch.qos.logback.classic.Level.ERROR)
+            // dry run이어도 AI를 부르지 않는다.
+            assertThat(job(settings(targetIds = raw, dryRun = true)).run(now).state).isEqualTo(PublishBackfillState.PAUSED)
+        }
+        assertThat(dryRunCalls).isEmpty()
+        assertThat(reload(target).isPubliclyListed()).isTrue()
+    }
+
+    @Test
+    fun `대상 목록 밖의 스토리는 대상 조건을 만족해도 넣지 않는다`() {
+        val first = simplePublic(null, "목록 밖 1")
+        val listed = simplePublic(null, "목록 안")
+        val third = simplePublic(null, "목록 밖 2")
+        val job = job(settings(maxPending = 3, targetIds = " ${listed.publicId} , $validButAbsent "))
+
+        val result = job.run(now)
+
+        assertThat(result.inserted).isEqualTo(1)
+        assertThat(backfillRows().map { it.storyId }).containsExactly(listed.id)
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(publishRowOf(first)).isNull()
+        assertThat(publishRowOf(third)).isNull()
+        // 행 잠금 뒤 재확인도 목록을 본다.
+        assertThat(writer.enqueue(first.id, setOf(listed.publicId))).isFalse()
+        assertThat(backfillRows()).hasSize(1)
+    }
+
+    @Test
+    fun `dry run은 판정과 카테고리만 로그와 지표로 남기고 스토리, 제출본, 스냅샷, 알림을 바꾸지 않는다`() {
+        val owner = member()
+        val rejected = simplePublic(owner, "반려될 회원 스토리")
+        val approved = simplePublic(null, "승인될 게스트 스토리")
+        dryRunClient = StoryModerationClient { input ->
+            dryRunCalls.add(input)
+            if (input.path("storyId").asText() == rejected.publicId.toString()) ModerationResult("REJECTED", listOf(
+                ModerationIssue("title", "TEXT", "DRUGS", "사유 문장 원문"),
+                ModerationIssue("title", "TEXT", "DRUGS", "사유 문장 원문"),
+                ModerationIssue("title", "TEXT", "EXTREME_GORE", "사유 문장 원문")), null)
+            else ModerationResult("APPROVED", emptyList(), null)
+        }
+        val snapshotsBefore = jdbc.queryForObject("SELECT count(*) FROM story_public_snapshots", Int::class.java)
+        val job = job(settings(maxPending = 3, dryRun = true))
+
+        val result = job.run(now)
+
+        assertThat(result.state).isEqualTo(PublishBackfillState.DRY_RUN)
+        assertThat(result.dryRunStarted).isEqualTo(2)
+        assertThat(result.inserted).isZero()
+        assertThat(rows.findAll()).isEmpty()
+        listOf(rejected, approved).forEach {
+            assertThat(reload(it).visibility).isEqualTo(StoryVisibility.PUBLIC)
+            assertThat(reload(it).publishReviewStatus).isNull()
+            assertThat(reload(it).isPubliclyListed()).isTrue()
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_public_snapshots", Int::class.java)).isEqualTo(snapshotsBefore)
+        assertThat(events.stream(StoryModerationCompleted::class.java).count()).isZero()
+        assertThat(events.stream(PublishReviewCompleted::class.java).count()).isZero()
+        assertThat(events.stream(PublishReviewRequested::class.java).count()).isZero()
+        assertThat(events.stream(com.knk.manyak.story.event.StoryIndexRequestedEvent::class.java).count()).isZero()
+
+        assertThat(messages("story_publish_backfill_dry_run ")).containsExactlyInAnyOrder(
+            "story_publish_backfill_dry_run story_public_id=${rejected.publicId} decision=REJECTED rules=DRUGS,EXTREME_GORE error_code=- image_error_codes=-",
+            "story_publish_backfill_dry_run story_public_id=${approved.publicId} decision=APPROVED rules=- error_code=- image_error_codes=-")
+        assertThat(logs.list.map { it.formattedMessage }).noneMatch { it.contains("사유 문장") || it.contains("반려될 회원 스토리") }
+        assertThat(meters.counter(PublishBackfillDryRunner.DRY_RUN, "decision", "REJECTED").count()).isEqualTo(1.0)
+        assertThat(meters.counter(PublishBackfillDryRunner.DRY_RUN, "decision", "APPROVED").count()).isEqualTo(1.0)
+        assertThat(meters.counter(PublishBackfillDryRunner.DRY_RUN_RULES, "rule", "DRUGS").count()).isEqualTo(1.0)
+        assertThat(meters.counter(PublishBackfillDryRunner.DRY_RUN_RULES, "rule", "EXTREME_GORE").count()).isEqualTo(1.0)
+
+        // 본 스토리는 다시 부르지 않고 소진을 한 번 남긴다.
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(dryRunCalls).hasSize(2)
+        assertThat(messages("story_publish_backfill_exhausted")).hasSize(1)
+    }
+
+    @Test
+    fun `dry run의 AI 입력은 같은 스토리의 일괄 검수 행이 실행기에서 보내는 입력과 같다`() {
+        val target = simplePublic(member(), "같은 입력")
+        job(settings(dryRun = true)).run(now)
+        val dry = dryRunCalls.single() as tools.jackson.databind.node.ObjectNode
+        assertThat(dry.path("storyId").asText()).isEqualTo(target.publicId.toString())
+        assertThat(dry.path("submissionId").asText()).hasSize(36)
+
+        job(settings()).run(now)
+        val row = rowOf(target)
+        val sent = images.prepare(SubmissionWork(mapper.readTree(row.inputForm), emptyMap(), row.publicId, target.publicId)) { _, _ -> null }!!
+            as tools.jackson.databind.node.ObjectNode
+        assertThat(dry.deepCopy().apply { remove("submissionId") }).isEqualTo(sent.deepCopy().apply { remove("submissionId") })
+    }
+
+    @Test
+    fun `dry run 실패는 타입만 경고로 남기고 상태를 바꾸지 않으며 다시 부르지 않는다`() {
+        val target = simplePublic(null)
+        dryRunClient = StoryModerationClient { dryRunCalls.add(it); throw IllegalStateException("응답 본문 원문") }
+        val job = job(settings(dryRun = true))
+
+        job.run(now)
+
+        assertThat(messages("story_publish_backfill_dry_run_failed")).containsExactly(
+            "story_publish_backfill_dry_run_failed story_public_id=${target.publicId} error=IllegalStateException status=null")
+        assertThat(logs.list.map { it.formattedMessage }).noneMatch { it.contains("응답 본문 원문") }
+        assertThat(meters.counter(PublishBackfillDryRunner.DRY_RUN, "decision", "FAILED").count()).isEqualTo(1.0)
+        assertThat(rows.findAll()).isEmpty()
+        assertThat(reload(target).isPubliclyListed()).isTrue()
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(dryRunCalls).hasSize(1)
+    }
+
+    @Test
+    fun `dry run은 동시에 도는 호출을 상한 안으로 두고 슬롯이 없으면 다음 주기에 다시 고른다`() {
+        (1..3).map { simplePublic(null, "대상 $it") }
+        val queued = mutableListOf<Runnable>()
+        val job = job(settings(maxPending = 2, dryRun = true), executor = java.util.concurrent.Executor { queued += it })
+
+        assertThat(job.run(now).dryRunStarted).isEqualTo(2)
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.FULL)
+        queued.removeAt(0).run()
+        assertThat(job.run(now).dryRunStarted).isEqualTo(1)
+        queued.toList().forEach { it.run() }
+        queued.clear()
+        assertThat(job.run(now).state).isEqualTo(PublishBackfillState.EXHAUSTED)
+        assertThat(dryRunCalls).hasSize(3)
+
+        val rejecting = job(settings(dryRun = true), executor = java.util.concurrent.Executor {
+            throw org.springframework.core.task.TaskRejectedException("full") })
+        assertThat(rejecting.run(now).dryRunStarted).isZero()
+        assertThat(rows.findAll()).isEmpty()
+    }
+
+    @Test
+    fun `dry run은 기본 꺼짐이다`() {
+        assertThat(settings().dryRun).isFalse()
     }
 }

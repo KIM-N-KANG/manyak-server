@@ -9,11 +9,22 @@
 | chat_id | bigint |  | false |  | [public.story_chats](public.story_chats.md) |  |
 | turn_cutoff | integer |  | false |  |  |  |
 | created_at | timestamp with time zone | now() | false |  |  |  |
+| review_status | varchar(16) | 'PENDING'::character varying | false |  |  | 공유 검수 상태(PENDING, APPROVED, REJECTED, FAILED). APPROVED이고 해시가 같을 때만 열람 가능 |
+| reviewed_hash | character(64) |  | true |  |  | 승인 때 검수한 공유 턴 내용의 SHA-256 |
+| review_attempt | integer | 0 | false |  |  | 검수 선점 회차. 결과 반영 때 일치해야 함 |
+| review_retry_count | integer | 0 | false |  |  | 일시 실패 재시도 횟수 |
+| review_next_attempt_at | timestamp with time zone |  | true |  |  | 다음 재시도 시각 |
+| review_dispatched_at | timestamp with time zone |  | true |  |  | 검수 선점 시각(임대) |
+| review_held_at | timestamp with time zone |  | true |  |  | 재시도를 다 쓰고 보류한 시각 |
+| review_error_code | varchar(40) |  | true |  |  | 검수 실패와 보류 원인 코드 |
+| review_rules | jsonb | '[]'::jsonb | false |  |  | 반려 규칙 코드와 경로. AI 사유 문장은 저장하지 않음 |
+| reviewed_at | timestamp with time zone |  | true |  |  | 검수 판정 시각 |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
+| ck_story_chat_shares_review_status | CHECK | CHECK (((review_status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'FAILED'::character varying])::text[]))) |
 | fk_story_chat_shares_chat | FOREIGN KEY | FOREIGN KEY (chat_id) REFERENCES story_chats(id) ON DELETE CASCADE |
 | story_chat_shares_pkey | PRIMARY KEY | PRIMARY KEY (id) |
 | uq_story_chat_shares_public_id | UNIQUE | UNIQUE (public_id) |
@@ -26,6 +37,7 @@
 | story_chat_shares_pkey | CREATE UNIQUE INDEX story_chat_shares_pkey ON public.story_chat_shares USING btree (id) |
 | uq_story_chat_shares_public_id | CREATE UNIQUE INDEX uq_story_chat_shares_public_id ON public.story_chat_shares USING btree (public_id) |
 | uq_story_chat_shares_chat_cutoff | CREATE UNIQUE INDEX uq_story_chat_shares_chat_cutoff ON public.story_chat_shares USING btree (chat_id, turn_cutoff) |
+| idx_story_chat_shares_review_pending | CREATE INDEX idx_story_chat_shares_review_pending ON public.story_chat_shares USING btree (id) WHERE (((review_status)::text = 'PENDING'::text) AND (review_held_at IS NULL)) |
 
 ## Relations
 
@@ -40,6 +52,16 @@ erDiagram
   bigint chat_id FK
   integer turn_cutoff
   timestamp_with_time_zone created_at
+  varchar_16_ review_status
+  character_64_ reviewed_hash
+  integer review_attempt
+  integer review_retry_count
+  timestamp_with_time_zone review_next_attempt_at
+  timestamp_with_time_zone review_dispatched_at
+  timestamp_with_time_zone review_held_at
+  varchar_40_ review_error_code
+  jsonb review_rules
+  timestamp_with_time_zone reviewed_at
 }
 "public.story_chats" {
   bigint id

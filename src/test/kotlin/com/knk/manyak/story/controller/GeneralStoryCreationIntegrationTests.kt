@@ -138,12 +138,16 @@ class GeneralStoryCreationIntegrationTests : MockedBoundaryIntegrationTest() {
     }
 
     @Test
-    fun `소유자 없는 스토리는 UUID로 상세 조회되고 엔딩이 이름기반 2파라미터로 왕복된다`() {
+    fun `소유자 없는 비공개 스토리는 UUID로도 404이고 공개면 엔딩이 이름기반 2파라미터로 왕복된다`() {
         legacyCreation.createGeneralStory(mapper.readValue(body(), com.knk.manyak.story.dto.CreateGeneralStoryRequest::class.java), null)
 
         val story = storyRepository.findAll().single()
 
-        // 게스트(익명) 요청도 소유자 없는 스토리는 UUID로 읽는다(§4-3-1, isReadableBy).
+        // 공개가 아닌 소유자 없는 스토리는 UUID를 알아도 읽지 못한다(KNK-2502, STORY 5-1-2).
+        restTestClient.get().uri("/api/v1/stories/${story.publicId}").exchange().expectStatus().isNotFound
+        story.visibility = com.knk.manyak.story.dto.StoryVisibility.PUBLIC
+        storyRepository.save(story)
+
         restTestClient.get()
             .uri("/api/v1/stories/${story.publicId}")
             .exchange()

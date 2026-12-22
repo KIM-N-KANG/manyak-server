@@ -1,6 +1,7 @@
 package com.knk.manyak.global.error
 
 import com.knk.manyak.global.observability.MdcKeys
+import com.knk.manyak.global.observability.SensitivePaths
 import com.knk.manyak.global.observability.ApiRequestLoggingFilter
 import io.sentry.Sentry
 import io.sentry.protocol.SentryId
@@ -67,25 +68,25 @@ class GlobalExceptionHandler {
             !reportable ->
                 log.debug(
                     "ResponseStatusException occurred: status={}, path={}, reason={}",
-                    status.value(), request.requestURI, reason,
+                    status.value(), SensitivePaths.mask(request.requestURI), reason,
                 )
             // 예상하지 못한 5xx만 스택트레이스까지 남긴다(Sentry 캡처도 5xx 전용).
             status.is5xxServerError ->
                 log.error(
                     "ResponseStatusException occurred: status={}, path={}, reason={}",
-                    status.value(), request.requestURI, reason, exception,
+                    status.value(), SensitivePaths.mask(request.requestURI), reason, exception,
                 )
             // 예상 가능한 4xx(인증 실패·형식 오류 등)는 cause가 있어도 스택트레이스를 남기지 않는다.
             // 잘못된/만료 토큰마다 전체 스택이 WARN으로 찍혀 로그가 폭주하던 문제(KNK-289). cause는 한 줄 요약만 남긴다.
             cause != null ->
                 log.warn(
                     "ResponseStatusException occurred: status={}, path={}, reason={}, cause={}",
-                    status.value(), request.requestURI, reason, causeSummary(cause),
+                    status.value(), SensitivePaths.mask(request.requestURI), reason, causeSummary(cause),
                 )
             else ->
                 log.debug(
                     "ResponseStatusException occurred: status={}, path={}, reason={}",
-                    status.value(), request.requestURI, reason,
+                    status.value(), SensitivePaths.mask(request.requestURI), reason,
                 )
         }
     }
@@ -137,7 +138,7 @@ class GlobalExceptionHandler {
         exception: MethodArgumentTypeMismatchException,
         request: HttpServletRequest,
     ): ResponseEntity<ApiErrorResponse> {
-        log.debug("Parameter type mismatch: path={}, name={}, value={}", request.requestURI, exception.name, exception.value)
+        log.debug("Parameter type mismatch: path={}, name={}, value={}", SensitivePaths.mask(request.requestURI), exception.name, exception.value)
         return badRequest(
             request = request,
             details = listOf(ApiErrorDetail(field = exception.name, message = "값의 형식이 올바르지 않습니다.")),
@@ -149,7 +150,7 @@ class GlobalExceptionHandler {
         exception: MissingRequestHeaderException,
         request: HttpServletRequest,
     ): ResponseEntity<ApiErrorResponse> {
-        log.debug("Missing request header: path={}, name={}", request.requestURI, exception.headerName)
+        log.debug("Missing request header: path={}, name={}", SensitivePaths.mask(request.requestURI), exception.headerName)
         return badRequest(request = request, details = emptyList())
     }
 
@@ -159,7 +160,7 @@ class GlobalExceptionHandler {
         request: HttpServletRequest,
     ): ResponseEntity<ApiErrorResponse> {
         if (request.servletPath.startsWith("/api/v1/auth/") || request.servletPath == "/api/v1/admin/auth/login/google" ||
-            Regex("/api/v1/admin/moderation/stories/[^/]+/takedown").matches(request.servletPath) ||
+            Regex("/api/v1/admin/moderation/stories/[^/]+/(takedown|reports/resolve)").matches(request.servletPath) ||
             // 회원 탈퇴 본문에는 Apple 인가 코드가 실린다(ACCOUNT 5-3 로그 표).
             (request.servletPath == "/api/v1/users/me" && request.method.equals("DELETE", ignoreCase = true))) {
             // DTO 파싱은 서비스의 보호 구간보다 먼저 실행된다. 파서 메시지에는 토큰·사유·메모·인가 코드 원문이 포함될 수 있다.
@@ -168,7 +169,7 @@ class GlobalExceptionHandler {
                 request.servletPath, exception.javaClass.simpleName, MDC.get(MdcKeys.REQUEST_ID),
             )
         } else {
-            log.debug("Malformed request body: path={}, message={}", request.requestURI, exception.message)
+            log.debug("Malformed request body: path={}, message={}", SensitivePaths.mask(request.requestURI), exception.message)
         }
         return badRequest(request = request, details = emptyList())
     }
@@ -194,7 +195,7 @@ class GlobalExceptionHandler {
         request: HttpServletRequest,
     ): ResponseEntity<ApiErrorResponse> {
         // SSE(text/event-stream) 엔드포인트에 Accept: application/json 같은 요청이 오면 발생. 클라이언트 잘못(4xx)이다.
-        log.debug("Not acceptable representation: path={}, supported={}", request.requestURI, exception.supportedMediaTypes)
+        log.debug("Not acceptable representation: path={}, supported={}", SensitivePaths.mask(request.requestURI), exception.supportedMediaTypes)
         return errorResponse(HttpStatus.NOT_ACCEPTABLE, request, "요청한 응답 형식(Accept)을 제공할 수 없습니다.")
     }
 
@@ -203,7 +204,7 @@ class GlobalExceptionHandler {
         exception: HttpMediaTypeNotSupportedException,
         request: HttpServletRequest,
     ): ResponseEntity<ApiErrorResponse> {
-        log.debug("Unsupported media type: path={}, contentType={}", request.requestURI, exception.contentType)
+        log.debug("Unsupported media type: path={}, contentType={}", SensitivePaths.mask(request.requestURI), exception.contentType)
         return errorResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, request, "지원하지 않는 Content-Type입니다.")
     }
 
@@ -212,7 +213,7 @@ class GlobalExceptionHandler {
         exception: HttpRequestMethodNotSupportedException,
         request: HttpServletRequest,
     ): ResponseEntity<ApiErrorResponse> {
-        log.debug("Method not supported: path={}, method={}", request.requestURI, exception.method)
+        log.debug("Method not supported: path={}, method={}", SensitivePaths.mask(request.requestURI), exception.method)
         // 405는 표준상 Allow 헤더로 허용 메서드를 알려야 한다(클라이언트가 유효 메서드를 발견할 수 있도록).
         val builder = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
         exception.supportedHttpMethods?.let { methods -> builder.allow(*methods.toTypedArray()) }
@@ -235,7 +236,7 @@ class GlobalExceptionHandler {
         // SecurityConfig permitAll이라 보안은 통과하지만 정적 리소스도 없어 발생한다. catch-all(Exception)으로
         // 떨어지면 500 + Sentry가 되어 스캐너의 /swagger-ui 폴링마다 5xx 노이즈가 쌓이므로, 표준대로 404로
         // 응답하고 Sentry로는 보내지 않는다(예상 가능한 4xx). (KNK-349)
-        log.debug("No resource found: path={}", request.requestURI)
+        log.debug("No resource found: path={}", SensitivePaths.mask(request.requestURI))
         return errorResponse(HttpStatus.NOT_FOUND, request, "요청한 리소스를 찾을 수 없습니다.")
     }
 
@@ -270,7 +271,7 @@ class GlobalExceptionHandler {
     ): SentryId {
         var sentryId = SentryId.EMPTY_ID
         Sentry.withScope { scope ->
-            scope.setTag("endpoint", request.requestURI)
+            scope.setTag("endpoint", SensitivePaths.mask(request.requestURI))
             scope.setTag("http_method", request.method)
             scope.setTag("status_code", status.value().toString())
             errorCode?.let { scope.setTag("error_code", it) }

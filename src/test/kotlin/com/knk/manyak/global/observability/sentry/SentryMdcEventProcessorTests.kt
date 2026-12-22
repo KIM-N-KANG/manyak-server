@@ -19,6 +19,20 @@ class SentryMdcEventProcessorTests {
     }
 
     @Test
+    fun `공유 열람 event와 transaction의 URL에는 공유 토큰을 남기지 않는다`() {
+        val shareUuid = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+        val event = SentryEvent().apply { request = io.sentry.protocol.Request().apply { url = "https://api.example.com/api/v1/shares/$shareUuid" } }
+        processor.process(event, Hint())
+        assertEquals("https://api.example.com/api/v1/shares/{shareId}", event.request!!.url)
+
+        val transaction = io.sentry.protocol.SentryTransaction(
+            "test", 1.0, 2.0, emptyList(), emptyMap(), io.sentry.protocol.TransactionInfo("url"),
+        ).apply { request = io.sentry.protocol.Request().apply { url = "/api/v1/shares/$shareUuid" } }
+        processor.process(transaction, Hint())
+        assertEquals("/api/v1/shares/{shareId}", transaction.request!!.url)
+    }
+
+    @Test
     fun `소셜 인증 Sentry 요청에는 동의 코드와 ID 토큰 본문을 싣지 않는다`() {
         val request = io.sentry.protocol.Request().apply {
             url = "https://api.example.com/api/v1/auth/social/complete"

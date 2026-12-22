@@ -169,7 +169,8 @@ class ChatController(
         description = "발급 시점까지의 채팅을 읽기 전용으로 여는 공유 링크를 발급합니다(스펙 §4-3-11). 요청 본문은 없습니다. " +
             "접근 규칙은 채팅 상세 조회와 동일하며(소유 채팅은 소유자만, 소유자 없는 게스트 채팅은 게스트만), " +
             "같은 커트라인으로 다시 호출하면 새로 만들지 않고 기존 공유를 그대로 반환합니다(멱등). " +
-            "턴이 진행된 뒤 발급하면 새 커트라인의 공유가 새로 생기며, 기존 공유도 계속 유효합니다.",
+            "턴이 진행된 뒤 발급하면 새 커트라인의 공유가 새로 생기며, 기존 공유도 계속 유효합니다. " +
+            "발급된 공유는 AI 검수를 통과한 뒤에 열리며, 그 전까지 열람은 404입니다(KNK-2500). 응답 모양은 같습니다.",
     )
     @ApiResponses(
         value = [
@@ -205,7 +206,8 @@ class ChatController(
             "보유가 접근 수단입니다. 발급 시점 커트라인 이하의 턴만 반환하므로 이후 원본이 진행돼도 내용은 변하지 않으며, " +
             "커트라인 이내 턴이 재생성되면 활성본이 반영됩니다. 스토리 제목은 열람자가 그 스토리를 읽을 수 있을 때만 " +
             "조회 시점의 값이고, 비공개로 전환됐거나 삭제됐으면 채팅 시작 시점의 스냅샷입니다(KNK-1059). 프롤로그도 같은 규칙입니다. " +
-            "열람에 불필요한 choices·suggestedInputs와 원본 chatId는 싣지 않습니다.",
+            "열람에 불필요한 choices·suggestedInputs와 원본 chatId는 싣지 않습니다. " +
+            "AI 검수를 통과한 공유만 열리고, aiOutput에서 실시간 이미지 마커는 빼고 인물 이미지 마커는 둡니다(KNK-2500).",
     )
     @ApiResponses(
         value = [
@@ -216,7 +218,7 @@ class ChatController(
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "공유를 찾을 수 없음(형식 오류·부재·원본 채팅 삭제를 동일 처리)",
+                description = "공유를 찾을 수 없음(형식 오류, 부재, 원본 채팅 삭제, 검수 전이거나 반려, 검수 뒤 내용 변경을 동일 처리)",
                 content = [Content(schema = Schema(implementation = ApiErrorResponse::class))],
             ),
         ],
@@ -368,13 +370,14 @@ class ChatController(
         summary = "채팅 선택지 생성",
         description = "마지막 턴의 다음 행동 선택지 3개를 생성해 저장합니다(스펙 §4-3-3, 선택지 분리). 이어쓰기와 달리 동기 JSON이며 " +
             "선택지 생성은 무료입니다(크레딧·게스트 채팅 한도 미소모). 프론트엔드는 응답 본문이 아니라 채팅 상세 재조회의 " +
-            "turns[].choices로 렌더하며, turnId가 마지막 턴이 아니면 409, 이미 선택지가 있으면 AI 호출 없이 기존 값을 반환합니다.",
+            "turns[].choices로 렌더하며, turnId가 마지막 턴이 아니면 409, 이미 선택지가 있으면 AI 호출 없이 기존 값을 반환합니다. " +
+            "위기 안내 턴(AI completed.turnKind=CRISIS_NOTICE)은 선택지를 만들지 않으므로 AI 호출 없이 200 빈 목록을 반환합니다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "선택지 생성·저장 성공(멱등 재호출 포함)",
+                description = "선택지 생성·저장 성공(멱등 재호출 포함). 위기 안내 턴은 빈 목록",
                 content = [Content(schema = Schema(implementation = ChatChoicesResponse::class))],
             ),
             ApiResponse(

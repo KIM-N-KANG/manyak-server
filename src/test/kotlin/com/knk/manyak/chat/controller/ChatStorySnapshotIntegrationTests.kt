@@ -39,6 +39,7 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.client.RestTestClient
 import java.time.Instant
+import com.knk.manyak.support.reviewPendingShares
 
 /**
  * 스토리 "마지막 공개 버전" 스냅샷의 읽기 경로 검증(KNK-1059 → KNK-1065).
@@ -55,6 +56,8 @@ import java.time.Instant
 class ChatStorySnapshotIntegrationTests : IntegrationTest() {
 
     @Autowired private lateinit var restTestClient: RestTestClient
+    @Autowired private lateinit var shareReviewer: com.knk.manyak.chat.share.ChatShareReviewer
+    @Autowired private lateinit var shareReviewStore: com.knk.manyak.chat.share.ChatShareReviewStore
     @Autowired private lateinit var userRepository: UserRepository
     @Autowired private lateinit var jwtTokenProvider: JwtTokenProvider
     @Autowired private lateinit var storyRepository: StoryRepository
@@ -319,6 +322,7 @@ class ChatStorySnapshotIntegrationTests : IntegrationTest() {
             .expectStatus().isCreated
             .expectBody(CreateChatShareResponse::class.java)
             .returnResult().responseBody!!.shareId
+            .also { shareReviewer.reviewPendingShares(shareReviewStore) }
 
     /**
      * 공유 열람은 인증이 필요 없다 — [viewer]가 없으면 링크만 가진 익명 열람자를 그대로 재현한다.

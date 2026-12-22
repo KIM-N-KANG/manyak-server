@@ -4,6 +4,7 @@ import com.knk.manyak.chat.repository.StoryChatSummaryRepository
 import com.knk.manyak.global.error.ApiErrorCodes
 import com.knk.manyak.global.error.CodedResponseStatusException
 import tools.jackson.databind.ObjectMapper
+import com.knk.manyak.chat.client.ChatTurnKind
 import com.knk.manyak.chat.dto.ChatStatus
 import com.knk.manyak.chat.dto.MessageRole
 import com.knk.manyak.chat.entity.StoryChat
@@ -16,6 +17,7 @@ import com.knk.manyak.chat.repository.StoryChoiceRepository
 import com.knk.manyak.chat.repository.StoryMessageRepository
 import com.knk.manyak.chat.repository.StoryMessageVersionRepository
 import com.knk.manyak.chat.repository.StoryChatRepository
+import com.knk.manyak.chat.repository.StoryChatShareRepository
 import com.knk.manyak.story.snapshot.EndingSnapshot
 import com.knk.manyak.story.snapshot.MainEventSnapshot
 import com.knk.manyak.story.service.EndingReachRecorder
@@ -55,6 +57,7 @@ class ChatTurnPersister(
     private val storyChatMainEventRepository: StoryChatMainEventRepository,
     private val endingReachRecorder: EndingReachRecorder,
     private val chargeLock: ChatTurnChargeLock,
+    private val storyChatShareRepository: StoryChatShareRepository,
 ) {
 
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -86,6 +89,8 @@ class ChatTurnPersister(
         creditTransactionId: Long? = null,
         storyPublicId: UUID? = null,
         editTurnId: Long? = null,
+        // AI completed의 턴 종류(KNK-2501). 위기 안내 턴만 표시를 남기고 이야기 턴은 NULL로 둔다.
+        turnKind: ChatTurnKind = ChatTurnKind.STORY,
     ): PersistedTurn {
         // 이어쓰기(append)도 재생성과 같은 채팅 락을 잡아 두 경로를 채팅 단위로 직렬화한다. 락이 없으면
         // append가 새 메시지를 먼저 insert한 뒤 story_chats UPDATE에서 블록되는 사이, 동시 재생성이 그 미커밋
@@ -127,6 +132,7 @@ class ChatTurnPersister(
                 // 이름도 함께 박는다. FK가 없어 엔딩 행이 교체돼도 남고, **이 값이 곧 도달 턴 표식**이라
                 // 상세·공유가 id 없이도 그 턴에 엔딩을 표시할 수 있다(PR #224 Codex P2 재리뷰).
                 reachedEndingNameSnapshot = reachedEnding?.name,
+                turnKind = turnKind.storedValue(),
             ),
         )
 
@@ -365,6 +371,8 @@ class ChatTurnPersister(
         expectedState: GenerationStartState,
         billingModelCode: String,
         creditTransactionId: Long? = null,
+        // 재생성 결과의 턴 종류(KNK-2501). 위기 안내 턴이 이야기 턴으로 바뀌면 표시를 지워 선택지 생성이 다시 열린다.
+        turnKind: ChatTurnKind = ChatTurnKind.STORY,
     ): PersistedTurn {
         // 채팅 행을 비관적 쓰기 락으로 잡아 같은 채팅의 재생성을 직렬화한다(제자리 교체라 message_order 유니크로
         // 자연 직렬화되지 않음). 이 락이 없으면 동시 재생성 둘이 같은 마지막 턴 검사를 통과해 중복 과금하고
@@ -400,6 +408,7 @@ class ChatTurnPersister(
         lastAssistant.creditTransactionId = creditTransactionId
         lastAssistant.modelCode = billingModelCode
         lastAssistant.content = aiOutput
+        lastAssistant.turnKind = turnKind.storedValue()
         storyMessageRepository.save(lastAssistant)
 
         // 활성 선택지 전체 교체: 유니크 (message_id, choice_order) 충돌을 피하려 기존을 먼저 지우고 flush한 뒤 재삽입한다.
@@ -426,6 +435,8 @@ class ChatTurnPersister(
         chat.regeneratedCount += 1
         chat.revision += 1
         storyChatRepository.save(chat)
+        // 바뀐 턴을 범위에 포함하는 공유는 다시 검수한다(KNK-2500). 채팅 잠금 안이라 잠금 순서는 채팅 다음 공유다.
+        storyChatShareRepository.reopenReviewFrom(chat.id, chat.currentTurn)
         return PersistedTurn(turnId = lastAssistant.id, turnNumber = chat.currentTurn)
     }
 
@@ -481,6 +492,9 @@ class ChatTurnPersister(
         return FilledChoices(choices = choices, turnNumber = chat.currentTurn)
     }
 
+    /** 저장 값. 이야기 턴은 NULL로 두어 기존 행과 같게 한다(V141, NULL = STORY). */
+    private fun ChatTurnKind.storedValue(): ChatTurnKind? = takeIf { it == ChatTurnKind.CRISIS_NOTICE }
+
     /** [fillChoices] 결과: 실제 저장된 선택지와 그 턴의 turn_number. */
     data class FilledChoices(val choices: List<String>, val turnNumber: Int)
 
@@ -519,6 +533,8 @@ class ChatTurnPersister(
         invalidateSummaries(chat, index + 1)
         chat.currentTurn = index
         chat.revision += 1
+        // 수정한 턴(index + 1번째)부터 숨겨지고 새 글로 바뀌므로 그 턴을 범위에 포함하는 공유는 다시 검수한다(KNK-2500).
+        storyChatShareRepository.reopenReviewFrom(chat.id, index + 1)
     }
 
     private fun invalidateSummaries(chat: StoryChat, targetTurn: Int) {

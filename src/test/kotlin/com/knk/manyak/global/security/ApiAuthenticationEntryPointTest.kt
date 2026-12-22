@@ -90,6 +90,16 @@ class ApiAuthenticationEntryPointTest {
         }
     }
 
+    @Test
+    fun `공유 열람 경로의 인증 실패 로그에는 공유 토큰을 남기지 않는다`() {
+        entryPoint.commence(
+            MockHttpServletRequest("GET", "/api/v1/shares/3f2504e0-4f89-41d3-9a0c-0305e82c3301"), MockHttpServletResponse(),
+            BadCredentialsException("expired", JwtException("expired")),
+        )
+
+        assertThat(appender.list.single().formattedMessage).contains("/api/v1/shares/{shareId}").doesNotContain("3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+    }
+
     private fun assertSafe(event: ILoggingEvent, response: MockHttpServletResponse) {
         assertThat(event.throwableProxy).isNull()
         assertThat(event.formattedMessage).doesNotContain("synthetic-token", "synthetic-subject", "synthetic-claim", "\n", "\r")

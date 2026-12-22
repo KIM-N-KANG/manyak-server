@@ -53,7 +53,7 @@ data class ModerationResult(
             }
         }
         collect(input, "")
-        require(issues.all { paths[it.path] == it.type && it.rule in RULES && it.reason.isNotBlank() })
+        require(issues.all { paths[it.path] == it.type && it.rule in RULE_CODES && it.reason.isNotBlank() })
         require(imageErrors.all { paths[it.path] == "IMAGE" && it.errorCode in IMAGE_ERROR_PRIORITY })
         require(imageErrors.map { it.path }.distinct().size == imageErrors.size)
         return this
@@ -62,8 +62,8 @@ data class ModerationResult(
     companion object {
         private val IMAGE_ERROR_PRIORITY = listOf("IMAGE_INVALID", "IMAGE_UNREADABLE", "IMAGE_DOWNLOAD_FAILED")
         private val CHARACTER_IMAGE_PATH = Regex("""characters\[\d+]\.images\[\d+]\.imageUrl""")
-        // MODERATION BACKEND 4-2 계약의 응답 코드. 내용 판정 정책은 AI가 소유한다.
-        private val RULES = setOf("EXPLICIT_SEXUAL_CONTENT", "DRUGS", "EXTREME_GORE",
+        // MODERATION BACKEND 4-2 계약의 응답 코드. 내용 판정 정책은 AI가 소유한다. 채팅 공유 검수도 같은 6개를 쓴다(KNK-2500).
+        val RULE_CODES: Set<String> = setOf("EXPLICIT_SEXUAL_CONTENT", "DRUGS", "EXTREME_GORE",
             "SELF_HARM_PROMOTION", "HATE_VIOLENCE_INCITEMENT", "GAMBLING_PROMOTION")
         private val PERMANENT_IMAGE_CODES = setOf("IMAGE_INVALID", "IMAGE_UNREADABLE")
 

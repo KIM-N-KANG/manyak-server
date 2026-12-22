@@ -32,7 +32,7 @@ class ApiRequestLoggingFilter(
         val startNanos = System.nanoTime()
         // GlobalExceptionHandler가 예외 캡처 시 duration_ms를 계산할 수 있도록 요청 시작 시각을 노출한다.
         request.setAttribute(REQUEST_START_NANOS_ATTRIBUTE, startNanos)
-        Sentry.addBreadcrumb("request: ${request.method} ${request.requestURI}", "http")
+        Sentry.addBreadcrumb("request: ${request.method} ${SensitivePaths.mask(request.requestURI)}", "http")
         // 예외가 상태 설정 없이 필터 밖으로 전파되면(필터 단계 오류·Error 등) response.status가 기본 200으로 남는다.
         // 이를 잡아 5xx 실패로 분류하고 다시 던진다. (컨트롤러 예외는 GlobalExceptionHandler가 5xx로 만들어 이미 실패로 기록된다.)
         var thrown: Throwable? = null
@@ -49,7 +49,7 @@ class ApiRequestLoggingFilter(
                 response.status
             }
             val fields = linkedMapOf<String, Any?>(
-                "endpoint" to request.requestURI,
+                "endpoint" to SensitivePaths.mask(request.requestURI),
                 "http_method" to request.method,
                 "status_code" to statusCode,
                 "duration_ms" to durationMs,

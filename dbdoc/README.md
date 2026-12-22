@@ -14,7 +14,7 @@
 | [public.story_start_settings](public.story_start_settings.md) | 8 |  | BASE TABLE |
 | [public.story_suggested_inputs](public.story_suggested_inputs.md) | 5 |  | BASE TABLE |
 | [public.story_chats](public.story_chats.md) | 29 |  | BASE TABLE |
-| [public.story_messages](public.story_messages.md) | 11 |  | BASE TABLE |
+| [public.story_messages](public.story_messages.md) | 12 |  | BASE TABLE |
 | [public.story_choices](public.story_choices.md) | 9 |  | BASE TABLE |
 | [public.story_creation_storyline_ratings](public.story_creation_storyline_ratings.md) | 5 |  | BASE TABLE |
 | [public.feedbacks](public.feedbacks.md) | 8 |  | BASE TABLE |
@@ -34,11 +34,11 @@
 | [public.image_presets](public.image_presets.md) | 8 |  | BASE TABLE |
 | [public.image_preset_genres](public.image_preset_genres.md) | 2 |  | BASE TABLE |
 | [public.story_creation_requests](public.story_creation_requests.md) | 12 |  | BASE TABLE |
-| [public.story_chat_shares](public.story_chat_shares.md) | 5 |  | BASE TABLE |
+| [public.story_chat_shares](public.story_chat_shares.md) | 15 |  | BASE TABLE |
 | [public.story_creation_characters](public.story_creation_characters.md) | 7 |  | BASE TABLE |
 | [public.story_characters](public.story_characters.md) | 14 |  | BASE TABLE |
 | [public.story_likes](public.story_likes.md) | 4 |  | BASE TABLE |
-| [public.story_reports](public.story_reports.md) | 6 |  | BASE TABLE |
+| [public.story_reports](public.story_reports.md) | 9 |  | BASE TABLE |
 | [public.credit_policies](public.credit_policies.md) | 4 |  | BASE TABLE |
 | [public.story_public_snapshots](public.story_public_snapshots.md) | 4 | KNK-1065: 스토리가 마지막으로 공개(PUBLISHED AND PUBLIC)였던 시점의 표시·생성 재료. 읽을 수 없는 스토리를 참조하는 채팅 경로가 현재 값 대신 읽는다. | BASE TABLE |
 | [public.device_push_tokens](public.device_push_tokens.md) | 6 |  | BASE TABLE |
@@ -124,6 +124,7 @@ erDiagram
 "public.story_likes" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.story_likes" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_reports" }o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
+"public.story_reports" }o--o| "public.users" : "FOREIGN KEY (resolved_by_user_id) REFERENCES users(id)"
 "public.story_reports" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
 "public.story_public_snapshots" |o--|| "public.stories" : "FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE"
 "public.device_push_tokens" }o--|| "public.users" : "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
@@ -293,6 +294,7 @@ erDiagram
   bigint credit_transaction_id FK
   varchar_20_ model_code FK
   timestamp_with_time_zone hidden_at
+  varchar_20_ turn_kind
 }
 "public.story_choices" {
   bigint id
@@ -506,6 +508,16 @@ erDiagram
   bigint chat_id FK
   integer turn_cutoff
   timestamp_with_time_zone created_at
+  varchar_16_ review_status
+  character_64_ reviewed_hash
+  integer review_attempt
+  integer review_retry_count
+  timestamp_with_time_zone review_next_attempt_at
+  timestamp_with_time_zone review_dispatched_at
+  timestamp_with_time_zone review_held_at
+  varchar_40_ review_error_code
+  jsonb review_rules
+  timestamp_with_time_zone reviewed_at
 }
 "public.story_creation_characters" {
   bigint id
@@ -545,6 +557,9 @@ erDiagram
   varchar_20_ reason
   text detail
   timestamp_with_time_zone created_at
+  timestamp_with_time_zone resolved_at
+  varchar_20_ resolution
+  bigint resolved_by_user_id FK
 }
 "public.credit_policies" {
   varchar_50_ policy_key

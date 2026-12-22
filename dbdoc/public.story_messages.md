@@ -15,11 +15,13 @@
 | credit_transaction_id | bigint |  | true |  | [public.credit_transactions](public.credit_transactions.md) |  |
 | model_code | varchar(20) |  | true |  | [public.chat_models](public.chat_models.md) |  |
 | hidden_at | timestamp with time zone |  | true |  |  |  |
+| turn_kind | varchar(20) |  | true |  |  | 턴 종류. NULL은 이야기 턴(STORY), CRISIS_NOTICE는 위기 안내 턴(선택지 생성 안 함, 턴 비용 환불) |
 
 ## Constraints
 
 | Name | Type | Definition |
 | ---- | ---- | ---------- |
+| chk_story_messages_turn_kind | CHECK | CHECK (((turn_kind IS NULL) OR ((turn_kind)::text = ANY ((ARRAY['STORY'::character varying, 'CRISIS_NOTICE'::character varying])::text[])))) |
 | ck_story_messages_order | CHECK | CHECK ((message_order > 0)) |
 | ck_story_messages_role | CHECK | CHECK (((role)::text = ANY ((ARRAY['USER'::character varying, 'ASSISTANT'::character varying, 'SYSTEM'::character varying])::text[]))) |
 | story_messages_chat_id_fkey | FOREIGN KEY | FOREIGN KEY (chat_id) REFERENCES story_chats(id) ON DELETE CASCADE |
@@ -62,6 +64,7 @@ erDiagram
   bigint credit_transaction_id FK
   varchar_20_ model_code FK
   timestamp_with_time_zone hidden_at
+  varchar_20_ turn_kind
 }
 "public.story_choices" {
   bigint id

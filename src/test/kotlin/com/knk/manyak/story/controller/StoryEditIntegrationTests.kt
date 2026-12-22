@@ -13,6 +13,7 @@ import com.knk.manyak.story.entity.StoryEnding
 import com.knk.manyak.story.entity.StoryMainEvent
 import com.knk.manyak.story.entity.StorySetting
 import com.knk.manyak.story.entity.StoryStartSetting
+import com.knk.manyak.story.dto.PublishReviewStatus
 import com.knk.manyak.story.dto.StoryStatus
 import com.knk.manyak.story.entity.StorySuggestedInput
 import com.knk.manyak.story.dto.StoryVisibility
@@ -143,6 +144,32 @@ class StoryEditIntegrationTests : MockedBoundaryIntegrationTest() {
 
         restTestClient.get().uri("/api/v1/stories/${story.publicId}/edit")
             .exchange().expectStatus().isForbidden
+    }
+
+    @Test
+    fun `공개 상태가 아닌 소유자 없는 스토리의 수정 폼은 익명과 회원 모두 404다`() {
+        // 반려되어 비공개가 된 게스트 스토리의 내용이 수정 폼으로 새지 않게 한다(KNK-2502, STORY 4-2-16).
+        // 서버는 게스트 본인을 식별하지 못하므로 익명 요청도 막고, 게스트는 이관 뒤 소유자로 연다.
+        val member = userRepository.save(User(nickname = "회원", status = UserStatus.ACTIVE))
+        val hidden = listOf(
+            StoryVisibility.PRIVATE to PublishReviewStatus.REJECTED,
+            StoryVisibility.PRIVATE to null,
+            StoryVisibility.PUBLIC to PublishReviewStatus.PENDING,
+        ).map { (visibility, flag) ->
+            seedStory(userId = null).also {
+                it.visibility = visibility
+                it.publishReviewStatus = flag
+                storyRepository.save(it)
+            }
+        }
+
+        for (story in hidden) {
+            restTestClient.get().uri("/api/v1/stories/${story.publicId}/edit")
+                .exchange().expectStatus().isNotFound
+            restTestClient.get().uri("/api/v1/stories/${story.publicId}/edit")
+                .header("Authorization", "Bearer ${tokenFor(member)}")
+                .exchange().expectStatus().isNotFound
+        }
     }
 
     @Test
