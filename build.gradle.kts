@@ -10,6 +10,7 @@ plugins {
 group = "com.knk"
 version = "0.0.1-SNAPSHOT"
 description = "manyak-server"
+extra["postgresql.version"] = "42.7.15"
 
 java {
     toolchain {
